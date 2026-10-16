@@ -188,6 +188,7 @@ namespace AnimeStudio.Endfield
             using var reader = new BinaryReader(stream, Encoding.UTF8, false);
 
             var rawVersion = reader.ReadInt32();
+            Console.Error.WriteLine(Convert.ToHexString(data.AsSpan(0, Math.Min(240, data.Length))));
             int codeVersion;
             int version;
             if (rawVersion < 11)
@@ -213,6 +214,7 @@ namespace AnimeStudio.Endfield
             };
 
             var chunkCount = ReadCount(reader, "chunk_count");
+            Console.Error.WriteLine($"VFS version={version} code={codeVersion} chunks={chunkCount} bytes={data.Length} offset={stream.Position}");
             for (var i = 0; i < chunkCount; i++)
             {
                 var chunk = new EndfieldVfsChunkInfo
@@ -226,13 +228,15 @@ namespace AnimeStudio.Endfield
 
                 if (codeVersion > 3)
                 {
-                    chunk.MainTag = EndfieldVfsBlockTypes.FileTagFromByte((byte)reader.ReadInt32());
+                    chunk.MainTag = EndfieldVfsBlockTypes.FileTagFromByte((byte)(codeVersion >= 5 ? reader.ReadInt64() : reader.ReadInt32()));
                 }
 
                 var fileCount = ReadCount(reader, "file_count");
+                Console.Error.WriteLine($"Chunk {i}: files={fileCount} offset={stream.Position}");
                 for (var j = 0; j < fileCount; j++)
                 {
                     var fileNameLength = reader.ReadUInt16();
+                    if (j < 3) Console.Error.WriteLine($"File {j}: nameBytes={fileNameLength} offset={stream.Position}");
                     var file = new EndfieldVfsFileInfo
                     {
                         FileName = ReadString(reader, fileNameLength),
@@ -252,7 +256,7 @@ namespace AnimeStudio.Endfield
 
                     if (codeVersion > 3)
                     {
-                        file.FileTag = EndfieldVfsBlockTypes.FileTagFromByte((byte)reader.ReadInt32());
+                        file.FileTag = EndfieldVfsBlockTypes.FileTagFromByte((byte)(codeVersion >= 5 ? reader.ReadInt64() : reader.ReadInt32()));
                     }
 
                     chunk.Files.Add(file);

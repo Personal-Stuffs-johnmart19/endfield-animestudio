@@ -66,7 +66,7 @@ namespace AnimeStudio.CLI
             }
             catch (Exception e)
             {
-                Console.Error.WriteLine($"Error: {e.Message}");
+                Console.Error.WriteLine($"Error: {e}");
                 exitCode = 1;
                 return true;
             }
