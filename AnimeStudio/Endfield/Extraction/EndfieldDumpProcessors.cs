@@ -48,6 +48,16 @@ namespace AnimeStudio.Endfield
             }
             catch (FormatException e)
             {
+                // A few Lua-block entries are plain-text documents (Markdown), not encrypted Lua:
+                // keep them unchanged instead of failing. Encrypted Lua is always Base64.
+                if (!fileName.EndsWith(".lua", StringComparison.Ordinal) && !fileName.EndsWith(".lua.enc", StringComparison.Ordinal)
+                    && IsPlainText(data))
+                {
+                    var textPath = Path.Combine(output, "Lua", fileName);
+                    CreateParentDirectory(textPath);
+                    File.WriteAllBytes(textPath, data);
+                    return textPath;
+                }
                 throw new FormatException($"base64 decode error: {e.Message}", e);
             }
 
@@ -58,6 +68,23 @@ namespace AnimeStudio.Endfield
 
             File.WriteAllBytes(outputPath, normalized);
             return outputPath;
+        }
+
+        private static bool IsPlainText(byte[] data)
+        {
+            try
+            {
+                var text = new UTF8Encoding(false, true).GetString(data);
+                foreach (var ch in text)
+                {
+                    if (char.IsControl(ch) && ch != '\n' && ch != '\r' && ch != '\t') return false;
+                }
+                return true;
+            }
+            catch (DecoderFallbackException)
+            {
+                return false;
+            }
         }
 
         private static string LuaOutputName(string fileName)
