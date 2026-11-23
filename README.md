@@ -64,6 +64,10 @@ tools\AnimeStudio\AnimeStudio.CLI\bin\Release\net9.0-windows\AnimeStudio.CLI.exe
 `endfield_research_kit` expects that executable before running
 `export.bat --export-from-game` or `export_assets.bat --export-from-game`.
 
+## Use in the Endfield workspace
+
+In `D:\Endfield` this checkout tracks branch `endfield-restoration` of the private fork. `origin/master` mirrors the upstream Escartem master as of 2026-10-09 and is not merged into it. The corpus pipeline (`endfield-decompiled` `docs/PIPELINE.md`, stages 1 and 2) runs `AnimeStudio.CLI\bin\Release\net8.0-windows\AnimeStudio.CLI.exe` for `vfs-index` and `dump`; the CLI builds for both `net8.0-windows` and `net9.0-windows`. Branch additions used there: version-five VFS tags with extraction diagnostics, a deterministic object index export, plain-text Lua-block entries and SparkBuffer `Long` map values. The current corpus was extracted from client 1.6.4, resources VFS 27779769.
+
 ## Native projects
 
 The common Endfield export flow only rebuilds the managed projects. To rebuild
