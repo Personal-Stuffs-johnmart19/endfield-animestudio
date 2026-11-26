@@ -22473,6 +22473,14 @@ namespace AnimeStudio.CLI
                 {
                     wrapped[property.Name] = property.Value;
                 }
+                if (item.Asset is TextAsset textAsset
+                    && textAsset.assetsFile.game?.Type.IsArknightsEndfield() == true
+                    && string.Equals(textAsset.m_Name, "factory_data", StringComparison.Ordinal)
+                    && EndfieldTextAssetJson.TryDecodeFactoryData(textAsset.m_Script, out var scriptText))
+                {
+                    wrapped["m_ScriptTextEncoding"] = "gbk";
+                    wrapped["m_ScriptText"] = scriptText;
+                }
                 payload = wrapped;
             }
 

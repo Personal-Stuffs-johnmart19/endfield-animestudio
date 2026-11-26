@@ -10,6 +10,18 @@ using SevenZip;
 
 static class Program
 {
+    private static void TestEndfieldFactoryDataTextDecoding()
+    {
+        byte[] gbkJson = [.. "{\"name\":\""u8, 0xb2, 0xc9, .. "\"}"u8];
+        if (!EndfieldTextAssetJson.TryDecodeFactoryData(gbkJson, out var json) || json != "{\"name\":\"采\"}")
+            throw new InvalidDataException("Expected lossless GBK JSON decoding");
+
+        if (EndfieldTextAssetJson.TryDecodeFactoryData("{\"name\":\"采\"}"u8.ToArray(), out _)
+            || EndfieldTextAssetJson.TryDecodeFactoryData(gbkJson[..^1], out _)
+            || EndfieldTextAssetJson.TryDecodeFactoryData([0xc3], out _))
+            throw new InvalidDataException("Expected UTF-8 and malformed GBK payloads to retain the raw export");
+    }
+
     private static int Main(string[] args)
     {
         if (args.Length == 1 && args[0] == "document-store")
@@ -43,6 +55,7 @@ static class Program
             return RunLuaSweep(args[1], args[2]);
         }
         TestStringCacheCollisionSafety();
+        TestEndfieldFactoryDataTextDecoding();
         TestTexture2DNativeMipLayout();
         TestEnemySettlementBattleGraphPayload();
         TestObservedEnemySettlementBattleGraphVariants();

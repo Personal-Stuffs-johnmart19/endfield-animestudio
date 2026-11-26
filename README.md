@@ -33,6 +33,10 @@ The integrated exporter supports VFS v5 tags, bounded failure diagnostics,
 deterministic object indexes and signed SparkBuffer `Long` map values. Plain
 UTF-8 documents in Lua blocks keep their original filenames and bytes.
 
+For Endfield's `factory_data` TextAsset, JSON export preserves the base64
+`m_Script` and includes `m_ScriptText` with `m_ScriptTextEncoding` set to
+`gbk` when the decoded JSON round-trips to the original bytes.
+
 * * *
 
 # How do I download this ?
