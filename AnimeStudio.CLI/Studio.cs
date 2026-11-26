@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
@@ -28,7 +28,25 @@ namespace AnimeStudio.CLI
         public static bool SkipContainer = false;
         public static AssetsManager assetsManager = new AssetsManager() { ResolveDependencies = false };
         public static AssemblyLoader assemblyLoader = new AssemblyLoader();
+        public static MonoBehaviourTypeTreePriority MonoBehaviourTypeTreePriorityMode = MonoBehaviourTypeTreePriority.SerializedFirst;
         public static List<AssetItem> exportableAssets = new List<AssetItem>();
+
+        public sealed class ExportAssetsResult
+        {
+            public ExportAssetsResult(int requestedCount, int exportedCount, int errorCount, int excludedCount = 0)
+            {
+                RequestedCount = requestedCount;
+                ExportedCount = exportedCount;
+                ErrorCount = errorCount;
+                ExcludedCount = excludedCount;
+            }
+
+            public int RequestedCount { get; }
+            public int ExportedCount { get; }
+            public int ErrorCount { get; }
+            /// <summary>Requested objects the exact-only gate left out on purpose.</summary>
+            public int ExcludedCount { get; }
+        }
 
         public static Dictionary<ulong, string> Paths {  get; set; } = new Dictionary<ulong, string>();
         public static List<string> PathStrings { get; set; } = new List<string>();
@@ -233,10 +251,17 @@ namespace AnimeStudio.CLI
 
         public static void BuildAssetData(ClassIDType[] typeFilters, Regex[] nameFilters, Regex[] containerFilters, ref int i)
         {
+            BuildAssetData(assetsManager.assetsFileList, typeFilters, nameFilters, containerFilters, ref i);
+        }
+
+        // sourceFiles limits which loaded files become exportable; dependency
+        // files loaded only to resolve cross-bundle PPtrs stay out of it.
+        public static void BuildAssetData(IEnumerable<SerializedFile> sourceFiles, ClassIDType[] typeFilters, Regex[] nameFilters, Regex[] containerFilters, ref int i)
+        {
             var objectAssetItemDic = new Dictionary<Object, AssetItem>();
             var mihoyoBinDataNames = new List<(PPtr<Object>, string)>();
             var containers = new List<(PPtr<Object>, string)>();
-            foreach (var assetsFile in assetsManager.assetsFileList)
+            foreach (var assetsFile in sourceFiles)
             {
                 foreach (var asset in assetsFile.Objects)
                 {
@@ -277,10 +302,52 @@ namespace AnimeStudio.CLI
                 var isMatchRegex = nameFilters.IsNullOrEmpty() || nameFilters.Any(y => y.IsMatch(x.Text));
                 var isFilteredType = typeFilters.IsNullOrEmpty() || typeFilters.Contains(x.Type);
                 var isContainerMatch = containerFilters.IsNullOrEmpty() || containerFilters.Any(y => y.IsMatch(x.Container));
-                return isMatchRegex && isFilteredType && isContainerMatch;
+                var isFilterDataMatch = !isMatchRegex && MatchesFilterDataIdentity(x);
+                return (isMatchRegex || isFilterDataMatch) && isFilteredType && isContainerMatch;
             }).ToArray();
             exportableAssets.Clear();
             exportableAssets.AddRange(matches);
+        }
+
+        private static bool MatchesFilterDataIdentity(AssetItem asset)
+        {
+            var filterItems = assetsManager.FilterData?.Items;
+            if (asset == null || filterItems == null || filterItems.Count == 0)
+            {
+                return false;
+            }
+
+            foreach (var item in filterItems)
+            {
+                if (item.Type != asset.Type || item.PathID != asset.m_PathID)
+                {
+                    continue;
+                }
+                if (item.Offset >= 0 && (asset.SourceFile?.offset ?? -1L) != item.Offset)
+                {
+                    continue;
+                }
+                if (!MatchesFilterDataSource(asset.SourceFile, item.Source))
+                {
+                    continue;
+                }
+                return true;
+            }
+            return false;
+        }
+
+        private static bool MatchesFilterDataSource(SerializedFile sourceFile, string filterSource)
+        {
+            if (sourceFile == null || string.IsNullOrEmpty(filterSource))
+            {
+                return false;
+            }
+
+            var sourceOriginalPath = sourceFile.originalPath ?? string.Empty;
+            var sourceName = sourceFile.fileName ?? string.Empty;
+            return string.Equals(sourceOriginalPath, filterSource, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(sourceName, filterSource, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(Path.GetFileName(sourceOriginalPath), Path.GetFileName(filterSource), StringComparison.OrdinalIgnoreCase);
         }
 
         public static void ProcessAssetData(Object asset, Dictionary<Object, AssetItem> objectAssetItemDic, List<(PPtr<Object>, string)> mihoyoBinDataNames, List<(PPtr<Object>, string)> containers, ref int i) 
@@ -378,7 +445,7 @@ namespace AnimeStudio.CLI
             }
             if (assetItem.Text == "")
             {
-                assetItem.Text = assetItem.TypeString + assetItem.UniqueID;
+                assetItem.Text = UnnamedAssetText(asset, assetItem);
             }
 
             if (exportable)
@@ -387,11 +454,105 @@ namespace AnimeStudio.CLI
             }
         }
 
-        public static void ExportAssets(string savePath, List<AssetItem> toExportAssets, AssetGroupOption assetGroupOption, ExportType exportType)
+        // An unnamed object is named by what it is, never by load order, so the
+        // same object keeps the same file name across runs and exports. The
+        // `_p<PathID>` suffix the exporter appends keeps the names distinct.
+        private static string UnnamedAssetText(Object asset, AssetItem assetItem)
         {
-            int toExportCount = toExportAssets.Count;
+            if (asset is MonoBehaviour m_MonoBehaviour
+                && m_MonoBehaviour.m_Script.TryGet(out var m_Script)
+                && !string.IsNullOrEmpty(m_Script.m_ClassName))
+            {
+                return m_Script.m_ClassName;
+            }
+            return assetItem.TypeString;
+        }
+
+        private static string ExportAssetIdentityKey(AssetItem asset)
+        {
+            var sourceFile = asset.SourceFile;
+            var sourceOriginalPath = sourceFile?.originalPath ?? string.Empty;
+            var sourceName = sourceFile?.fileName ?? string.Empty;
+            var sourceOffset = sourceFile?.offset ?? 0;
+            var sourcePath = sourceOriginalPath.Length > 0 ? sourceOriginalPath : sourceName;
+            var normalizedSourcePath = sourcePath.Length > 0
+                ? sourcePath.Replace('\\', '/').ToUpperInvariant()
+                : "<NO_SOURCE>";
+            return string.Join("|",
+                normalizedSourcePath,
+                sourceName.ToUpperInvariant(),
+                sourceOffset.ToString(CultureInfo.InvariantCulture),
+                asset.Type.ToString(),
+                asset.m_PathID.ToString(CultureInfo.InvariantCulture));
+        }
+
+        private static List<AssetItem> DeduplicateExportAssets(List<AssetItem> assets)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var unique = new List<AssetItem>(assets.Count);
+            foreach (var asset in assets)
+            {
+                if (seen.Add(ExportAssetIdentityKey(asset)))
+                {
+                    unique.Add(asset);
+                }
+            }
+            var duplicateCount = assets.Count - unique.Count;
+            if (duplicateCount > 0)
+            {
+                Logger.Info($"Skipped {duplicateCount} duplicate export asset request(s) before writing files.");
+            }
+            return unique;
+        }
+
+        // Bundle slots ("<normalized chunk path>|<bundle offset>") whose objects
+        // stay loaded, so references into them still resolve, but are not
+        // exported: bundles a newer VFS manifest replaced or deleted.
+        public static HashSet<string> ExportSkipSourceSlots { get; set; }
+
+        public static string SourceSlotKey(string chunkPath, long offset)
+        {
+            var normalized = Path.GetFullPath(chunkPath ?? string.Empty).ToUpperInvariant();
+            return normalized + "|" + offset.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static List<AssetItem> WithoutSkippedSources(List<AssetItem> assets)
+        {
+            if (ExportSkipSourceSlots == null || ExportSkipSourceSlots.Count == 0)
+            {
+                return assets;
+            }
+            var kept = new List<AssetItem>(assets.Count);
+            foreach (var asset in assets)
+            {
+                var sourceFile = asset.SourceFile;
+                if (sourceFile != null
+                    && !string.IsNullOrEmpty(sourceFile.originalPath)
+                    && ExportSkipSourceSlots.Contains(SourceSlotKey(sourceFile.originalPath, sourceFile.offset)))
+                {
+                    continue;
+                }
+                kept.Add(asset);
+            }
+            var skipped = assets.Count - kept.Count;
+            if (skipped > 0)
+            {
+                Logger.Info($"Skipped {skipped} export asset(s) from superseded bundle slots.");
+            }
+            return kept;
+        }
+
+        public static ExportAssetsResult ExportAssets(string savePath, List<AssetItem> toExportAssets, AssetGroupOption assetGroupOption, ExportType exportType)
+        {
+            var excludedAtStart = ExactOnlyGate.ExcludedCount;
+            var uniqueExportAssets = DeduplicateExportAssets(WithoutSkippedSources(toExportAssets));
+            int toExportCount = uniqueExportAssets.Count;
             int exportedCount = 0;
-            foreach (var asset in toExportAssets)
+            int errorCount = 0;
+            // --document_store routes JSON/Raw documents and Convert metadata
+            // directly into SQLite. Converted media uses its normal output path.
+            using var documentRoute = DocumentOutput.Route(exportType == ExportType.JSON || exportType == ExportType.Convert || exportType == ExportType.Raw);
+            foreach (var asset in uniqueExportAssets)
             {
                 string exportPath;
                 switch (assetGroupOption)
@@ -457,7 +618,13 @@ namespace AnimeStudio.CLI
                 }
                 catch (Exception ex)
                 {
-                    Logger.Error($"Export {asset.Type}:{asset.Text} error\r\n{ex.Message}\r\n{ex.StackTrace}");
+                    errorCount++;
+                    Logger.Error(
+                        $"Export {asset.Type}:{asset.Text} error " +
+                        $"[PathID={asset.m_PathID}, SourceFile={asset.SourceFile?.fileName ?? ""}, " +
+                        $"SourceOriginalPath={asset.SourceFile?.originalPath ?? ""}, Container={asset.Container ?? ""}]\r\n" +
+                        $"{ex.Message}\r\n{ex.StackTrace}"
+                    );
                 }
             }
 
@@ -469,6 +636,12 @@ namespace AnimeStudio.CLI
             }
 
             Logger.Info(statusText);
+            return new ExportAssetsResult(
+                toExportCount,
+                exportedCount,
+                errorCount,
+                (int)(ExactOnlyGate.ExcludedCount - excludedAtStart)
+            );
         }
 
         public static void ExportAssetsMap(string savePath, List<AssetEntry> toExportAssets, string exportListName, ExportListType exportListType)
@@ -523,6 +696,11 @@ namespace AnimeStudio.CLI
         public static TypeTree MonoBehaviourToTypeTree(MonoBehaviour m_MonoBehaviour)
         {
             return m_MonoBehaviour.ConvertToTypeTree(assemblyLoader);
+        }
+
+        public static MonoBehaviourTypeTreeConversion MonoBehaviourToTypeTreeWithDiagnostics(MonoBehaviour m_MonoBehaviour)
+        {
+            return m_MonoBehaviour.ConvertToTypeTreeWithDiagnostics(assemblyLoader);
         }
     }
 }

@@ -136,6 +136,42 @@ namespace AnimeStudio
             return null;
         }
 
+        public OrderedDictionary ToTypePartial(TypeTree m_Type, out Exception readException, out long bytesRead)
+        {
+            if (m_Type != null)
+            {
+                return TypeTreeHelper.ReadTypePartial(m_Type, reader, out readException, out bytesRead);
+            }
+            readException = null;
+            bytesRead = 0;
+            return null;
+        }
+
+        public bool TryReadTypePrefixBeforeField(
+            TypeTree m_Type,
+            string fieldName,
+            string fieldType,
+            out OrderedDictionary prefix,
+            out long bytesRead,
+            out Exception readException)
+        {
+            if (m_Type != null)
+            {
+                return TypeTreeHelper.TryReadTopLevelPrefixBeforeField(
+                    m_Type,
+                    reader,
+                    fieldName,
+                    fieldType,
+                    out prefix,
+                    out bytesRead,
+                    out readException);
+            }
+            prefix = null;
+            bytesRead = 0;
+            readException = null;
+            return false;
+        }
+
         public byte[] GetRawData()
         {
             Logger.Verbose($"Dumping raw bytes of the object with {m_PathID} in file {assetsFile.fileName}...");

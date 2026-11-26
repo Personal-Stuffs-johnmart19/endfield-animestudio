@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Linq;
 
+using Newtonsoft.Json;
+
 namespace AnimeStudio
 {
     public class StreamingInfo
@@ -32,6 +34,10 @@ namespace AnimeStudio
         public int m_Aniso;
         public float m_MipBias;
         public int m_WrapMode;
+        [JsonIgnore]
+        public int m_WrapV;
+        [JsonIgnore]
+        public int m_WrapW;
 
         public GLTextureSettings(ObjectReader reader)
         {
@@ -47,12 +53,14 @@ namespace AnimeStudio
             if (version[0] >= 2017)//2017.x and up
             {
                 m_WrapMode = reader.ReadInt32(); //m_WrapU
-                int m_WrapV = reader.ReadInt32();
-                int m_WrapW = reader.ReadInt32();
+                m_WrapV = reader.ReadInt32();
+                m_WrapW = reader.ReadInt32();
             }
             else
             {
                 m_WrapMode = reader.ReadInt32();
+                m_WrapV = m_WrapMode;
+                m_WrapW = m_WrapMode;
             }
             if (reader.Game.Type.IsArknightsEndfieldCB3() || reader.Game.Type.IsArknightsEndfield())
             {
@@ -66,13 +74,19 @@ namespace AnimeStudio
         }
     }
 
-    public sealed class Texture2D : Texture
+    public class Texture2D : Texture
     {
         public int m_Width;
         public int m_Height;
+        public int m_CompleteImageSize;
+        public int m_MipsStripped;
         public TextureFormat m_TextureFormat;
         public bool m_MipMap;
         public int m_MipCount;
+        public int m_ImageCount;
+        public int m_TextureDimension;
+        [JsonIgnore]
+        public int m_ColorSpace;
         public GLTextureSettings m_TextureSettings;
         public ResourceReader image_data;
         public StreamingInfo m_StreamData;
@@ -93,10 +107,10 @@ namespace AnimeStudio
         {
             m_Width = reader.ReadInt32();
             m_Height = reader.ReadInt32();
-            var m_CompleteImageSize = reader.ReadInt32();
+            m_CompleteImageSize = reader.ReadInt32();
             if (version[0] >= 2020) //2020.1 and up
             {
-                var m_MipsStripped = reader.ReadInt32();
+                m_MipsStripped = reader.ReadInt32();
             }
             m_TextureFormat = (TextureFormat)reader.ReadInt32();
   
@@ -167,8 +181,8 @@ namespace AnimeStudio
             {
                 reader.AlignStream();
             }
-            var m_ImageCount = reader.ReadInt32();
-            var m_TextureDimension = reader.ReadInt32();
+            m_ImageCount = reader.ReadInt32();
+            m_TextureDimension = reader.ReadInt32();
             m_TextureSettings = new GLTextureSettings(reader);
             if (version[0] >= 3) //3.0 and up
             {
@@ -176,7 +190,7 @@ namespace AnimeStudio
             }
             if (version[0] > 3 || (version[0] == 3 && version[1] >= 5)) //3.5.0 and up
             {
-                var m_ColorSpace = reader.ReadInt32();
+                m_ColorSpace = reader.ReadInt32();
             }
             var hasPlatformBlob = reader.Game.Type != GameType.AFKJourney || TypeTreeHasField(reader.serializedType, "m_PlatformBlob");
             if (hasPlatformBlob && (version[0] > 2020 || (version[0] == 2020 && version[1] >= 2))) //2020.2 and up

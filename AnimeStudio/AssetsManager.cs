@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Runtime;
 using System.Text;
 using System.Threading;
 using static AnimeStudio.ImportHelper;
@@ -16,6 +17,10 @@ namespace AnimeStudio
         public bool Silent = false;
         public bool SkipProcess = false;
         public bool ResolveDependencies = false;
+        // Explicit serialized dependency files (e.g. the selected player's
+        // built-in Unity resources). They are parsed with each input batch,
+        // independently of filter_data, but do not select export outputs.
+        public string[] DependencyFiles = Array.Empty<string>();
         public string SpecifyUnityVersion;
         /// <summary>
         /// Invoked after each bundle/CAB group is loaded from a multi-bundle block.
@@ -28,6 +33,13 @@ namespace AnimeStudio
         public int ResourceFileCount => resourceFileReaders.Count;
         public CancellationTokenSource tokenSource = new CancellationTokenSource();
         public List<SerializedFile> assetsFileList = new List<SerializedFile>();
+        private const long CompactingGcThresholdBytes = 512L * 1024 * 1024;
+        // Managed heap size measured just after the last compaction, so repeated
+        // Clear() calls only pay for a new one once the heap has actually grown
+        // again rather than on every call that happens to sit above the
+        // threshold.
+        private long lastCompactedTotalBytes;
+        internal long CompactingGcCount;
 
         internal Dictionary<string, int> assetsFileIndexCache = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         internal Dictionary<string, BinaryReader> resourceFileReaders = new Dictionary<string, BinaryReader>(StringComparer.OrdinalIgnoreCase);
@@ -53,7 +65,7 @@ namespace AnimeStudio
 
         public class AssetFilterDataItemEqualityComparer : IEqualityComparer<AssetFilterDataItem>
         {
-            public bool Equals(AssetFilterDataItem? d1, AssetFilterDataItem? d2)
+            public bool Equals(AssetFilterDataItem d1, AssetFilterDataItem d2)
             {
                 if (ReferenceEquals(d1, d2))
                     return true;
@@ -68,8 +80,22 @@ namespace AnimeStudio
         }
 
         public AssetFilterData FilterData = new AssetFilterData { Items = new List<AssetFilterDataItem>() };
+        // Null keeps broad-import diagnostics. Explicit CLI type selections do
+        // not turn unrelated opaque class IDs into failures of the requested types.
+        public ISet<ClassIDType> RequestedObjectTypes;
+
+        public void SetFilterData(IEnumerable<AssetFilterDataItem> items)
+        {
+            var selected = items?.ToList();
+            FilterData.Items.Clear();
+            if (selected != null) FilterData.Items.AddRange(selected);
+            // A different selection can have the same number of rows.
+            FilterDataIndexCount = -1;
+        }
 
         public Dictionary<string, List<long>> OffsetData = new();
+        private int FilterDataIndexCount = -1;
+        private Dictionary<string, HashSet<long>> FilterDataOffsetsBySourceKey = new(StringComparer.OrdinalIgnoreCase);
 
         public void LoadFiles(params string[] files)
         {
@@ -106,7 +132,7 @@ namespace AnimeStudio
             }
 
             if (ResolveDependencies)
-                toReadFile = AssetsHelper.ProcessDependencies(toReadFile);
+                toReadFile = AssetsHelper.ProcessDependencies(toReadFile, DependencyRootOffsets(toReadFile));
             Load(toReadFile);
 
             if (Silent)
@@ -114,6 +140,11 @@ namespace AnimeStudio
                 Logger.Silent = false;
                 Progress.Silent = false;
             }
+        }
+
+        public void LoadPreparedFiles(params string[] files)
+        {
+            LoadFiles(files, mergeSplitAssets: false);
         }
 
         public bool EnsureAnimatorAvatarLoaded(Animator animator)
@@ -187,8 +218,19 @@ namespace AnimeStudio
                 importFilesHash.Add(Path.GetFileName(file));
             }
 
+            foreach (var dependency in DependencyFiles)
+            {
+                var fullPath = Path.GetFullPath(dependency);
+                if (!File.Exists(fullPath)) throw new FileNotFoundException("Serialized dependency file is missing", fullPath);
+                var name = Path.GetFileName(fullPath);
+                if (importFilesHash.Add(name)) importFiles.Add(fullPath);
+                else if (!importFiles.Any(path => string.Equals(Path.GetFullPath(path), fullPath, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException($"Ambiguous serialized dependency filename: {name}");
+            }
+
             Progress.Reset();
             //use a for loop because list size can change
+            LoadTiming.Reset();
             for (var i = 0; i < importFiles.Count; i++)
             {
                 LoadFile(importFiles[i]);
@@ -208,8 +250,8 @@ namespace AnimeStudio
 
             if (!SkipProcess)
             {
-                ReadAssets();
-                ProcessAssets();
+                using (LoadTiming.Measure(LoadTiming.Id.ReadAssets)) ReadAssets();
+                using (LoadTiming.Measure(LoadTiming.Id.ProcessAssets)) ProcessAssets();
             }
         }
 
@@ -242,8 +284,15 @@ namespace AnimeStudio
                 }
             }
 
-            var reader = new FileReader(fullName);
-            reader = reader.PreProcessing(Game);
+            FileReader reader;
+            using (LoadTiming.Measure(LoadTiming.Id.OpenTopLevelFile))
+            {
+                reader = new FileReader(fullName);
+            }
+            using (LoadTiming.Measure(LoadTiming.Id.PreProcessing))
+            {
+                reader = reader.PreProcessing(Game);
+            }
             LoadFile(reader);
         }
 
@@ -283,36 +332,23 @@ namespace AnimeStudio
         private void LoadFile(FileReader reader)
         {
             OffsetData.Clear();
-            if (FilterData.Items.Count > 0)
+            if (FilterData.Items.Count > 0 && !DependencyFiles.Any(path =>
+                string.Equals(Path.GetFullPath(path), reader.FullPath, StringComparison.OrdinalIgnoreCase)))
             {
-                var key = reader.FileName;
-
-                if (!OffsetData.TryGetValue(key, out var existingList))
-                    existingList = new List<long>();
-
-                var set = new HashSet<long>();
-                if (existingList != null)
-                    foreach (var off in existingList)
-                        set.Add(off);
-
-                foreach (var item in FilterData.Items)
+                bool matched;
+                List<long> offsets;
+                using (LoadTiming.Measure(LoadTiming.Id.FilterOffsets))
                 {
-                    if (string.IsNullOrEmpty(item.Source))
-                        continue;
-
-                    var itemFileName = Path.GetFileName(item.Source);
-                    if (!item.Source.Equals(key, StringComparison.OrdinalIgnoreCase) && !itemFileName.Equals(key, StringComparison.OrdinalIgnoreCase))
-                        continue;
-
-                    if (item.Offset >= 0)
-                        set.Add(item.Offset);
-                    else
-                        if (AssetsHelper.TryGet(item.Source, out var offsets) && offsets.Length > 0)
-                        foreach (var off in offsets)
-                            set.Add(off);
+                    matched = TryGetFilterOffsets(reader, out offsets);
+                }
+                if (!matched)
+                {
+                    Logger.Verbose($"Skipping {reader.FullPath}; no filter_data or dependency offsets matched");
+                    reader.Dispose();
+                    return;
                 }
 
-                OffsetData[key] = set.ToList();
+                OffsetData[reader.FileName] = offsets;
             }
 
             switch (reader.FileType)
@@ -419,7 +455,11 @@ namespace AnimeStudio
             {
                 try
                 {
-                    var assetsFile = new SerializedFile(reader, this);
+                    SerializedFile assetsFile;
+                    using (LoadTiming.Measure(LoadTiming.Id.SerializedFileCtor))
+                    {
+                        assetsFile = new SerializedFile(reader, this);
+                    }
                     assetsFile.originalPath = originalPath;
                     assetsFile.offset = originalOffset;
                     if (!string.IsNullOrEmpty(unityVersion) && (assetsFile.header.m_Version < SerializedFileFormatVersion.Unknown_7 || assetsFile.IsVersionStripped || assetsFile.unityVersion == "0.0.0"))
@@ -666,13 +706,18 @@ namespace AnimeStudio
 
                     int idx = 0;
                     int? manualTotal = (manualOffsets != null && manualOffsets.Count > 0) ? manualOffsets.Count : (int?)null;
+                    using var blockLoopScope = LoadTiming.Measure(LoadTiming.Id.BlockOffsetLoop);
                     foreach (var offset in offsetsEnumerable)
                     {
                         var name = offset.ToString("X8");
                         Logger.Verbose($"Loading Block {name}");
 
                         var dummyPath = Path.Combine(Path.GetDirectoryName(reader.FullPath), name);
-                        var subReader = new FileReader(dummyPath, stream, true);
+                        FileReader subReader;
+                        using (LoadTiming.Measure(LoadTiming.Id.SubReaderCtor))
+                        {
+                            subReader = new FileReader(dummyPath, stream, true);
+                        }
                         if (isManualOffsets)
                             subReader.Position = offset;
                         LoadGameBlockFile(subReader, reader.FullPath, offset, false);
@@ -695,6 +740,118 @@ namespace AnimeStudio
                 reader.Dispose();
             }
         }
+
+        private Dictionary<string, HashSet<long>> DependencyRootOffsets(string[] files)
+        {
+            // A negative offset is an explicit whole-file selection. Keep the
+            // existing broad behavior rather than silently narrowing it.
+            if (FilterData.Items.Count == 0 || FilterData.Items.Any(item => item.Offset < 0)) return null;
+            EnsureFilterDataIndex();
+            var result = new Dictionary<string, HashSet<long>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in files)
+            {
+                var fullPath = Path.GetFullPath(file);
+                var selected = new HashSet<long>();
+                foreach (var key in new[] { file, fullPath, Path.GetFileName(file) })
+                    if (FilterDataOffsetsBySourceKey.TryGetValue(key, out var offsets)) selected.UnionWith(offsets);
+                result[fullPath] = selected;
+            }
+            return result;
+        }
+
+        private void EnsureFilterDataIndex()
+        {
+            if (FilterDataIndexCount == FilterData.Items.Count)
+            {
+                return;
+            }
+
+            FilterDataOffsetsBySourceKey = new Dictionary<string, HashSet<long>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in FilterData.Items)
+            {
+                if (string.IsNullOrEmpty(item.Source))
+                {
+                    continue;
+                }
+
+                var offsets = new HashSet<long>();
+                if (item.Offset >= 0)
+                {
+                    offsets.Add(item.Offset);
+                }
+                else if (AssetsHelper.TryGet(item.Source, out var dependencyOffsets) && dependencyOffsets.Length > 0)
+                {
+                    foreach (var off in dependencyOffsets)
+                    {
+                        offsets.Add(off);
+                    }
+                }
+
+                if (offsets.Count == 0)
+                {
+                    continue;
+                }
+
+                AddFilterOffsets(item.Source, offsets);
+                AddFilterOffsets(Path.GetFileName(item.Source), offsets);
+            }
+
+            FilterDataIndexCount = FilterData.Items.Count;
+        }
+
+        private void AddFilterOffsets(string key, IEnumerable<long> offsets)
+        {
+            if (string.IsNullOrEmpty(key))
+            {
+                return;
+            }
+
+            if (!FilterDataOffsetsBySourceKey.TryGetValue(key, out var cachedOffsets))
+            {
+                cachedOffsets = new HashSet<long>();
+                FilterDataOffsetsBySourceKey[key] = cachedOffsets;
+            }
+
+            foreach (var offset in offsets)
+            {
+                cachedOffsets.Add(offset);
+            }
+        }
+
+        private bool TryGetFilterOffsets(FileReader reader, out List<long> offsets)
+        {
+            EnsureFilterDataIndex();
+
+            var set = new HashSet<long>();
+            if (AssetsHelper.TryGet(reader.FullPath, out var dependencyOffsets) && dependencyOffsets.Length > 0)
+            {
+                foreach (var off in dependencyOffsets)
+                {
+                    set.Add(off);
+                }
+            }
+
+            foreach (var key in new[] { reader.FullPath, reader.FileName, Path.GetFileName(reader.FullPath) })
+            {
+                if (string.IsNullOrEmpty(key))
+                {
+                    continue;
+                }
+
+                if (!FilterDataOffsetsBySourceKey.TryGetValue(key, out var keyedOffsets))
+                {
+                    continue;
+                }
+
+                foreach (var offset in keyedOffsets)
+                {
+                    set.Add(offset);
+                }
+            }
+
+            offsets = set.ToList();
+            return offsets.Count > 0;
+        }
         private void LoadGameBlockFile(FileReader reader, string originalPath = null, long originalOffset = 0, bool log = true)
         {
             if (log)
@@ -705,6 +862,7 @@ namespace AnimeStudio
             {
                 dynamic file = null;
 
+                using var containerScope = LoadTiming.Measure(LoadTiming.Id.ContainerFileCtor);
                 switch (reader.FileType)
                 {
                     case FileType.ENCRFile:
@@ -729,13 +887,18 @@ namespace AnimeStudio
                     throw new Exception("Unsupported game block file type");
 
                 Logger.Verbose($"file total size: {file.m_Header.size:X8}");
+                containerScope.Dispose();
+                using var innerScope = LoadTiming.Measure(LoadTiming.Id.InnerFileLoop);
                 foreach (var innerFile in file.fileList)
                 {
                     var dummyPath = Path.Combine(Path.GetDirectoryName(reader.FullPath), innerFile.fileName);
                     var cabReader = new FileReader(dummyPath, innerFile.stream);
                     if (cabReader.FileType == FileType.AssetsFile)
                     {
-                        LoadAssetsFromMemory(cabReader, originalPath ?? reader.FullPath, file.m_Header.unityRevision, originalOffset);
+                        using (LoadTiming.Measure(LoadTiming.Id.AssetsFromMemory))
+                        {
+                            LoadAssetsFromMemory(cabReader, originalPath ?? reader.FullPath, file.m_Header.unityRevision, originalOffset);
+                        }
                     }
                     else
                     {
@@ -841,12 +1004,46 @@ namespace AnimeStudio
         {
             Logger.Verbose("Cleaning up...");
 
+            // Whether this call actually drops loaded state. The compacting GC
+            // below is only worth its cost when it does.
+            var releasedLoadedState = assetsFileList.Count > 0 || resourceFileReaders.Count > 0;
+
             ClearLoadedAssets();
             OffsetData.Clear();
             assetsFileListHash.Clear();
 
             tokenSource.Dispose();
             tokenSource = new CancellationTokenSource();
+
+            // A blocking, compacting gen2 collection costs ~150 ms once the heap
+            // is multi-GB. Callers invoke Clear() once per input file -- for an
+            // Endfield source that is ~966 calls, and only the handful that
+            // matched the filter ever loaded anything. Because the heap stays
+            // above the threshold after the first real load, the unconditional
+            // form charged a full compacting GC to every later no-op call:
+            // measured 145.3s of a 165s export across 966 calls. Compact only
+            // after actually releasing loaded state; peak memory is still bounded
+            // because every real load is still followed by a collection.
+            // Callers invoke Clear() once per input file -- ~966 times for an
+            // Endfield source. A blocking, compacting gen2 collection costs
+            // 30-150 ms once the heap is multi-GB, and the unconditional form
+            // charged one to every call that sat above the threshold: measured
+            // 147.1s of a 166s export. Compact only when this call actually
+            // released loaded state and the heap has grown by a further
+            // threshold since the last compaction. Peak managed memory is still
+            // bounded -- it can only exceed the post-compaction level by
+            // CompactingGcThresholdBytes before the next collection runs.
+            var totalBytes = GC.GetTotalMemory(false);
+            if (releasedLoadedState
+                && totalBytes >= CompactingGcThresholdBytes
+                && totalBytes >= lastCompactedTotalBytes + CompactingGcThresholdBytes)
+            {
+                GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                GC.WaitForPendingFinalizers();
+                lastCompactedTotalBytes = GC.GetTotalMemory(false);
+                CompactingGcCount++;
+            }
         }
 
         private void ReadAssets()
@@ -865,19 +1062,28 @@ namespace AnimeStudio
                         Logger.Info("Reading assets has been cancelled !!");
                         return;
                     }
-                    var objectReader = new ObjectReader(assetsFile.reader, assetsFile, objectInfo, Game);
+                    var objectReader = new ObjectReader(assetsFile.reader, assetsFile, objectInfo, Game,
+                        RequestedObjectTypes == null || RequestedObjectTypes.Contains((ClassIDType)objectInfo.classID));
+                    Object obj;
                     try
                     {
-                        Object obj = objectReader.type switch
+                        obj = objectReader.type switch
                         {
                             ClassIDType.Animation when ClassIDType.Animation.CanParse() => new Animation(objectReader),
                             ClassIDType.AnimationClip when ClassIDType.AnimationClip.CanParse() => new AnimationClip(objectReader),
                             ClassIDType.Animator when ClassIDType.Animator.CanParse() => new Animator(objectReader),
-                            ClassIDType.AnimatorController when ClassIDType.AnimatorController.CanParse() => new AnimatorController(objectReader),
+                            // Endfield AnimatorController assets currently serialize fields the handwritten parser
+                            // does not understand. Use the generic type-tree object instead of constructing a
+                            // partially parsed controller and falling back later.
+                            ClassIDType.AnimatorController
+                                when ClassIDType.AnimatorController.CanParse()
+                                && !(objectReader.Game.Type.IsArknightsEndfieldCB3() || objectReader.Game.Type.IsArknightsEndfield())
+                                    => new AnimatorController(objectReader),
                             ClassIDType.AnimatorOverrideController when ClassIDType.AnimatorOverrideController.CanParse() => new AnimatorOverrideController(objectReader),
                             ClassIDType.AssetBundle when ClassIDType.AssetBundle.CanParse() => new AssetBundle(objectReader),
                             ClassIDType.AudioClip when ClassIDType.AudioClip.CanParse() => new AudioClip(objectReader),
                             ClassIDType.Avatar when ClassIDType.Avatar.CanParse() || Game?.Type.IsZZZ() == true => new Avatar(objectReader),
+                            ClassIDType.Cubemap when ClassIDType.Cubemap.CanParse() => new Cubemap(objectReader),
                             ClassIDType.Font when ClassIDType.Font.CanParse() => new Font(objectReader),
                             ClassIDType.GameObject when ClassIDType.GameObject.CanParse() => new GameObject(objectReader),
                             ClassIDType.IndexObject when ClassIDType.IndexObject.CanParse() => new IndexObject(objectReader),
@@ -903,19 +1109,39 @@ namespace AnimeStudio
                             ClassIDType.NapAssetBundleIndexAsset when ClassIDType.NapAssetBundleIndexAsset.CanParse() => new NapAssetBundleIndexAsset(objectReader),
                             _ => new Object(objectReader),
                         };
-                        assetsFile.AddObject(obj);
                     }
                     catch (Exception e)
                     {
-                        var sb = new StringBuilder();
-                        sb.AppendLine("Unable to load object")
-                            .AppendLine($"Assets {assetsFile.fileName}")
-                            .AppendLine($"Path {assetsFile.originalPath}")
-                            .AppendLine($"Type {objectReader.type}")
-                            .AppendLine($"PathID {objectInfo.m_PathID}")
-                            .Append(e);
-                        Logger.Error(sb.ToString());
+                        try
+                        {
+                            if (objectReader.serializedType?.m_Type == null)
+                            {
+                                throw;
+                            }
+
+                            obj = new Object(objectReader);
+                            Logger.Warning(
+                                $"Falling back to generic type-tree export for {objectReader.type} " +
+                                $"at PathID {objectInfo.m_PathID} in {assetsFile.fileName}: {e.GetType().Name}: {e.Message}"
+                            );
+                            Logger.Verbose($"Generic type-tree fallback detail: {e}");
+                        }
+                        catch (Exception fallbackException)
+                        {
+                            var sb = new StringBuilder();
+                            sb.AppendLine("Unable to load object")
+                                .AppendLine($"Assets {assetsFile.fileName}")
+                                .AppendLine($"Path {assetsFile.originalPath}")
+                                .AppendLine($"Type {objectReader.type}")
+                                .AppendLine($"PathID {objectInfo.m_PathID}")
+                                .AppendLine($"Primary error: {e}")
+                                .Append($"Fallback error: {fallbackException}");
+                            Logger.Error(sb.ToString());
+                            continue;
+                        }
                     }
+
+                    assetsFile.AddObject(obj);
 
                     Progress.Report(++i, progressCount);
                 }

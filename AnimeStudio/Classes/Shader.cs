@@ -18,24 +18,28 @@ namespace AnimeStudio
 
     public class StructParameter
     {
+        public int m_NameIndex;
+        public int m_Index;
+        public int m_ArraySize;
+        public int m_StructSize;
         public List<MatrixParameter> m_MatrixParams;
         public List<VectorParameter> m_VectorParams;
 
         public StructParameter(EndianBinaryReader reader)
         {
-            var m_NameIndex = reader.ReadInt32();
-            var m_Index = reader.ReadInt32();
-            var m_ArraySize = reader.ReadInt32();
-            var m_StructSize = reader.ReadInt32();
+            m_NameIndex = reader.ReadInt32();
+            m_Index = reader.ReadInt32();
+            m_ArraySize = reader.ReadInt32();
+            m_StructSize = reader.ReadInt32();
 
-            int numVectorParams = reader.ReadInt32();
+            int numVectorParams = reader.ReadInt32Count(fieldName: "numVectorParams");
             m_VectorParams = new List<VectorParameter>();
             for (int i = 0; i < numVectorParams; i++)
             {
                 m_VectorParams.Add(new VectorParameter(reader));
             }
 
-            int numMatrixParams = reader.ReadInt32();
+            int numMatrixParams = reader.ReadInt32Count(fieldName: "numMatrixParams");
             m_MatrixParams = new List<MatrixParameter>();
             for (int i = 0; i < numMatrixParams; i++)
             {
@@ -55,7 +59,7 @@ namespace AnimeStudio
             bindPoint = reader.ReadInt32();
         }
     }
-    
+
     public class DescriptorSetParam
     {
         public int m_NameIndex;
@@ -69,7 +73,7 @@ namespace AnimeStudio
             m_SetId = reader.ReadInt32();
             m_MaxBindingIndex = reader.ReadInt32();
 
-            var numSetBindings = reader.ReadInt32();
+            var numSetBindings = reader.ReadInt32Count(fieldName: "numSetBindings");
             m_SetBindings = new List<SetBinding>();
             for (int i = 0; i < numSetBindings; i++)
             {
@@ -172,7 +176,7 @@ namespace AnimeStudio
 
         public SerializedProperties(EndianBinaryReader reader)
         {
-            int numProps = reader.ReadInt32();
+            int numProps = reader.ReadInt32Count(fieldName: "numProps");
             m_Props = new List<SerializedProperty>();
             for (int i = 0; i < numProps; i++)
             {
@@ -329,7 +333,7 @@ namespace AnimeStudio
             m_LOD = reader.ReadInt32();
             if (reader.Game.Type.IsLoveAndDeepspace())
             {
-                int numOverrideKeywordAndStage = reader.ReadInt32();
+                int numOverrideKeywordAndStage = reader.ReadInt32Count(fieldName: "numOverrideKeywordAndStage");
                 var m_OverrideKeywordAndStage = new List<KeyValuePair<string, uint>>();
                 for (int i = 0; i < numOverrideKeywordAndStage; i++)
                 {
@@ -360,7 +364,7 @@ namespace AnimeStudio
 
         public ParserBindChannels(EndianBinaryReader reader)
         {
-            int numChannels = reader.ReadInt32();
+            int numChannels = reader.ReadInt32Count(fieldName: "numChannels");
             m_Channels = new List<ShaderBindChannel>();
             for (int i = 0; i < numChannels; i++)
             {
@@ -416,6 +420,7 @@ namespace AnimeStudio
         public int m_Index;
         public int m_SamplerIndex;
         public int m_SamplerSpace;
+        public bool m_MultiSampled;
         public sbyte m_Dim;
 
         public TextureParameter(ObjectReader reader)
@@ -438,7 +443,7 @@ namespace AnimeStudio
                 }
                 if (version[0] > 2017 || (version[0] == 2017 && version[1] >= 3)) //2017.3 and up
                 {
-                    var m_MultiSampled = reader.ReadBoolean();
+                    m_MultiSampled = reader.ReadBoolean();
                 }
                 m_Dim = reader.ReadSByte();
                 reader.AlignStream();
@@ -485,14 +490,14 @@ namespace AnimeStudio
 
             m_NameIndex = reader.ReadInt32();
 
-            int numMatrixParams = reader.ReadInt32();
+            int numMatrixParams = reader.ReadInt32Count(fieldName: "numMatrixParams");
             m_MatrixParams = new List<MatrixParameter>();
             for (int i = 0; i < numMatrixParams; i++)
             {
                 m_MatrixParams.Add(new MatrixParameter(reader));
             }
 
-            int numVectorParams = reader.ReadInt32();
+            int numVectorParams = reader.ReadInt32Count(fieldName: "numVectorParams");
             m_VectorParams = new List<VectorParameter>();
             for (int i = 0; i < numVectorParams; i++)
             {
@@ -500,7 +505,7 @@ namespace AnimeStudio
             }
             if (version[0] > 2017 || (version[0] == 2017 && version[1] >= 3)) //2017.3 and up
             {
-                int numStructParams = reader.ReadInt32();
+                int numStructParams = reader.ReadInt32Count(fieldName: "numStructParams");
                 m_StructParams = new List<StructParameter>();
                 for (int i = 0; i < numStructParams; i++)
                 {
@@ -586,56 +591,56 @@ namespace AnimeStudio
 
         public SerializedProgramParameters(ObjectReader reader)
         {
-            int numVectorParams = reader.ReadInt32();
+            int numVectorParams = reader.ReadInt32Count(fieldName: "numVectorParams");
             m_VectorParams = new List<VectorParameter>();
             for (int i = 0; i < numVectorParams; i++)
             {
                 m_VectorParams.Add(new VectorParameter(reader));
             }
 
-            int numMatrixParams = reader.ReadInt32();
+            int numMatrixParams = reader.ReadInt32Count(fieldName: "numMatrixParams");
             m_MatrixParams = new List<MatrixParameter>();
             for (int i = 0; i < numMatrixParams; i++)
             {
                 m_MatrixParams.Add(new MatrixParameter(reader));
             }
 
-            int numTextureParams = reader.ReadInt32();
+            int numTextureParams = reader.ReadInt32Count(fieldName: "numTextureParams");
             m_TextureParams = new List<TextureParameter>();
             for (int i = 0; i < numTextureParams; i++)
             {
                 m_TextureParams.Add(new TextureParameter(reader));
             }
 
-            int numBufferParams = reader.ReadInt32();
+            int numBufferParams = reader.ReadInt32Count(fieldName: "numBufferParams");
             m_BufferParams = new List<BufferBinding>();
             for (int i = 0; i < numBufferParams; i++)
             {
                 m_BufferParams.Add(new BufferBinding(reader));
             }
 
-            int numConstantBuffers = reader.ReadInt32();
+            int numConstantBuffers = reader.ReadInt32Count(fieldName: "numConstantBuffers");
             m_ConstantBuffers = new List<ConstantBuffer>();
             for (int i = 0; i < numConstantBuffers; i++)
             {
                 m_ConstantBuffers.Add(new ConstantBuffer(reader));
             }
 
-            int numConstantBufferBindings = reader.ReadInt32();
+            int numConstantBufferBindings = reader.ReadInt32Count(fieldName: "numConstantBufferBindings");
             m_ConstantBufferBindings = new List<BufferBinding>();
             for (int i = 0; i < numConstantBufferBindings; i++)
             {
                 m_ConstantBufferBindings.Add(new BufferBinding(reader));
             }
 
-            int numUAVParams = reader.ReadInt32();
+            int numUAVParams = reader.ReadInt32Count(fieldName: "numUAVParams");
             m_UAVParams = new List<UAVParameter>();
             for (int i = 0; i < numUAVParams; i++)
             {
                 m_UAVParams.Add(new UAVParameter(reader));
             }
 
-            int numSamplers = reader.ReadInt32();
+            int numSamplers = reader.ReadInt32Count(fieldName: "numSamplers");
             m_Samplers = new List<SamplerParameter>();
             for (int i = 0; i < numSamplers; i++)
             {
@@ -644,7 +649,7 @@ namespace AnimeStudio
 
             if (reader.Game.Type.IsArknightsEndfieldCB3() || reader.Game.Type.IsArknightsEndfield())
             {
-                int numDescriptorSetParams = reader.ReadInt32();
+                int numDescriptorSetParams = reader.ReadInt32Count(fieldName: "numDescriptorSetParams");
                 m_DescriptorSetParams = new List<DescriptorSetParam>();
                 for (int i = 0; i < numDescriptorSetParams; i++)
                 {
@@ -679,7 +684,7 @@ namespace AnimeStudio
         public SerializedSubProgram(ObjectReader reader)
         {
             var version = reader.version;
-            
+
             if (reader.Game.Type.IsLoveAndDeepspace())
             {
                 var m_CodeHash = new Hash128(reader);
@@ -743,49 +748,49 @@ namespace AnimeStudio
             {
                 try
                 {
-                    int numVectorParams = reader.ReadInt32();
+                    int numVectorParams = reader.ReadInt32Count(fieldName: "numVectorParams");
                     m_VectorParams = new List<VectorParameter>();
                     for (int i = 0; i < numVectorParams; i++)
                     {
                         m_VectorParams.Add(new VectorParameter(reader));
                     }
 
-                    int numMatrixParams = reader.ReadInt32();
+                    int numMatrixParams = reader.ReadInt32Count(fieldName: "numMatrixParams");
                     m_MatrixParams = new List<MatrixParameter>();
                     for (int i = 0; i < numMatrixParams; i++)
                     {
                         m_MatrixParams.Add(new MatrixParameter(reader));
                     }
 
-                    int numTextureParams = reader.ReadInt32();
+                    int numTextureParams = reader.ReadInt32Count(fieldName: "numTextureParams");
                     m_TextureParams = new List<TextureParameter>();
                     for (int i = 0; i < numTextureParams; i++)
                     {
                         m_TextureParams.Add(new TextureParameter(reader));
                     }
 
-                    int numBufferParams = reader.ReadInt32();
+                    int numBufferParams = reader.ReadInt32Count(fieldName: "numBufferParams");
                     m_BufferParams = new List<BufferBinding>();
                     for (int i = 0; i < numBufferParams; i++)
                     {
                         m_BufferParams.Add(new BufferBinding(reader));
                     }
 
-                    int numConstantBuffers = reader.ReadInt32();
+                    int numConstantBuffers = reader.ReadInt32Count(fieldName: "numConstantBuffers");
                     m_ConstantBuffers = new List<ConstantBuffer>();
                     for (int i = 0; i < numConstantBuffers; i++)
                     {
                         m_ConstantBuffers.Add(new ConstantBuffer(reader));
                     }
 
-                    int numConstantBufferBindings = reader.ReadInt32();
+                    int numConstantBufferBindings = reader.ReadInt32Count(fieldName: "numConstantBufferBindings");
                     m_ConstantBufferBindings = new List<BufferBinding>();
                     for (int i = 0; i < numConstantBufferBindings; i++)
                     {
                         m_ConstantBufferBindings.Add(new BufferBinding(reader));
                     }
 
-                    int numUAVParams = reader.ReadInt32();
+                    int numUAVParams = reader.ReadInt32Count(fieldName: "numUAVParams");
                     m_UAVParams = new List<UAVParameter>();
                     for (int i = 0; i < numUAVParams; i++)
                     {
@@ -794,7 +799,7 @@ namespace AnimeStudio
 
                     if (version[0] >= 2017) //2017 and up
                     {
-                        int numSamplers = reader.ReadInt32();
+                        int numSamplers = reader.ReadInt32Count(fieldName: "numSamplers");
                         m_Samplers = new List<SamplerParameter>();
                         for (int i = 0; i < numSamplers; i++)
                         {
@@ -824,7 +829,7 @@ namespace AnimeStudio
 
                 if (HasInstancedStructuredBuffers(reader.serializedType))
                 {
-                    int numInstancedStructuredBuffers = reader.ReadInt32();
+                    int numInstancedStructuredBuffers = reader.ReadInt32Count(fieldName: "numInstancedStructuredBuffers");
                     var m_InstancedStructuredBuffers = new List<ConstantBuffer>();
                     for (int i = 0; i < numInstancedStructuredBuffers; i++)
                     {
@@ -872,7 +877,7 @@ namespace AnimeStudio
                 return;
             }
 
-            int numSubPrograms = reader.ReadInt32();
+            int numSubPrograms = reader.ReadInt32Count(fieldName: "numSubPrograms");
             m_SubPrograms = new List<SerializedSubProgram>();
             for (int i = 0; i < numSubPrograms; i++)
             {
@@ -884,12 +889,12 @@ namespace AnimeStudio
                (version[0] == 2022 && version[1] > 1) ||
                version[0] == 2022 && version[1] == 1 && version[2] >= 13) //2022.1.13f1 and up
             {
-                int numPlayerSubPrograms = reader.ReadInt32();
+                int numPlayerSubPrograms = reader.ReadInt32Count(fieldName: "numPlayerSubPrograms");
                 m_PlayerSubPrograms = new List<List<SerializedPlayerSubProgram>>();
                 for (int i = 0; i < numPlayerSubPrograms; i++)
                 {
                     m_PlayerSubPrograms.Add(new List<SerializedPlayerSubProgram>());
-                    int numPlatformPrograms = reader.ReadInt32();
+                    int numPlatformPrograms = reader.ReadInt32Count(fieldName: "numPlatformPrograms");
                     for (int j = 0; j < numPlatformPrograms; j++)
                     {
                         m_PlayerSubPrograms[i].Add(new SerializedPlayerSubProgram(reader));
@@ -913,6 +918,25 @@ namespace AnimeStudio
                 m_SerializedKeywordStateMask = reader.ReadUInt16Array();
                 reader.AlignStream();
             }
+        }
+    }
+
+    public class SubShaderBlob
+    {
+        public int m_ShaderLOD;
+        public byte[] m_CompressedBlob;
+        public uint[][] m_Offsets;
+        public uint[][] m_CompressedLengths;
+        public uint[][] m_DecompressedLengths;
+
+        public SubShaderBlob(ObjectReader reader)
+        {
+            m_ShaderLOD = reader.ReadInt32();
+            m_CompressedBlob = reader.ReadUInt8Array();
+            reader.AlignStream();
+            m_Offsets = reader.ReadUInt32ArrayArray();
+            m_CompressedLengths = reader.ReadUInt32ArrayArray();
+            m_DecompressedLengths = reader.ReadUInt32ArrayArray();
         }
     }
 
@@ -952,7 +976,7 @@ namespace AnimeStudio
 
             if (version[0] > 2020 || (version[0] == 2020 && version[1] >= 2)) //2020.2 and up
             {
-                int numEditorDataHash = reader.ReadInt32();
+                int numEditorDataHash = reader.ReadInt32Count(16, "numEditorDataHash");
                 m_EditorDataHash = new List<Hash128>();
                 for (int i = 0; i < numEditorDataHash; i++)
                 {
@@ -970,7 +994,7 @@ namespace AnimeStudio
                 }
             }
 
-            int numIndices = reader.ReadInt32();
+            int numIndices = reader.ReadInt32Count(fieldName: "numIndices");
             m_NameIndices = new List<KeyValuePair<string, int>>();
             for (int i = 0; i < numIndices; i++)
             {
@@ -1022,7 +1046,7 @@ namespace AnimeStudio
 
         public SerializedTagMap(EndianBinaryReader reader)
         {
-            int numTags = reader.ReadInt32();
+            int numTags = reader.ReadInt32Count(fieldName: "numTags");
             tags = new List<KeyValuePair<string, string>>();
             for (int i = 0; i < numTags; i++)
             {
@@ -1039,7 +1063,7 @@ namespace AnimeStudio
 
         public SerializedSubShader(ObjectReader reader)
         {
-            int numPasses = reader.ReadInt32();
+            int numPasses = reader.ReadInt32Count(fieldName: "numPasses");
             m_Passes = new List<SerializedPass>();
             for (int i = 0; i < numPasses; i++)
             {
@@ -1095,7 +1119,7 @@ namespace AnimeStudio
 
             m_PropInfo = new SerializedProperties(reader);
 
-            int numSubShaders = reader.ReadInt32();
+            int numSubShaders = reader.ReadInt32Count(fieldName: "numSubShaders");
             m_SubShaders = new List<SerializedSubShader>();
             for (int i = 0; i < numSubShaders; i++)
             {
@@ -1117,7 +1141,7 @@ namespace AnimeStudio
             m_CustomEditorName = reader.ReadAlignedString();
             m_FallbackName = reader.ReadAlignedString();
 
-            int numDependencies = reader.ReadInt32();
+            int numDependencies = reader.ReadInt32Count(fieldName: "numDependencies");
             m_Dependencies = new List<SerializedShaderDependency>();
             for (int i = 0; i < numDependencies; i++)
             {
@@ -1126,7 +1150,7 @@ namespace AnimeStudio
 
             if (version[0] >= 2021) //2021.1 and up
             {
-                int m_CustomEditorForRenderPipelinesSize = reader.ReadInt32();
+                int m_CustomEditorForRenderPipelinesSize = reader.ReadInt32Count(fieldName: "m_CustomEditorForRenderPipelinesSize");
                 m_CustomEditorForRenderPipelines = new List<SerializedCustomEditorForRenderPipeline>();
                 for (int i = 0; i < m_CustomEditorForRenderPipelinesSize; i++)
                 {
@@ -1224,12 +1248,15 @@ namespace AnimeStudio
         public bool m_UseExternalBlobs;
         public int[] m_SubShaderBinaryDataLODs;
         public List<PPtr<SubShaderBinaryData>> m_SubShaderBinaryData;
+        public bool m_EnableShaderLODStreaming;
+        public List<SubShaderBlob> subShaderBlobs;
         public ShaderCompilerPlatform[] platforms;
         public uint[][] offsets;
         public uint[][] compressedLengths;
         public uint[][] decompressedLengths;
         public byte[] compressedBlob;
         public uint[] stageCounts;
+        public int m_CompressionType;
         public ShaderPlatformInfos[] platformInfos;
 
         public override string Name => m_ParsedForm?.m_Name ?? m_Name;
@@ -1259,14 +1286,26 @@ namespace AnimeStudio
                     Logger.Error($"Cannot parse shader, no more bytes left for asset {reader.assetsFile.fileName} of {reader.assetsFile.originalPath} at path {reader.m_PathID}.");
                     return;
                 }
-                if (reader.Game.Type.IsArknightsEndfieldCB3() || reader.Game.Type.IsArknightsEndfield())
+                if (reader.Game.Type.IsArknightsEndfield())
+                {
+                    m_EnableShaderLODStreaming = reader.ReadBoolean();
+                    reader.AlignStream();
+
+                    int numSubShaderBlobs = reader.ReadInt32Count(fieldName: "numSubShaderBlobs");
+                    subShaderBlobs = new List<SubShaderBlob>();
+                    for (int i = 0; i < numSubShaderBlobs; i++)
+                    {
+                        subShaderBlobs.Add(new SubShaderBlob(reader));
+                    }
+                }
+                else if (reader.Game.Type.IsArknightsEndfieldCB3())
                 {
                     m_UseExternalBlobs = reader.ReadBoolean();
                     reader.AlignStream();
                     m_SubShaderBinaryDataLODs = reader.ReadInt32Array();
                     reader.AlignStream();
 
-                    int numSubShaderBinaryData = reader.ReadInt32();
+                    int numSubShaderBinaryData = reader.ReadInt32Count(fieldName: "numSubShaderBinaryData");
                     m_SubShaderBinaryData = new List<PPtr<SubShaderBinaryData>>();
                     for (int i = 0; i < numSubShaderBinaryData; i++)
                     {
@@ -1277,7 +1316,7 @@ namespace AnimeStudio
                 platforms = reader.ReadUInt32Array().Select(x => (ShaderCompilerPlatform)x).ToArray();
                 if (reader.Game.Type.IsSRGroup())
                 {
-                    int numPlatformInfos = reader.ReadInt32();
+                    int numPlatformInfos = reader.ReadInt32Count(fieldName: "numPlatformInfos");
                     platformInfos = new ShaderPlatformInfos[numPlatformInfos];
 
                     for (int i = 0; i < numPlatformInfos; i++)
@@ -1331,10 +1370,10 @@ namespace AnimeStudio
 
                 if (reader.Game.Type.IsArknightsEndfieldCB3() || reader.Game.Type.IsArknightsEndfield())
                 {
-                    var m_CompressionType = reader.ReadInt32();
+                    m_CompressionType = reader.ReadInt32();
                 }
 
-                var m_DependenciesCount = reader.ReadInt32();
+                var m_DependenciesCount = reader.ReadInt32Count(fieldName: "m_DependenciesCount");
                 for (int i = 0; i < m_DependenciesCount; i++)
                 {
                     new PPtr<Shader>(reader);
@@ -1342,7 +1381,7 @@ namespace AnimeStudio
 
                 if (version[0] >= 2018)
                 {
-                    var m_NonModifiableTexturesCount = reader.ReadInt32();
+                    var m_NonModifiableTexturesCount = reader.ReadInt32Count(fieldName: "m_NonModifiableTexturesCount");
                     for (int i = 0; i < m_NonModifiableTexturesCount; i++)
                     {
                         var first = reader.ReadAlignedString();

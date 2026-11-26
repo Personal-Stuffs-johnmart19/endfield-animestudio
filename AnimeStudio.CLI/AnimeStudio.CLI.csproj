@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-	<TargetFrameworks>net9.0-windows;net10.0-windows</TargetFrameworks>
+	<TargetFrameworks>net9.0-windows;net10.0-windows;net8.0-windows</TargetFrameworks>
 	<ApplicationIcon>Resources\as.ico</ApplicationIcon>
 	<Copyright>Copyright © Escartem 2024-2026; Copyright © Razmoth 2022-2024; Copyright © Perfare 2018-2022</Copyright>
 	<RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -9,6 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="9.0.10" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="System.CommandLine" Version="2.0.9" />
     <PackageReference Include="System.Configuration.ConfigurationManager" Version="10.0.9" />
@@ -25,6 +27,16 @@
 			<TargetPath>LICENSE</TargetPath>
 		</ContentWithTargetPath>
 	</ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AnimeStudio.CLI.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="Resources\ObjectIndexSchemaV1.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
 
   <ItemGroup>
     <Compile Update="Settings.cs">

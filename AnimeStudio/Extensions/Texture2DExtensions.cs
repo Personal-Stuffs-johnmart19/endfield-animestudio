@@ -37,22 +37,34 @@ namespace AnimeStudio
 
         public static SKBitmap ConvertToImage(this Texture2D m_Texture2D, bool flip)
         {
-            var converter = new Texture2DConverter(m_Texture2D);
-            byte[] buff = ArrayPool<byte>.Shared.Rent(m_Texture2D.m_Width * m_Texture2D.m_Height * 4);
+            return ConvertToImage(new Texture2DConverter(m_Texture2D), m_Texture2D.m_Width, m_Texture2D.m_Height, flip);
+        }
+
+        public static SKBitmap ConvertRawToImage(TextureFormat textureFormat, int width, int height, byte[] data, bool flip)
+        {
+            return ConvertToImage(new Texture2DConverter(textureFormat, width, height, data), width, height, flip);
+        }
+
+        private static SKBitmap ConvertToImage(Texture2DConverter converter, int width, int height, bool flip)
+        {
+            byte[] buff = ArrayPool<byte>.Shared.Rent(width * height * 4);
             try
             {
-                if (converter.DecodeTexture2D(buff))
+                if (!converter.DecodeTexture2D(buff))
                 {
-                    var image = ImageExtensions.CreateBitmapFromBgra(buff, m_Texture2D.m_Width, m_Texture2D.m_Height);
-                    if (flip)
-                    {
-                        var flippedImage = image.FlipVertical();
-                        image.Dispose();
-                        image = flippedImage;
-                    }
+                    return null;
+                }
+
+                var image = ImageExtensions.CreateBitmapFromBgra(buff, width, height);
+                if (!flip)
+                {
                     return image;
                 }
-                return null;
+
+                using (image)
+                {
+                    return image.FlipVertical();
+                }
             }
             finally
             {

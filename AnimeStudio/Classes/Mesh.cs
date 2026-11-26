@@ -107,6 +107,7 @@ namespace AnimeStudio
         public byte stream;
         public byte offset;
         public byte format;
+        public byte rawDimension;
         public byte dimension;
 
         public ChannelInfo() { }
@@ -116,7 +117,8 @@ namespace AnimeStudio
             stream = reader.ReadByte();
             offset = reader.ReadByte();
             format = reader.ReadByte();
-            dimension = (byte)(reader.ReadByte() & 0xF);
+            rawDimension = reader.ReadByte();
+            dimension = (byte)(rawDimension & 0xF);
         }
     }
 
@@ -138,10 +140,14 @@ namespace AnimeStudio
             }
 
             m_VertexCount = reader.ReadUInt32();
+            if (m_VertexCount > int.MaxValue)
+            {
+                throw new InvalidDataException($"Mesh vertex count {m_VertexCount} is too large.");
+            }
 
             if (version[0] >= 4) //4.0 and up
             {
-                var m_ChannelsSize = reader.ReadInt32();
+                var m_ChannelsSize = reader.ReadInt32Count(4, "m_ChannelsSize");
                 m_Channels = new List<ChannelInfo>();
                 for (int i = 0; i < m_ChannelsSize; i++)
                 {
@@ -151,7 +157,7 @@ namespace AnimeStudio
 
             if (version[0] < 5) //5.0 down
             {
-                var numStreams = version[0] < 4 ? 4 : reader.ReadInt32();
+                var numStreams = version[0] < 4 ? 4 : reader.ReadInt32Count(8, "numStreams");
                 m_Streams = new List<StreamInfo>();
                 for (int i = 0; i < numStreams; i++)
                 {
@@ -201,9 +207,14 @@ namespace AnimeStudio
                     dividerOp = 0,
                     frequency = 0
                 });
-                offset += m_VertexCount * stride;
+                var nextOffset = (ulong)offset + (ulong)m_VertexCount * stride;
                 //static size_t AlignStreamSize (size_t size) { return (size + (kVertexStreamAlign-1)) & ~(kVertexStreamAlign-1); }
-                offset = (offset + (16u - 1u)) & ~(16u - 1u);
+                nextOffset = (nextOffset + 15UL) & ~15UL;
+                if (nextOffset > uint.MaxValue)
+                {
+                    throw new InvalidDataException($"Mesh vertex stream size {nextOffset} is too large.");
+                }
+                offset = (uint)nextOffset;
             }
         }
 
@@ -535,11 +546,45 @@ namespace AnimeStudio
         private VertexData m_VertexData;
         private CompressedMesh m_CompressedMesh;
         private StreamingInfo m_StreamData;
-        private bool m_CollisionMeshBaked = false;
+        public bool m_CollisionMeshOnly;
+        public bool m_CollisionMeshBaked;
+        public bool m_CollisionMeshConvex;
+        public CollisionPayloadInfo ConvexCollision { get; private set; } = CollisionPayloadInfo.Describe(null);
+        public CollisionPayloadInfo TriangleCollision { get; private set; } = CollisionPayloadInfo.Describe(null);
 
         public static bool HasVertexColorSkinning(SerializedType type) => type.Match("413A501B79022BF2DF389A82002FC81F");
 
         public List<uint> m_Indices = new List<uint>();
+
+        private static int CheckedMultiply(int value, int multiplier, string fieldName)
+        {
+            if (value < 0)
+            {
+                throw new InvalidDataException($"{fieldName} is negative ({value}).");
+            }
+
+            try
+            {
+                return checked(value * multiplier);
+            }
+            catch (OverflowException ex)
+            {
+                throw new InvalidDataException($"{fieldName} value {value} overflows when multiplied by {multiplier}.", ex);
+            }
+        }
+
+        private static int CheckedElementCount(uint value, int divisor, int multiplier, string fieldName)
+        {
+            if (divisor <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(divisor));
+            }
+            if (value > int.MaxValue)
+            {
+                throw new InvalidDataException($"{fieldName} value {value} is too large.");
+            }
+            return CheckedMultiply((int)(value / divisor), multiplier, fieldName);
+        }
 
         public Mesh(ObjectReader reader) : base(reader)
         {
@@ -550,10 +595,14 @@ namespace AnimeStudio
 
             if (version[0] == 2 && version[1] <= 5) //2.5 and down
             {
-                int m_IndexBuffer_size = reader.ReadInt32();
+                int m_IndexBuffer_size = reader.ReadInt32Count(fieldName: "m_IndexBuffer_size");
 
                 if (m_Use16BitIndices)
                 {
+                    if (m_IndexBuffer_size % 2 != 0)
+                    {
+                        throw new InvalidDataException($"16-bit index buffer byte size {m_IndexBuffer_size} is not aligned.");
+                    }
                     m_IndexBuffer = new uint[m_IndexBuffer_size / 2];
                     for (int i = 0; i < m_IndexBuffer_size / 2; i++)
                     {
@@ -563,11 +612,15 @@ namespace AnimeStudio
                 }
                 else
                 {
+                    if (m_IndexBuffer_size % 4 != 0)
+                    {
+                        throw new InvalidDataException($"32-bit index buffer byte size {m_IndexBuffer_size} is not aligned.");
+                    }
                     m_IndexBuffer = reader.ReadUInt32Array(m_IndexBuffer_size / 4);
                 }
             }
 
-            int m_SubMeshesSize = reader.ReadInt32();
+            int m_SubMeshesSize = reader.ReadInt32Count(12, "m_SubMeshesSize");
             m_SubMeshes = new List<SubMesh>();
             for (int i = 0; i < m_SubMeshesSize; i++)
             {
@@ -590,7 +643,7 @@ namespace AnimeStudio
             {
                 if (version[0] >= 2019) //2019 and up
                 {
-                    var m_BonesAABBSize = reader.ReadInt32();
+                    var m_BonesAABBSize = reader.ReadInt32Count(24, "m_BonesAABBSize");
                     var m_BonesAABB = new List<MinMaxAABB>();
                     for (int i = 0; i < m_BonesAABBSize; i++)
                     {
@@ -624,9 +677,9 @@ namespace AnimeStudio
                     }
                     if (reader.Game.Type.IsArknightsEndfieldCB3() || reader.Game.Type.IsArknightsEndfield())
                     {
-                        var m_CollisionMeshOnly = reader.ReadBoolean();
+                        m_CollisionMeshOnly = reader.ReadBoolean();
                         m_CollisionMeshBaked = reader.ReadBoolean();
-                        var m_CollisionMeshConvex = reader.ReadBoolean();
+                        m_CollisionMeshConvex = reader.ReadBoolean();
                     }
                     if (reader.Game.Type.IsHYGCB1())
                     {
@@ -638,9 +691,9 @@ namespace AnimeStudio
                     }
                     if (reader.Game.Type.IsArknightsEndfieldCB2())
                     {
-                        var m_CollisionMeshOnly = reader.ReadBoolean();
+                        m_CollisionMeshOnly = reader.ReadBoolean();
                         m_CollisionMeshBaked = reader.ReadBoolean();
-                        var m_CollisionMeshConvex = reader.ReadBoolean();
+                        m_CollisionMeshConvex = reader.ReadBoolean();
                     }
                 }
                 reader.AlignStream();
@@ -664,9 +717,13 @@ namespace AnimeStudio
                     m_Use16BitIndices = m_IndexFormat == 0;
                 }
 
-                int m_IndexBuffer_size = reader.ReadInt32();
+                int m_IndexBuffer_size = reader.ReadInt32Count(fieldName: "m_IndexBuffer_size");
                 if (m_Use16BitIndices)
                 {
+                    if (m_IndexBuffer_size % 2 != 0)
+                    {
+                        throw new InvalidDataException($"16-bit index buffer byte size {m_IndexBuffer_size} is not aligned.");
+                    }
                     m_IndexBuffer = new uint[m_IndexBuffer_size / 2];
                     for (int i = 0; i < m_IndexBuffer_size / 2; i++)
                     {
@@ -676,16 +733,20 @@ namespace AnimeStudio
                 }
                 else
                 {
+                    if (m_IndexBuffer_size % 4 != 0)
+                    {
+                        throw new InvalidDataException($"32-bit index buffer byte size {m_IndexBuffer_size} is not aligned.");
+                    }
                     m_IndexBuffer = reader.ReadUInt32Array(m_IndexBuffer_size / 4);
                 }
             }
 
             if (version[0] < 3 || (version[0] == 3 && version[1] < 5)) //3.4.2 and earlier
             {
-                m_VertexCount = reader.ReadInt32();
-                m_Vertices = reader.ReadSingleArray(m_VertexCount * 3); //Vector3
+                m_VertexCount = reader.ReadInt32Count(12, "m_VertexCount");
+                m_Vertices = reader.ReadSingleArray(CheckedMultiply(m_VertexCount, 3, nameof(m_VertexCount))); //Vector3
 
-                var skinNum = reader.ReadInt32();
+                var skinNum = reader.ReadInt32Count(32, "skinNum");
                 m_Skin = new List<BoneWeights4>();
                 for (int s = 0; s < skinNum; s++)
                 {
@@ -694,15 +755,15 @@ namespace AnimeStudio
 
                 m_BindPose = reader.ReadMatrixArray();
 
-                m_UV0 = reader.ReadSingleArray(reader.ReadInt32() * 2); //Vector2
+                m_UV0 = reader.ReadSingleArray(CheckedMultiply(reader.ReadInt32Count(8, "m_UV0 count"), 2, "m_UV0 count")); //Vector2
 
-                m_UV1 = reader.ReadSingleArray(reader.ReadInt32() * 2); //Vector2
+                m_UV1 = reader.ReadSingleArray(CheckedMultiply(reader.ReadInt32Count(8, "m_UV1 count"), 2, "m_UV1 count")); //Vector2
 
                 if (version[0] == 2 && version[1] <= 5) //2.5 and down
                 {
-                    int m_TangentSpace_size = reader.ReadInt32();
-                    m_Normals = new float[m_TangentSpace_size * 3];
-                    m_Tangents = new float[m_TangentSpace_size * 4];
+                    int m_TangentSpace_size = reader.ReadInt32Count(28, "m_TangentSpace_size");
+                    m_Normals = new float[CheckedMultiply(m_TangentSpace_size, 3, nameof(m_TangentSpace_size))];
+                    m_Tangents = new float[CheckedMultiply(m_TangentSpace_size, 4, nameof(m_TangentSpace_size))];
                     for (int v = 0; v < m_TangentSpace_size; v++)
                     {
                         m_Normals[v * 3] = reader.ReadSingle();
@@ -716,16 +777,16 @@ namespace AnimeStudio
                 }
                 else //2.6.0 and later
                 {
-                    m_Tangents = reader.ReadSingleArray(reader.ReadInt32() * 4); //Vector4
+                    m_Tangents = reader.ReadSingleArray(CheckedMultiply(reader.ReadInt32Count(16, "m_Tangents count"), 4, "m_Tangents count")); //Vector4
 
-                    m_Normals = reader.ReadSingleArray(reader.ReadInt32() * 3); //Vector3
+                    m_Normals = reader.ReadSingleArray(CheckedMultiply(reader.ReadInt32Count(12, "m_Normals count"), 3, "m_Normals count")); //Vector3
                 }
             }
             else
             {
                 if (version[0] < 2018 || (version[0] == 2018 && version[1] < 2)) //2018.2 down
                 {
-                    var skinNum = reader.ReadInt32();
+                    var skinNum = reader.ReadInt32Count(32, "skinNum");
                     m_Skin = new List<BoneWeights4>();
                     for (int s = 0; s < skinNum; s++)
                     {
@@ -750,15 +811,17 @@ namespace AnimeStudio
 
             if (version[0] < 3 || (version[0] == 3 && version[1] <= 4)) //3.4.2 and earlier
             {
-                int m_Colors_size = reader.ReadInt32();
-                m_Colors = new float[m_Colors_size * 4];
-                for (int v = 0; v < m_Colors_size * 4; v++)
+                int m_Colors_size = reader.ReadInt32Count(4, "m_Colors_size");
+                var colorComponentCount = CheckedMultiply(m_Colors_size, 4, nameof(m_Colors_size));
+                m_Colors = new float[colorComponentCount];
+                for (int v = 0; v < colorComponentCount; v++)
                 {
                     m_Colors[v] = (float)reader.ReadByte() / 0xFF;
                 }
 
-                int m_CollisionTriangles_size = reader.ReadInt32();
-                reader.Position += m_CollisionTriangles_size * 4; //UInt32 indices
+                int m_CollisionTriangles_size = reader.ReadInt32Count(4, "m_CollisionTriangles_size");
+                reader.EnsureReadable(CheckedMultiply(m_CollisionTriangles_size, 4, nameof(m_CollisionTriangles_size)), nameof(m_CollisionTriangles_size));
+                reader.Position += CheckedMultiply(m_CollisionTriangles_size, 4, nameof(m_CollisionTriangles_size)); //UInt32 indices
                 int m_CollisionVertexCount = reader.ReadInt32();
             }
 
@@ -776,9 +839,9 @@ namespace AnimeStudio
 
             if (version[0] >= 5) //5.0 and up
             {
-                var m_BakedConvexCollisionMesh = reader.ReadUInt8Array();
+                ConvexCollision = CollisionPayloadInfo.Describe(reader.ReadUInt8Array());
                 reader.AlignStream();
-                var m_BakedTriangleCollisionMesh = reader.ReadUInt8Array();
+                TriangleCollision = CollisionPayloadInfo.Describe(reader.ReadUInt8Array());
                 reader.AlignStream();
                 if (reader.Game.Type.IsBH3())
                 {
@@ -889,12 +952,18 @@ namespace AnimeStudio
         private void ReadVertexData()
         {
             m_VertexCount = (int)m_VertexData.m_VertexCount;
+            bool explicitFourBlendWeights = false;
 
             for (var chn = 0; chn < m_VertexData.m_Channels.Count; chn++)
             {
                 var m_Channel = m_VertexData.m_Channels[chn];
                 if (m_Channel.dimension > 0)
                 {
+                    if (m_Channel.stream >= m_VertexData.m_Streams.Count)
+                    {
+                        throw new InvalidDataException($"Mesh channel {chn} references missing stream {m_Channel.stream}.");
+                    }
+
                     var m_Stream = m_VertexData.m_Streams[m_Channel.stream];
                     var channelMask = new BitArray(new[] { (int)m_Stream.channelMask });
                     if (channelMask.Get(chn))
@@ -906,7 +975,28 @@ namespace AnimeStudio
 
                         var vertexFormat = MeshHelper.ToVertexFormat(m_Channel.format, version);
                         var componentByteSize = (int)MeshHelper.GetFormatSize(vertexFormat);
-                        var componentBytes = new byte[m_VertexCount * m_Channel.dimension * componentByteSize];
+                        var componentsPerVertex = m_Channel.dimension;
+                        var componentCount = CheckedMultiply(m_VertexCount, componentsPerVertex, $"mesh channel {chn} components");
+                        var componentByteCount = CheckedMultiply(componentCount, componentByteSize, $"mesh channel {chn} bytes");
+
+                        if (m_VertexData.m_DataSize == null)
+                        {
+                            throw new InvalidDataException("Mesh vertex data buffer is missing.");
+                        }
+                        if (m_VertexCount > 0)
+                        {
+                            var lastVertexOffset = (ulong)m_Stream.offset + m_Channel.offset + (ulong)m_Stream.stride * (uint)(m_VertexCount - 1);
+                            var requiredEnd = lastVertexOffset + (ulong)componentByteSize * componentsPerVertex;
+                            if (requiredEnd > (ulong)m_VertexData.m_DataSize.Length)
+                            {
+                                throw new EndOfStreamException(
+                                    $"Mesh channel {chn} requires vertex data through byte {requiredEnd}, " +
+                                    $"but buffer has {m_VertexData.m_DataSize.Length} bytes."
+                                );
+                            }
+                        }
+
+                        var componentBytes = new byte[componentByteCount];
                         for (int v = 0; v < m_VertexCount; v++)
                         {
                             var vertexOffset = (int)m_Stream.offset + m_Channel.offset + (int)m_Stream.stride * v;
@@ -930,10 +1020,14 @@ namespace AnimeStudio
 
                         int[] componentsIntArray = null;
                         float[] componentsFloatArray = null;
-                        if (reader.Game.Type.IsArknightsEndfieldGroup() && chn == 1 && m_Channel.dimension == 1)
+                        if (reader.Game.Type.IsArknightsEndfieldGroup() && chn == 1 && m_Channel.rawDimension == 0x31 && m_Channel.dimension == 1)
                         {
-                            //componentsFloatArray = MeshHelper.BytesToFloatArray(componentBytes, vertexFormat);
-                            componentsFloatArray = MeshHelper.DecompressEndfieldNormal(componentBytes, vertexFormat);
+                            MeshHelper.DecompressEndfieldNormalAndTangent(
+                                componentBytes,
+                                vertexFormat,
+                                out componentsFloatArray,
+                                out m_Tangents
+                            );
                         }
                         else
                         {
@@ -989,6 +1083,8 @@ namespace AnimeStudio
                                     {
                                         InitMSkin();
                                     }
+                                    // Four stored weights must survive without complement round trips.
+                                    explicitFourBlendWeights = m_Channel.dimension == 4;
                                     for (int i = 0; i < m_VertexCount; i++)
                                     {
                                         for (int j = 0; j < m_Channel.dimension; j++)
@@ -996,7 +1092,8 @@ namespace AnimeStudio
                                             m_Skin[i].weight[j] = componentsFloatArray[i * m_Channel.dimension + j];
                                         }
 
-                                        m_Skin[i].weight[0] = 1.0f - m_Skin[i].weight.Sum();
+                                        if (!explicitFourBlendWeights)
+                                            m_Skin[i].weight[0] = 1.0f - m_Skin[i].weight.Sum();
 
                                     }
                                     break;
@@ -1012,7 +1109,8 @@ namespace AnimeStudio
                                             m_Skin[i].boneIndex[j] = componentsIntArray[i * m_Channel.dimension + j];
                                         }
 
-                                        m_Skin[i].weight[0] = 1.0f - m_Skin[i].weight.Sum();
+                                        if (!explicitFourBlendWeights)
+                                            m_Skin[i].weight[0] = 1.0f - m_Skin[i].weight.Sum();
                                     }
                                     break;
                             }
@@ -1525,7 +1623,7 @@ namespace AnimeStudio
 
         public static float[] BytesToFloatArray(byte[] inputBytes, VertexFormat format)
         {
-            var size = GetFormatSize(format);
+            var size = checked((int)GetFormatSize(format));
             var len = inputBytes.Length / size;
             var result = new float[len];
             for (int i = 0; i < len; i++)
@@ -1557,7 +1655,7 @@ namespace AnimeStudio
 
         public static int[] BytesToIntArray(byte[] inputBytes, VertexFormat format)
         {
-            var size = GetFormatSize(format);
+            var size = checked((int)GetFormatSize(format));
             var len = inputBytes.Length / size;
             var result = new int[len];
             for (int i = 0; i < len; i++)
@@ -1581,68 +1679,115 @@ namespace AnimeStudio
             return result;
         }
 
-        // From: https://github.com/Hororiya/YarikStudio/blob/main/AssetStudio/Classes/Mesh.cs#L1535
-        public static float[] DecompressEndfieldNormal(byte[] inputBytes, VertexFormat format) // 8bits per component
+        public static void DecompressEndfieldNormalAndTangent(
+            byte[] inputBytes,
+            VertexFormat format,
+            out float[] normals,
+            out float[] tangents
+        )
         {
-            var size = GetFormatSize(format);
-            var len = inputBytes.Length / size;
-            var result = new float[len * 3];
-            var readFloat = new float[len];
-            readFloat = BytesToFloatArray(inputBytes, format);
+            if (format != VertexFormat.Float)
+            {
+                throw new InvalidDataException($"Endfield packed normal/tangent channel must use Float format, not {format}.");
+            }
+            if (inputBytes.Length % sizeof(uint) != 0)
+            {
+                throw new InvalidDataException(
+                    $"Endfield packed normal/tangent channel has {inputBytes.Length} bytes; expected a multiple of {sizeof(uint)}."
+                );
+            }
+
+            var len = inputBytes.Length / sizeof(uint);
+            normals = new float[checked(len * 3)];
+            tangents = new float[checked(len * 4)];
+            const float signed10Scale = 1.0f / 511.0f;
 
             for (int i = 0; i < len; i++)
             {
-                float value = readFloat[i];
+                uint packed = BinaryPrimitives.ReadUInt32LittleEndian(inputBytes.AsSpan(i * sizeof(uint)));
+                if ((packed & 0x40000000u) == 0)
+                {
+                    throw new InvalidDataException(
+                        $"Endfield packed normal/tangent vertex {i} does not set the bit-30 packed selector."
+                    );
+                }
 
-                float r0x = BitConverter.ToInt32(BitConverter.GetBytes(value)) & 0x40000000;
-                r0x = (BitConverter.ToUInt32(BitConverter.GetBytes(r0x)) > 0) ? 1.0f : 0.0f;
+                int packedNormalX = SignExtend10(packed, 0);
+                int packedNormalY = SignExtend10(packed, 10);
+                int packedTangentAngle = SignExtend10(packed, 20);
 
-                // (((int3)v2.xxx << (32 - int3(10,10,10) - int3(0,10,20))) >> (32 - int3(10,10,10)))
-                float r0y = (BitConverter.ToInt32(BitConverter.GetBytes(value)) << 22) >> 22;
-                float r0z = (BitConverter.ToInt32(BitConverter.GetBytes(value)) << 12) >> 22;
-                float r0w = (BitConverter.ToInt32(BitConverter.GetBytes(value)) << 2) >> 22;
+                float normalX = packedNormalX * signed10Scale;
+                float normalY = packedNormalY * signed10Scale;
+                float normalZ = 1.0f - Math.Abs(normalX) - Math.Abs(normalY);
+                if (normalZ < 0.0f)
+                {
+                    float unfoldedX = normalX;
+                    float unfoldedY = normalY;
+                    normalX = (1.0f - Math.Abs(unfoldedY)) * SignNotZero(unfoldedX);
+                    normalY = (1.0f - Math.Abs(unfoldedX)) * SignNotZero(unfoldedY);
+                }
+                Normalize(ref normalX, ref normalY, ref normalZ, i, "normal");
 
-                float r1x = (BitConverter.ToUInt32(BitConverter.GetBytes(value))) >> 31;
+                normals[i * 3] = normalX;
+                normals[i * 3 + 1] = normalY;
+                normals[i * 3 + 2] = normalZ;
 
-                float r1y = 0.00195694715f * r0y;
-                float r1z = 0.00195694715f * r0z;
-                float r1w = 0.00195694715f * r0w;
+                // This is the tangent basis used by Endfield's shipped CharacterNPR vertex shader.
+                float tangentZeroX = normalY - normalZ;
+                float tangentZeroY = normalZ - normalX;
+                float tangentZeroZ = normalX - normalY;
+                float projection = tangentZeroX * normalX + tangentZeroY * normalY + tangentZeroZ * normalZ;
+                tangentZeroX -= projection * normalX;
+                tangentZeroY -= projection * normalY;
+                tangentZeroZ -= projection * normalZ;
+                Normalize(ref tangentZeroX, ref tangentZeroY, ref tangentZeroZ, i, "tangent basis");
 
-                float leng = r1x * r1x + r1y * r1y + r1z * r1z + r1w * r1w;
+                float tangentQuarterX = normalY * tangentZeroZ - normalZ * tangentZeroY;
+                float tangentQuarterY = normalZ * tangentZeroX - normalX * tangentZeroZ;
+                float tangentQuarterZ = normalX * tangentZeroY - normalY * tangentZeroX;
+                Normalize(ref tangentQuarterX, ref tangentQuarterY, ref tangentQuarterZ, i, "tangent quarter basis");
 
-                float r2x = 1.0f - Math.Abs(r1y);
-                float r2y = 1.0f - Math.Abs(r1z);
-                float r2z = 1.0f - Math.Abs(r1y);
+                float signedAngle = packedTangentAngle * signed10Scale;
+                float tangentWeightZero = 1.0f - 2.0f * Math.Abs(signedAngle);
+                float tangentWeightQuarter = SignNotZero(signedAngle) * (1.0f - Math.Abs(tangentWeightZero));
 
-                float r3z = r2x - Math.Abs(r1z);
+                float tangentX = tangentWeightZero * tangentZeroX + tangentWeightQuarter * tangentQuarterX;
+                float tangentY = tangentWeightZero * tangentZeroY + tangentWeightQuarter * tangentQuarterY;
+                float tangentZ = tangentWeightZero * tangentZeroZ + tangentWeightQuarter * tangentQuarterZ;
+                Normalize(ref tangentX, ref tangentY, ref tangentZ, i, "tangent");
 
-                r2x = r3z < 0.0f ? 1.0f : 0.0f;
-
-                r0y = r0y >= 0.0f ? 1.0f : 0.0f;
-                r0z = r0z >= 0.0f ? 1.0f : 0.0f;
-
-                r0y = r0y * 2.0f - 1.0f;
-                r0z = r0z * 2.0f - 1.0f;
-
-                r0y = r2y * r0y;
-                r0z = r2z * r0z;
-
-                float r3x = (r2x == 1.0f) ? r0y : r1y;
-                float r3y = (r2x == 1.0f) ? r0z : r1z;
-
-                r0y = r3x * r3x + r3y * r3y + r3z * r3z;
-                r0y = 1.0f / (float)Math.Sqrt(r0y);
-
-                r2x = r3x * r0y;
-                r2y = r3y * r0y;
-                r2z = r3z * r0y;
-
-                // 计算result[i * 3]的值
-                result[i * 3] = r2x;
-                result[i * 3 + 1] = r2y;
-                result[i * 3 + 2] = r2z;
+                tangents[i * 4] = tangentX;
+                tangents[i * 4 + 1] = tangentY;
+                tangents[i * 4 + 2] = tangentZ;
+                tangents[i * 4 + 3] = (packed & 0x80000000u) != 0 ? 1.0f : -1.0f;
             }
-            return result;
+        }
+
+        private static int SignExtend10(uint packed, int shift)
+        {
+            int value = (int)((packed >> shift) & 0x3FFu);
+            return value >= 0x200 ? value - 0x400 : value;
+        }
+
+        private static float SignNotZero(float value)
+        {
+            return value >= 0.0f ? 1.0f : -1.0f;
+        }
+
+        private static void Normalize(ref float x, ref float y, ref float z, int vertexIndex, string valueName)
+        {
+            float lengthSquared = x * x + y * y + z * z;
+            if (!(lengthSquared > 0.0f) || float.IsInfinity(lengthSquared) || float.IsNaN(lengthSquared))
+            {
+                throw new InvalidDataException(
+                    $"Endfield packed normal/tangent vertex {vertexIndex} has an invalid {valueName}."
+                );
+            }
+
+            float inverseLength = 1.0f / (float)Math.Sqrt(lengthSquared);
+            x *= inverseLength;
+            y *= inverseLength;
+            z *= inverseLength;
         }
     }
 }

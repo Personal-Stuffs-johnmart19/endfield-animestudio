@@ -14,7 +14,11 @@ namespace AnimeStudio.CLI
         {
             var rootCommand = RegisterOptions();
             var parseResult = CommandLineParser.Parse(rootCommand, args, new ParserConfiguration());
-            parseResult.Invoke(new InvocationConfiguration());
+            var exitCode = parseResult.Invoke(new InvocationConfiguration());
+            if (exitCode != 0)
+            {
+                Environment.ExitCode = exitCode;
+            }
         }
         public static RootCommand RegisterOptions()
         {
@@ -33,9 +37,30 @@ namespace AnimeStudio.CLI
             rootCommand.Options.Add(optionsBinder.UnityVersion);
             rootCommand.Options.Add(optionsBinder.GroupAssetsType);
             rootCommand.Options.Add(optionsBinder.AssetExportType);
+            rootCommand.Options.Add(optionsBinder.SecondaryAssetExportType);
+            rootCommand.Options.Add(optionsBinder.SecondaryOutput);
+            rootCommand.Options.Add(optionsBinder.SecondaryTypeFilter);
             rootCommand.Options.Add(optionsBinder.Key);
             rootCommand.Options.Add(optionsBinder.AIFile);
             rootCommand.Options.Add(optionsBinder.DummyDllFolder);
+            rootCommand.Options.Add(optionsBinder.MonoBehaviourTypeTreePriorityOption);
+            rootCommand.Options.Add(optionsBinder.ObjectIndexJsonl);
+            rootCommand.Options.Add(optionsBinder.ManagedReferenceDiagnosticsJsonl);
+            rootCommand.Options.Add(optionsBinder.ManagedReferenceDiagnosticTypes);
+            rootCommand.Options.Add(optionsBinder.ManagedReferenceDiagnosticsIncludeExactMatches);
+            rootCommand.Options.Add(optionsBinder.RendererIndexJsonl);
+            rootCommand.Options.Add(optionsBinder.ExportManifestJsonl);
+            rootCommand.Options.Add(optionsBinder.DocumentStore);
+            rootCommand.Options.Add(optionsBinder.DocumentStoreRoot);
+            rootCommand.Options.Add(optionsBinder.SpriteImages);
+            rootCommand.Options.Add(optionsBinder.CabMapDir);
+            rootCommand.Options.Add(optionsBinder.FallbackCabMap);
+            rootCommand.Options.Add(optionsBinder.DependencyFiles);
+            rootCommand.Options.Add(optionsBinder.SkipSourcesFile);
+            rootCommand.Options.Add(optionsBinder.AllowPartialJson);
+            rootCommand.Options.Add(optionsBinder.FilterDataFile);
+            rootCommand.Options.Add(optionsBinder.Texture2DNativePayload);
+            rootCommand.Options.Add(optionsBinder.NoModelTextures);
             rootCommand.Arguments.Add(optionsBinder.Input);
             rootCommand.Arguments.Add(optionsBinder.Output);
 
@@ -44,6 +69,12 @@ namespace AnimeStudio.CLI
             return rootCommand;
         }
     }
+    public enum MonoBehaviourTypeTreePriority
+    {
+        SerializedFirst,
+        ScriptFirst,
+    }
+
     public class Options
     {
         public bool Silent { get; set; }
@@ -58,9 +89,30 @@ namespace AnimeStudio.CLI
         public string UnityVersion { get; set; }
         public AssetGroupOption GroupAssetsType { get; set; }
         public ExportType AssetExportType { get; set; }
+        public ExportType? SecondaryAssetExportType { get; set; }
+        public DirectoryInfo SecondaryOutput { get; set; }
+        public string[] SecondaryTypeFilter { get; set; }
         public byte Key { get; set; }
         public FileInfo AIFile { get; set; }
         public DirectoryInfo DummyDllFolder { get; set; }
+        public MonoBehaviourTypeTreePriority MonoBehaviourTypeTreePriority { get; set; }
+        public FileInfo ObjectIndexJsonl { get; set; }
+        public FileInfo ManagedReferenceDiagnosticsJsonl { get; set; }
+        public Regex[] ManagedReferenceDiagnosticTypes { get; set; }
+        public bool ManagedReferenceDiagnosticsIncludeExactMatches { get; set; }
+        public FileInfo RendererIndexJsonl { get; set; }
+        public FileInfo ExportManifestJsonl { get; set; }
+        public FileInfo DocumentStore { get; set; }
+        public DirectoryInfo DocumentStoreRoot { get; set; }
+        public FileInfo SpriteImages { get; set; }
+        public DirectoryInfo CabMapDir { get; set; }
+        public FileInfo FallbackCabMap { get; set; }
+        public FileInfo[] DependencyFiles { get; set; }
+        public FileInfo SkipSourcesFile { get; set; }
+        public bool AllowPartialJson { get; set; }
+        public FileInfo FilterDataFile { get; set; }
+        public bool Texture2DNativePayload { get; set; }
+        public bool NoModelTextures { get; set; }
         public FileInfo Input { get; set; }
         public DirectoryInfo Output { get; set; }
     }
@@ -79,9 +131,30 @@ namespace AnimeStudio.CLI
         public readonly Option<string> UnityVersion;
         public readonly Option<AssetGroupOption> GroupAssetsType;
         public readonly Option<ExportType> AssetExportType;
+        public readonly Option<ExportType?> SecondaryAssetExportType;
+        public readonly Option<DirectoryInfo> SecondaryOutput;
+        public readonly Option<string[]> SecondaryTypeFilter;
         public readonly Option<byte> Key;
         public readonly Option<FileInfo> AIFile;
         public readonly Option<DirectoryInfo> DummyDllFolder;
+        public readonly Option<MonoBehaviourTypeTreePriority> MonoBehaviourTypeTreePriorityOption;
+        public readonly Option<FileInfo> ObjectIndexJsonl;
+        public readonly Option<FileInfo> ManagedReferenceDiagnosticsJsonl;
+        public readonly Option<Regex[]> ManagedReferenceDiagnosticTypes;
+        public readonly Option<bool> ManagedReferenceDiagnosticsIncludeExactMatches;
+        public readonly Option<FileInfo> RendererIndexJsonl;
+        public readonly Option<FileInfo> ExportManifestJsonl;
+        public readonly Option<FileInfo> DocumentStore;
+        public readonly Option<DirectoryInfo> DocumentStoreRoot;
+        public readonly Option<FileInfo> SpriteImages;
+        public readonly Option<DirectoryInfo> CabMapDir;
+        public readonly Option<FileInfo> FallbackCabMap;
+        public readonly Option<FileInfo[]> DependencyFiles;
+        public readonly Option<FileInfo> SkipSourcesFile;
+        public readonly Option<bool> AllowPartialJson;
+        public readonly Option<FileInfo> FilterDataFile;
+        public readonly Option<bool> Texture2DNativePayload;
+        public readonly Option<bool> NoModelTextures;
         public readonly Argument<FileInfo> Input;
         public readonly Argument<DirectoryInfo> Output;
 
@@ -107,13 +180,13 @@ namespace AnimeStudio.CLI
             {
                 Description = "Specify name regex filter(s).",
                 AllowMultipleArgumentsPerToken = true,
-                CustomParser = ParseRegexFilter
+                CustomParser = ParseRegexFilters
             };
             ContainerFilter = new Option<Regex[]>("--containers")
             {
                 Description = "Specify container regex filter(s).",
                 AllowMultipleArgumentsPerToken = true,
-                CustomParser = ParseRegexFilter
+                CustomParser = ParseRegexFilters
             };
             GameName = new Option<string>("--game")
             {
@@ -145,6 +218,20 @@ namespace AnimeStudio.CLI
             {
                 Description = "Specify how assets should be exported."
             };
+            SecondaryAssetExportType = new Option<ExportType?>("--secondary_export_type")
+            {
+                Description = "Specify an additional export type to run over the same loaded assets.",
+            };
+            SecondaryOutput = new Option<DirectoryInfo>("--secondary_export_path")
+            {
+                Description = "Output folder for the additional export.",
+            };
+            SecondaryTypeFilter = new Option<string[]>("--secondary_types")
+            {
+                AllowMultipleArgumentsPerToken = true,
+                HelpName = "Texture2D|Shader:Parse|Sprite:Both|etc..",
+                Description = "Specify unity class type(s) for the additional export.",
+            };
             AIFile = new Option<FileInfo>("--ai_file")
             {
                 Description = "Specify asset_index json file path (to recover GI containers)."
@@ -152,6 +239,81 @@ namespace AnimeStudio.CLI
             DummyDllFolder = new Option<DirectoryInfo>("--dummy_dlls")
             {
                 Description = "Specify DummyDll path."
+            };
+            MonoBehaviourTypeTreePriorityOption = new Option<MonoBehaviourTypeTreePriority>("--mono_behaviour_type_tree_priority")
+            {
+                Description = "MonoBehaviour TypeTree priority: SerializedFirst or ScriptFirst.",
+            };
+            ObjectIndexJsonl = new Option<FileInfo>("--object_index_jsonl")
+            {
+                Description = "Write a compact original-data object/PPtr/MonoScript JSONL index while exporting JSON.",
+            };
+            ManagedReferenceDiagnosticsJsonl = new Option<FileInfo>("--managed_reference_diagnostics_jsonl")
+            {
+                Description = "Write opt-in exact partial managed-reference payload/cursor evidence as atomic JSONL.",
+            };
+            ManagedReferenceDiagnosticTypes = new Option<Regex[]>("--managed_reference_diagnostic_types")
+            {
+                AllowMultipleArgumentsPerToken = true,
+                Description = "Limit managed-reference diagnostics to matching assembly::namespace.class identities.",
+                CustomParser = ParseRegexFilters,
+            };
+            ManagedReferenceDiagnosticsIncludeExactMatches = new Option<bool>("--managed_reference_diagnostics_include_exact_matches")
+            {
+                Description = "Include exact decoded references matching --managed_reference_diagnostic_types; requires at least one type filter.",
+            };
+            RendererIndexJsonl = new Option<FileInfo>("--renderer_index_jsonl")
+            {
+                Description = "Write exact serialized GameObject renderer Mesh/Material PPtr relationships as JSONL.",
+            };
+            AllowPartialJson = new Option<bool>("--allow_partial_json")
+            {
+                Description = "Diagnostics only: also write partially decoded object JSON and keep $inferred/$partial content.",
+            };
+            SkipSourcesFile = new Option<FileInfo>("--skip_sources_file")
+            {
+                Description = "JSON array of {Source, Offset} bundle slots to load for reference resolution but not export.",
+            };
+            CabMapDir = new Option<DirectoryInfo>("--cab_map_dir")
+            {
+                Description = "Folder that holds CABMap *.bin files. Defaults to ./Maps under the working directory.",
+            };
+            FallbackCabMap = new Option<FileInfo>("--fallback_cab_map")
+            {
+                Description = "CABMap used only for CAB names absent from the primary map; retains each map's source root.",
+            };
+            DependencyFiles = new Option<FileInfo[]>("--dependency_files")
+            {
+                AllowMultipleArgumentsPerToken = true,
+                Description = "Explicit serialized files loaded only as dependencies, including with filter_data; never select their objects for export.",
+            };
+            ExportManifestJsonl = new Option<FileInfo>("--export_manifest_jsonl")
+            {
+                Description = "Write one JSONL row per exported path with the serialized file, VFS chunk, and bundle offset that produced it.",
+            };
+            DocumentStoreRoot = new Option<DirectoryInfo>("--document_store_root")
+            {
+                Description = "Common output root for full relative JSON/raw row keys. Requires --document_store. No loose object files are created.",
+            };
+            DocumentStore = new Option<FileInfo>("--document_store")
+            {
+                Description = "Write JSON, Raw or Convert target .json/.dat/.anim documents as rows of this SQLite file (endfield.unity-object-store.v1, keyed by type folder and file name) instead of loose files; media stays on disk. The file is replaced when the export completes.",
+            };
+            SpriteImages = new Option<FileInfo>("--sprite_images")
+            {
+                Description = "Convert target: also write AnimeStudio's own image of every exported Sprite as a PNG row of this SQLite file (endfield.sprite-image-store.v1), and check that each Sprite crop document reproduces it; the counts and first mismatches are its meta row 'spriteCheck'.",
+            };
+            FilterDataFile = new Option<FileInfo>("--filter_data")
+            {
+                Description = "Path to a JSON file of {Source, Offset, Name, PathID, Type} items used to load only specific bundle offsets within input chk/blk files.",
+            };
+            Texture2DNativePayload = new Option<bool>("--texture2d_native_payload")
+            {
+                Description = "Write the exact native Texture2D image payload and a validated mip-layout manifest alongside converted textures.",
+            };
+            NoModelTextures = new Option<bool>("--no_model_textures")
+            {
+                Description = "Animator/model export: keep material texture references in the FBX but do not decode or write the textures beside it (export Texture2D for the images).",
             };
             Input = new Argument<FileInfo>("input_path")
             {
@@ -170,10 +332,15 @@ namespace AnimeStudio.CLI
 
             LoggerFlags.Validators.Add(FilterValidator);
             TypeFilter.Validators.Add(FilterValidator);
+            SecondaryTypeFilter.Validators.Add(FilterValidator);
             NameFilter.Validators.Add(FilterValidator);
             ContainerFilter.Validators.Add(FilterValidator);
+            ManagedReferenceDiagnosticTypes.Validators.Add(FilterValidator);
+            SecondaryOutput.Validators.Add(LegalPathValidator);
             AIFile.Validators.Add(LegalPathValidator);
             DummyDllFolder.Validators.Add(LegalPathValidator);
+            FallbackCabMap.Validators.Add(LegalPathValidator);
+            FilterDataFile.Validators.Add(LegalPathValidator);
             Key.Validators.Add(result =>
             {
                 if (result.Tokens.Count == 0)
@@ -191,6 +358,7 @@ namespace AnimeStudio.CLI
                     result.AddError("Invalid byte value.\n" + e.Message);
                 }
             });
+
             GameName.Validators.Add(result =>
             {
                 var value = result.GetValueOrDefault<string>();
@@ -207,8 +375,46 @@ namespace AnimeStudio.CLI
             AssetExportType.DefaultValueFactory = _ => ExportType.Convert;
             MapOp.DefaultValueFactory = _ => MapOpType.None;
             MapType.DefaultValueFactory = _ => ExportListType.XML;
+            MonoBehaviourTypeTreePriorityOption.DefaultValueFactory = _ => MonoBehaviourTypeTreePriority.SerializedFirst;
         }
-        
+
+        private static Regex[] ParseRegexFilters(ArgumentResult result)
+        {
+            var items = new List<Regex>();
+            foreach (var token in result.Tokens.Select(x => x.Value))
+            {
+                if (File.Exists(token))
+                {
+                    foreach (var line in File.ReadLines(token))
+                    {
+                        AddRegex(items, line);
+                    }
+                }
+                else
+                {
+                    AddRegex(items, token);
+                }
+            }
+
+            return items.ToArray();
+        }
+
+        private static void AddRegex(List<Regex> items, string pattern)
+        {
+            if (string.IsNullOrWhiteSpace(pattern))
+            {
+                return;
+            }
+
+            try
+            {
+                items.Add(new Regex(pattern, RegexOptions.IgnoreCase));
+            }
+            catch (ArgumentException)
+            {
+            }
+        }
+
         public byte ParseKey(string value)
         {
             if (value.StartsWith("0x"))
@@ -225,17 +431,36 @@ namespace AnimeStudio.CLI
         public void FilterValidator(OptionResult result)
         {
             var values = result.Tokens.Select(x => x.Value).ToArray();
-            if (values.Length == 1 && File.Exists(values[0]))
-            {
-                return;
-            }
-
             foreach (var val in values)
             {
                 if (string.IsNullOrWhiteSpace(val))
                 {
                     result.AddError("Empty string.");
                     return;
+                }
+
+                if (File.Exists(val))
+                {
+                    var lineNumber = 0;
+                    foreach (var line in File.ReadLines(val))
+                    {
+                        lineNumber++;
+                        if (string.IsNullOrWhiteSpace(line))
+                        {
+                            continue;
+                        }
+
+                        try
+                        {
+                            Regex.Match("", line, RegexOptions.IgnoreCase);
+                        }
+                        catch (ArgumentException e)
+                        {
+                            result.AddError($"Invalid Regex in {val}:{lineNumber}.\n" + e.Message);
+                            return;
+                        }
+                    }
+                    continue;
                 }
 
                 try
@@ -266,46 +491,6 @@ namespace AnimeStudio.CLI
             }
         }
 
-        private Regex[] ParseRegexFilter(ArgumentResult result)
-        {
-            var items = new List<Regex>();
-            var values = result.Tokens.Select(x => x.Value).ToArray();
-            if (values.Length == 1 && File.Exists(values[0]))
-            {
-                foreach (var line in File.ReadLines(values[0]))
-                {
-                    if (string.IsNullOrWhiteSpace(line))
-                    {
-                        continue;
-                    }
-
-                    try
-                    {
-                        items.Add(new Regex(line, RegexOptions.IgnoreCase));
-                    }
-                    catch (ArgumentException)
-                    {
-                    }
-                }
-            }
-            else
-            {
-                foreach (var value in values)
-                {
-                    try
-                    {
-                        items.Add(new Regex(value, RegexOptions.IgnoreCase));
-                    }
-                    catch (ArgumentException e)
-                    {
-                        result.AddError("Invalid Regex.\n" + e.Message);
-                    }
-                }
-            }
-
-            return items.ToArray();
-        }
-
         public Options GetOptions(ParseResult parseResult) =>
         new()
         {
@@ -321,9 +506,30 @@ namespace AnimeStudio.CLI
             UnityVersion = parseResult.GetValue(UnityVersion),
             GroupAssetsType = parseResult.GetValue(GroupAssetsType),
             AssetExportType = parseResult.GetValue(AssetExportType),
+            SecondaryAssetExportType = parseResult.GetValue(SecondaryAssetExportType),
+            SecondaryOutput = parseResult.GetValue(SecondaryOutput),
+            SecondaryTypeFilter = parseResult.GetValue(SecondaryTypeFilter),
             Key = parseResult.GetValue(Key),
             AIFile = parseResult.GetValue(AIFile),
             DummyDllFolder = parseResult.GetValue(DummyDllFolder),
+            MonoBehaviourTypeTreePriority = parseResult.GetValue(MonoBehaviourTypeTreePriorityOption),
+            ObjectIndexJsonl = parseResult.GetValue(ObjectIndexJsonl),
+            ManagedReferenceDiagnosticsJsonl = parseResult.GetValue(ManagedReferenceDiagnosticsJsonl),
+            ManagedReferenceDiagnosticTypes = parseResult.GetValue(ManagedReferenceDiagnosticTypes),
+            ManagedReferenceDiagnosticsIncludeExactMatches = parseResult.GetValue(ManagedReferenceDiagnosticsIncludeExactMatches),
+            RendererIndexJsonl = parseResult.GetValue(RendererIndexJsonl),
+            ExportManifestJsonl = parseResult.GetValue(ExportManifestJsonl),
+            DocumentStore = parseResult.GetValue(DocumentStore),
+            DocumentStoreRoot = parseResult.GetValue(DocumentStoreRoot),
+            SpriteImages = parseResult.GetValue(SpriteImages),
+            CabMapDir = parseResult.GetValue(CabMapDir),
+            FallbackCabMap = parseResult.GetValue(FallbackCabMap),
+            DependencyFiles = parseResult.GetValue(DependencyFiles),
+            SkipSourcesFile = parseResult.GetValue(SkipSourcesFile),
+            AllowPartialJson = parseResult.GetValue(AllowPartialJson),
+            FilterDataFile = parseResult.GetValue(FilterDataFile),
+            Texture2DNativePayload = parseResult.GetValue(Texture2DNativePayload),
+            NoModelTextures = parseResult.GetValue(NoModelTextures),
             Input = parseResult.GetRequiredValue(Input),
             Output = parseResult.GetRequiredValue(Output)
         };

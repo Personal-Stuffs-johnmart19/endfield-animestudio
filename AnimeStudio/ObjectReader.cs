@@ -18,7 +18,8 @@ namespace AnimeStudio
         public int[] version => assetsFile.version;
         public BuildType buildType => assetsFile.buildType;
 
-        public ObjectReader(EndianBinaryReader reader, SerializedFile assetsFile, ObjectInfo objectInfo, Game game) : base(reader.BaseStream, reader.Endian)
+        public ObjectReader(EndianBinaryReader reader, SerializedFile assetsFile, ObjectInfo objectInfo, Game game,
+            bool logUnknownType = true) : base(reader.BaseStream, reader.Endian)
         {
             this.assetsFile = assetsFile;
             Game = game;
@@ -32,7 +33,17 @@ namespace AnimeStudio
             else
             {
                 type = ClassIDType.UnknownType;
-                Logger.Warning($"Unknown ClassIDType {objectInfo.classID} for object with PathID {m_PathID} in file {assetsFile.fileName}");
+                var typeTreeRoot = objectInfo.serializedType?.m_Type?.m_Nodes?.Count > 0
+                    ? $"{objectInfo.serializedType.m_Type.m_Nodes[0].m_Type} {objectInfo.serializedType.m_Type.m_Nodes[0].m_Name}".Trim()
+                    : "<none>";
+                var sourcePath = string.IsNullOrEmpty(assetsFile.originalPath) ? assetsFile.fullName : assetsFile.originalPath;
+                if (logUnknownType) Logger.Warning(
+                    $"Unknown ClassIDType {objectInfo.classID} (0x{unchecked((uint)objectInfo.classID):X8}) " +
+                    $"for object with PathID {m_PathID} in file {assetsFile.fileName}; " +
+                    $"source={sourcePath}; bundleOffset=0x{assetsFile.offset:X8}; " +
+                    $"byteStart=0x{objectInfo.byteStart:X8}; byteSize=0x{objectInfo.byteSize:X8}; " +
+                    $"typeID={objectInfo.typeID}; typeTreeRoot={typeTreeRoot}"
+                );
             }
             serializedType = objectInfo.serializedType;
             platform = assetsFile.m_TargetPlatform;
@@ -40,6 +51,8 @@ namespace AnimeStudio
 
             Logger.Verbose($"Initialized reader for {type} object with {m_PathID} in file {assetsFile.fileName} !!");
         }
+
+        public override long Remaining => byteSize - (Position - byteStart);
 
         public override int Read(byte[] buffer, int index, int count)
         {
@@ -94,16 +107,22 @@ namespace AnimeStudio
 
         public Vector3[] ReadVector3Array(int length = 0)
         {
+            var minVectorBytes = version[0] > 5 || (version[0] == 5 && version[1] >= 4) ? 12 : 16;
             if (length == 0)
             {
-                length = ReadInt32();
+                length = ReadInt32Count(minVectorBytes, nameof(ReadVector3Array));
+            }
+            else
+            {
+                EnsureCount(length, minVectorBytes, nameof(ReadVector3Array));
             }
             return ReadArray(ReadVector3, length);
         }
 
         public XForm[] ReadXFormArray()
         {
-            return ReadArray(ReadXForm, ReadInt32());
+            var minXFormBytes = version[0] > 5 || (version[0] == 5 && version[1] >= 4) ? 40 : 48;
+            return ReadArray(ReadXForm, ReadInt32Count(minXFormBytes, nameof(ReadXFormArray)));
         }
     }
 }

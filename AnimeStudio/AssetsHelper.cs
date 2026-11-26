@@ -7,8 +7,10 @@ using System.Threading;
 using System.Globalization;
 using Newtonsoft.Json.Converters;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using System.Text.RegularExpressions;
 using System.Xml;
+using System.Xml.Linq;
 using System.Text;
 using MessagePack;
 using System.Threading.Tasks;
@@ -17,7 +19,9 @@ namespace AnimeStudio
 {
     public static class AssetsHelper
     {
-        public const string MapName = "Maps";
+        // Folder holding CABMap *.bin files. Relative to the working directory
+        // unless a caller (the CLI --cab_map_dir option) sets an absolute path.
+        public static string MapName { get; set; } = "Maps";
 
         public static bool Minimal = true;
         public static CancellationTokenSource tokenSource = new CancellationTokenSource();
@@ -53,6 +57,7 @@ namespace AnimeStudio
         public static void Clear()
         {
             CABMap.Clear();
+            CABsByPath = null;
             Offsets.Clear();
             BaseFolder = string.Empty;
             assetsManager.SpecifyUnityVersion = string.Empty;
@@ -115,14 +120,13 @@ namespace AnimeStudio
                 var cab = work.Dequeue();
                 if (CABMap.TryGetValue(cab, out var entry))
                 {
-                    var fullPath = Path.Combine(BaseFolder, entry.Path);
+                    var fullPath = Path.GetFullPath(Path.Combine(BaseFolder, entry.Path));
                     Logger.Verbose($"Found {cab} in {fullPath}");
-                    if (!paths.Contains(fullPath))
-                    {
-                        Offsets.TryAdd(fullPath, new HashSet<long>());
-                        Offsets[fullPath].Add(entry.Offset);
-                        Logger.Verbose($"Added {fullPath} to Offsets, at offset {entry.Offset}");
-                    }
+                    // A filtered input still needs dependency bundles in the
+                    // same chunk. Keep their offsets alongside the input slot.
+                    Offsets.TryAdd(fullPath, new HashSet<long>());
+                    Offsets[fullPath].Add(entry.Offset);
+                    Logger.Verbose($"Added {fullPath} to Offsets, at offset {entry.Offset}");
                     foreach (var dep in entry.Dependencies)
                     {
                         if (!cabs.Contains(dep))
@@ -135,15 +139,45 @@ namespace AnimeStudio
             }
         }
 
+        // Path -> CAB names, built lazily so resolving one file per export
+        // does not rescan the whole map. Rebuilt whenever the map instance or
+        // its size changes (load, build, clear and dump all do one of both).
+        private static Dictionary<string, HashSet<string>> CABsByPath;
+        private static Dictionary<string, Entry> CABsByPathSource;
+        private static int CABsByPathCount = -1;
+
+        private static Dictionary<string, HashSet<string>> GetCABsByPath()
+        {
+            if (CABsByPath == null || !ReferenceEquals(CABsByPathSource, CABMap) || CABsByPathCount != CABMap.Count)
+            {
+                var index = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (cab, entry) in CABMap)
+                {
+                    if (!index.TryGetValue(entry.Path, out var set))
+                    {
+                        set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        index[entry.Path] = set;
+                    }
+                    set.Add(cab);
+                }
+                CABsByPath = index;
+                CABsByPathSource = CABMap;
+                CABsByPathCount = CABMap.Count;
+            }
+            return CABsByPath;
+        }
+
         public static bool FindCAB(string path, out HashSet<string> cabs)
         {
             var relativePath = Path.GetRelativePath(BaseFolder, path);
-            cabs = CABMap.AsParallel().Where(x => x.Value.Path.Equals(relativePath, StringComparison.OrdinalIgnoreCase)).Select(x => x.Key).Distinct().ToHashSet(StringComparer.OrdinalIgnoreCase);
+            cabs = GetCABsByPath().TryGetValue(relativePath, out var found)
+                ? new HashSet<string>(found, StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             Logger.Verbose($"Found {cabs.Count} that belongs to {relativePath}");
             return cabs.Count != 0;
         }
 
-        public static string[] ProcessFiles(string[] files_list)
+        public static string[] ProcessFiles(string[] files_list, IReadOnlyDictionary<string, HashSet<long>> rootOffsets = null)
         {
             HashSet<string> files = new HashSet<string>(files_list, StringComparer.OrdinalIgnoreCase);
             foreach (var file in files)
@@ -152,6 +186,14 @@ namespace AnimeStudio
                 Logger.Verbose($"Added {file} to Offsets dictionary");
                 if (FindCAB(file, out var cabs))
                 {
+                    // Only the initially selected bundles constrain roots.
+                    // Their transitive dependencies remain complete, including
+                    // dependencies elsewhere in this same physical chunk.
+                    if (rootOffsets != null)
+                    {
+                        rootOffsets.TryGetValue(Path.GetFullPath(file), out var selectedOffsets);
+                        cabs.RemoveWhere(cab => selectedOffsets == null || !CABMap.TryGetValue(cab, out var entry) || !selectedOffsets.Contains(entry.Offset));
+                    }
                     AddCABOffsetsFast(files, cabs);
                 }
             }
@@ -159,7 +201,7 @@ namespace AnimeStudio
             return Offsets.Keys.ToArray();
         }
 
-        public static string[] ProcessDependencies(string[] files)
+        public static string[] ProcessDependencies(string[] files, IReadOnlyDictionary<string, HashSet<long>> rootOffsets = null)
         {
             if (CABMap.Count == 0)
             {
@@ -168,21 +210,24 @@ namespace AnimeStudio
             else
             {
                 Logger.Info("Resolving Dependencies...");
-                files = ProcessFiles(files);
+                files = ProcessFiles(files, rootOffsets);
             }
             return files;
         }
 
-        public static void BuildCABMap(string[] files, string mapName, string baseFolder, Game game)
+        public static void BuildCABMap(string[] files, string mapName, string baseFolder, Game game,
+            IEnumerable<AssetsManager.AssetFilterDataItem> filterData = null)
         {
             Logger.Info("Building CABMap...");
             try
             {
                 CABMap.Clear();
+                CABsByPath = null;
                 Progress.Reset();
                 var collision = 0;
                 BaseFolder = baseFolder;
                 assetsManager.Game = game;
+                assetsManager.SetFilterData(filterData);
                 ForEachLoadedBundle(files, file => BuildCABMap(file, ref collision));
 
                 DumpCABMap(mapName);
@@ -192,6 +237,10 @@ namespace AnimeStudio
             catch (Exception e)
             {
                 Logger.Warning($"CABMap was not build, {e}");
+            }
+            finally
+            {
+                assetsManager.SetFilterData(null);
             }
         }
 
@@ -244,7 +293,7 @@ namespace AnimeStudio
 
                 try
                 {
-                    assetsManager.LoadFiles(new[] { file }, mergeSplitAssets: false);
+                    assetsManager.LoadPreparedFiles(file);
                 }
                 finally
                 {
@@ -312,7 +361,7 @@ namespace AnimeStudio
 
             Directory.CreateDirectory(Path.GetDirectoryName(outputFile));
 
-            using (var binaryFile = File.OpenWrite(outputFile))
+            using (var binaryFile = File.Create(outputFile))
             using (var writer = new BinaryWriter(binaryFile))
             {
                 writer.Write(BaseFolder);
@@ -337,6 +386,8 @@ namespace AnimeStudio
             try
             {
                 CABMap.Clear();
+                CABsByPath = null;
+                BaseFolder = string.Empty;
                 using var fs = File.OpenRead(Path.Combine(MapName, $"{mapName}.bin"));
                 using var reader = new BinaryReader(fs);
                 ParseCABMap(reader);
@@ -359,6 +410,8 @@ namespace AnimeStudio
             try
             {
                 CABMap.Clear();
+                CABsByPath = null;
+                BaseFolder = string.Empty;
                 using var fs = File.OpenRead(path);
                 using var reader = new BinaryReader(fs);
                 ParseCABMap(reader);
@@ -374,16 +427,36 @@ namespace AnimeStudio
             return true;
         }
 
-        private static void ParseCABMap(BinaryReader reader)
+        public static bool LoadCABMapFallback(string path)
         {
-            BaseFolder = reader.ReadString();
+            try
+            {
+                if (string.IsNullOrEmpty(BaseFolder))
+                    throw new InvalidOperationException("Load the primary CABMap before its fallback.");
+                using var reader = new BinaryReader(File.OpenRead(path));
+                ParseCABMap(reader, fallback: true);
+                return true;
+            }
+            catch (Exception e)
+            {
+                Logger.Warning($"Fallback CABMap {path} was not loaded, {e}");
+                return false;
+            }
+        }
+
+        private static void ParseCABMap(BinaryReader reader, bool fallback = false)
+        {
+            var sourceRoot = reader.ReadString();
             var count = reader.ReadInt32();
+            if (count < 0) throw new InvalidDataException("Negative CABMap entry count.");
+            var parsed = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < count; i++)
             {
                 var cab = reader.ReadString();
                 var path = reader.ReadString();
                 var offset = reader.ReadInt64();
                 var depCount = reader.ReadInt32();
+                if (offset < 0 || depCount < 0) throw new InvalidDataException("Invalid CABMap offset or dependency count.");
                 var dependencies = new List<string>();
                 for (int j = 0; j < depCount; j++)
                 {
@@ -391,21 +464,30 @@ namespace AnimeStudio
                 }
                 var entry = new Entry()
                 {
-                    Path = path,
+                    Path = fallback ? Path.GetRelativePath(BaseFolder, Path.Combine(sourceRoot, path)) : path,
                     Offset = offset,
                     Dependencies = dependencies
                 };
-                CABMap.Add(cab, entry);
+                parsed.Add(cab, entry);
             }
+            if (reader.BaseStream.Position != reader.BaseStream.Length)
+                throw new InvalidDataException("Trailing CABMap bytes.");
+            if (!fallback) BaseFolder = sourceRoot;
+            foreach (var (cab, entry) in parsed)
+                if (fallback) CABMap.TryAdd(cab, entry);
+                else CABMap.Add(cab, entry);
+            CABsByPath = null;
         } 
 
-        public static async Task BuildAssetMap(string[] files, string mapName, Game game, string savePath, ExportListType exportListType, ClassIDType[] typeFilters = null, Regex[] nameFilters = null, Regex[] containerFilters = null)
+        public static async Task BuildAssetMap(string[] files, string mapName, Game game, string savePath, ExportListType exportListType, ClassIDType[] typeFilters = null, Regex[] nameFilters = null, Regex[] containerFilters = null,
+            IEnumerable<AssetsManager.AssetFilterDataItem> filterData = null)
         {
             Logger.Info("Building AssetMap...");
             try
             {
                 Progress.Reset();
                 assetsManager.Game = game;
+                assetsManager.SetFilterData(filterData);
 
                 // Genshin needs a full in-memory list so containers can be rewritten after the scan.
                 // Everyone else (HSR/ZZZ/…) streams entries out so peak RAM stays flat.
@@ -424,6 +506,10 @@ namespace AnimeStudio
             catch(Exception e)
             {
                 Logger.Warning($"AssetMap was not build, {e}");
+            }
+            finally
+            {
+                assetsManager.SetFilterData(null);
             }
 
         }
@@ -490,6 +576,7 @@ namespace AnimeStudio
                             xmlWriter.WriteEndElement();
                             xmlWriter.WriteElementString("PathID", asset.PathID.ToString());
                             xmlWriter.WriteElementString("Source", asset.Source);
+                            xmlWriter.WriteElementString("Offset", asset.Offset.ToString());
                             xmlWriter.WriteEndElement();
                         }
                     }
@@ -562,7 +649,8 @@ namespace AnimeStudio
                         Logger.Info("Building AssetMap has been cancelled !!");
                         return;
                     }
-                    var objectReader = new ObjectReader(assetsFile.reader, assetsFile, objInfo, assetsManager.Game);
+                    var objectReader = new ObjectReader(assetsFile.reader, assetsFile, objInfo, assetsManager.Game,
+                        typeFilters == null || typeFilters.Length == 0 || typeFilters.Contains((ClassIDType)objInfo.classID));
                     var obj = new Object(objectReader);
                     // Keep a stable reference for hashing — some branches below set obj = null
                     // (AssetBundle / IndexObject) while the entry may still be exportable.
@@ -672,7 +760,14 @@ namespace AnimeStudio
                                 break;
                             default:
                                 asset.Name = objectReader.type.ToString();
-                                exportable = !Minimal;
+                                // A minimal map normally omits generic Object payloads. Keep an
+                                // explicitly requested, export-enabled native type so targeted
+                                // TypeTree recovery can seed an AssetMap without widening the
+                                // normal production map surface.
+                                exportable = !Minimal
+                                    || (!typeFilters.IsNullOrEmpty()
+                                        && typeFilters.Contains(objectReader.type)
+                                        && objectReader.type.CanExport());
                                 break;
                         }
                     }
@@ -733,18 +828,22 @@ namespace AnimeStudio
                 }
             }
 
-            assets.AddRange(matches.Where(x =>
-            {
-                var isMatchRegex = nameFilters.IsNullOrEmpty() || nameFilters.Any(y => y.IsMatch(x.Name));
-                var isFilteredType = typeFilters.IsNullOrEmpty() || typeFilters.Contains(x.Type);
-                var isContainerMatch = containerFilters.IsNullOrEmpty() || containerFilters.Any(y => y.IsMatch(x.Container));
-                return isMatchRegex && isFilteredType && isContainerMatch;
-            }));
+            var matcher = new AssetEntryMatcher(typeFilters, nameFilters, containerFilters);
+            assets.AddRange(matches.Where(matcher.Matches));
         }
 
-        public static string[] ParseAssetMap(string mapName, ExportListType mapType, ClassIDType[] typeFilter, Regex[] nameFilter, Regex[] containerFilter)
+        public static List<AssetEntry> ParseAssetMapEntries(string mapName, ExportListType mapType, ClassIDType[] typeFilter, Regex[] nameFilter, Regex[] containerFilter)
         {
-            var matches = new HashSet<string>();
+            var matches = new List<AssetEntry>();
+            var matcher = new AssetEntryMatcher(typeFilter, nameFilter, containerFilter);
+
+            void AddIfMatch(AssetEntry entry)
+            {
+                if (matcher.Matches(entry))
+                {
+                    matches.Add(entry);
+                }
+            }
 
             switch (mapType)
             {
@@ -754,53 +853,41 @@ namespace AnimeStudio
                         var assetMap = MessagePackSerializer.Deserialize<AssetMap>(stream, MessagePackSerializerOptions.Standard.WithCompression(MessagePackCompression.Lz4BlockArray));
                         foreach(var entry in assetMap.AssetEntries)
                         {
-                            var isNameMatch = nameFilter.Length == 0 || nameFilter.Any(x => x.IsMatch(entry.Name));
-                            var isContainerMatch = containerFilter.Length == 0 || containerFilter.Any(x => x.IsMatch(entry.Container));
-                            var isTypeMatch = typeFilter.Length == 0 || typeFilter.Any(x => x == entry.Type);
-                            if (isNameMatch && isContainerMatch && isTypeMatch)
-                            {
-                                matches.Add(entry.Source);
-                            }
+                            AddIfMatch(entry);
                         }
                     }
 
                     break;
                 case ExportListType.XML:
                     {
-                        using var stream = File.OpenRead(mapName);
-                        using var reader = XmlReader.Create(stream);
-                        reader.ReadToFollowing("Assets");
-                        reader.ReadToFollowing("Asset");
-                        do
+                        var document = XDocument.Load(mapName);
+                        foreach (var assetElement in document.Root?.Elements("Asset") ?? Enumerable.Empty<XElement>())
                         {
-                            reader.ReadToFollowing("Name");
-                            var name = reader.ReadInnerXml();
+                            var name = assetElement.Element("Name")?.Value ?? string.Empty;
+                            var container = assetElement.Element("Container")?.Value ?? string.Empty;
+                            var type = assetElement.Element("Type")?.Value ?? string.Empty;
+                            var pathID = assetElement.Element("PathID")?.Value ?? string.Empty;
+                            var source = assetElement.Element("Source")?.Value ?? string.Empty;
+                            var offset = assetElement.Element("Offset")?.Value ?? string.Empty;
 
-                            var isNameMatch = nameFilter.Length == 0 || nameFilter.Any(x => x.IsMatch(name));
-
-                            reader.ReadToFollowing("Container");
-                            var container = reader.ReadInnerXml();
-
-                            var isContainerMatch = containerFilter.Length == 0 || containerFilter.Any(x => x.IsMatch(container));
-
-                            reader.ReadToFollowing("Type");
-                            var type = reader.ReadInnerXml();
-
-                            var isTypeMatch = typeFilter.Length == 0 || typeFilter.Any(x => x.ToString().Equals(type, StringComparison.OrdinalIgnoreCase));
-
-                            reader.ReadToFollowing("PathID");
-                            var pathID = reader.ReadInnerXml();
-
-                            reader.ReadToFollowing("Source");
-                            var source = reader.ReadInnerXml();
-
-                            if (isNameMatch && isContainerMatch && isTypeMatch)
+                            if (Enum.TryParse<ClassIDType>(type, true, out var parsedType) && matcher.Matches(name, container, parsedType))
                             {
-                                matches.Add(source);
+                                long.TryParse(pathID, out var parsedPathID);
+                                if (!long.TryParse(offset, out var parsedOffset))
+                                {
+                                    parsedOffset = -1L;
+                                }
+                                matches.Add(new AssetEntry
+                                {
+                                    Name = name,
+                                    Container = container,
+                                    Source = source,
+                                    PathID = parsedPathID,
+                                    Type = parsedType,
+                                    Offset = parsedOffset,
+                                });
                             }
-
-                            reader.ReadEndElement();
-                        } while (reader.ReadToNextSibling("Asset"));
+                        }
                     }
 
                     break;
@@ -813,23 +900,55 @@ namespace AnimeStudio
                         var serializer = new JsonSerializer() { Formatting = Newtonsoft.Json.Formatting.Indented };
                         serializer.Converters.Add(new StringEnumConverter());
 
-                        var entries = serializer.Deserialize<List<AssetEntry>>(reader);
-                        foreach (var entry in entries)
+                        var token = JToken.ReadFrom(reader);
+                        var entries = token.Type == JTokenType.Object && token["AssetEntries"] != null
+                            ? token["AssetEntries"]!.ToObject<List<AssetEntry>>(serializer)
+                            : token.ToObject<List<AssetEntry>>(serializer);
+                        foreach (var entry in entries ?? new List<AssetEntry>())
                         {
-                            var isNameMatch = nameFilter.Length == 0 || nameFilter.Any(x => x.IsMatch(entry.Name));
-                            var isContainerMatch = containerFilter.Length == 0 || containerFilter.Any(x => x.IsMatch(entry.Container));
-                            var isTypeMatch = typeFilter.Length == 0 || typeFilter.Any(x => x == entry.Type);
-                            if (isNameMatch && isContainerMatch && isTypeMatch)
-                            {
-                                matches.Add(entry.Source);
-                            }
+                            AddIfMatch(entry);
                         }
                     }
 
                     break;
             }
 
-            return matches.ToArray();
+            return matches;
+        }
+
+        private sealed class AssetEntryMatcher
+        {
+            private readonly HashSet<ClassIDType> typeFilter;
+            private readonly Regex[] nameFilter;
+            private readonly Regex[] containerFilter;
+
+            public AssetEntryMatcher(ClassIDType[] typeFilter, Regex[] nameFilter, Regex[] containerFilter)
+            {
+                this.typeFilter = typeFilter.IsNullOrEmpty()
+                    ? new HashSet<ClassIDType>()
+                    : new HashSet<ClassIDType>(typeFilter);
+                this.nameFilter = nameFilter ?? Array.Empty<Regex>();
+                this.containerFilter = containerFilter ?? Array.Empty<Regex>();
+            }
+
+            public bool Matches(AssetEntry entry) =>
+                entry != null && Matches(entry.Name, entry.Container, entry.Type);
+
+            public bool Matches(string name, string container, ClassIDType type) =>
+                MatchesRegex(nameFilter, name) &&
+                MatchesRegex(containerFilter, container) &&
+                (typeFilter.Count == 0 || typeFilter.Contains(type));
+
+            private static bool MatchesRegex(Regex[] filters, string value) =>
+                filters.Length == 0 || filters.Any(filter => filter.IsMatch(value ?? string.Empty));
+        }
+
+        public static string[] ParseAssetMap(string mapName, ExportListType mapType, ClassIDType[] typeFilter, Regex[] nameFilter, Regex[] containerFilter)
+        {
+            return ParseAssetMapEntries(mapName, mapType, typeFilter, nameFilter, containerFilter)
+                .Select(entry => entry.Source)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
         }
 
         private static void UpdateContainers(List<AssetEntry> assets, Game game)
@@ -896,6 +1015,7 @@ namespace AnimeStudio
                             writer.WriteEndElement();
                             writer.WriteElementString("PathID", asset.PathID.ToString());
                             writer.WriteElementString("Source", asset.Source);
+                            writer.WriteElementString("Offset", asset.Offset.ToString());
                             writer.WriteEndElement();
                         }
                         writer.WriteEndElement();
@@ -929,16 +1049,19 @@ namespace AnimeStudio
                 }
             });
         }
-        public static async Task BuildBoth(string[] files, string mapName, string baseFolder, Game game, string savePath, ExportListType exportListType, ClassIDType[] typeFilters = null, Regex[] nameFilters = null, Regex[] containerFilters = null)
+        public static async Task BuildBoth(string[] files, string mapName, string baseFolder, Game game, string savePath, ExportListType exportListType, ClassIDType[] typeFilters = null, Regex[] nameFilters = null, Regex[] containerFilters = null,
+            IEnumerable<AssetsManager.AssetFilterDataItem> filterData = null)
         {
             Logger.Info($"Building Both...");
             try
             {
                 CABMap.Clear();
+                CABsByPath = null;
                 Progress.Reset();
                 var collision = 0;
                 BaseFolder = baseFolder;
                 assetsManager.Game = game;
+                assetsManager.SetFilterData(filterData);
 
                 if (game.Type.IsGISubGroup() || exportListType.HasFlag(ExportListType.JSON))
                 {
@@ -1010,6 +1133,7 @@ namespace AnimeStudio
                                         xmlWriter.WriteEndElement();
                                         xmlWriter.WriteElementString("PathID", asset.PathID.ToString());
                                         xmlWriter.WriteElementString("Source", asset.Source);
+                                        xmlWriter.WriteElementString("Offset", asset.Offset.ToString());
                                         xmlWriter.WriteEndElement();
                                     }
                                 }
@@ -1071,6 +1195,10 @@ namespace AnimeStudio
             catch (Exception e)
             {
                 Logger.Warning($"Map was not build, {e}");
+            }
+            finally
+            {
+                assetsManager.SetFilterData(null);
             }
         }
     }

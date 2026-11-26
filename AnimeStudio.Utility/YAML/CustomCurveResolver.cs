@@ -131,7 +131,7 @@ namespace AnimeStudio
                             return "m_Sprite";
                         }
                     }
-                    throw new ArgumentException($"Unknown attribute {attribute} for {type}");
+                    return UnknownCustomAttributeName(type, attribute);
 
                 case BindingCustomType.MonoBehaviour:
                     {
@@ -140,7 +140,7 @@ namespace AnimeStudio
                             return "m_Enabled";
                         }
                     }
-                    throw new ArgumentException($"Unknown attribute {attribute} for {type}");
+                    return UnknownCustomAttributeName(type, attribute);
 
                 case BindingCustomType.Light:
                     {
@@ -208,8 +208,16 @@ namespace AnimeStudio
                         {
                             return "m_ColorTemperature";
                         }
+                        if (attribute == CRC.CalculateDigestAscii("m_InnerSpotAngle"))
+                        {
+                            return "m_InnerSpotAngle";
+                        }
+                        if (attribute == CRC.CalculateDigestAscii("m_BounceIntensity"))
+                        {
+                            return "m_BounceIntensity";
+                        }
                     }
-                    throw new ArgumentException($"Unknown attribute {attribute} for {type}");
+                    return UnknownCustomAttributeName(type, attribute);
 
                 case BindingCustomType.RendererShadows:
                     {
@@ -222,7 +230,7 @@ namespace AnimeStudio
                             return "m_SortingOrder";
                         }
                     }
-                    throw new ArgumentException($"Unknown attribute {attribute} for {type}");
+                    return UnknownCustomAttributeName(type, attribute);
 
 #warning TODO:
                 case BindingCustomType.ParticleSystem:
@@ -231,6 +239,26 @@ namespace AnimeStudio
 					// TODO: ordinal propertyName
 				}
 				throw new ArgumentException($"Unknown attribute {attribute} for {_this}");*/
+
+                case BindingCustomType.ParticleSystemForceField:
+                    {
+                        const string ParametersStartRange = "m_Parameters.m_StartRange";
+                        if (attribute == CRC.CalculateDigestAscii(ParametersStartRange))
+                        {
+                            return ParametersStartRange;
+                        }
+                        const string ParametersEndRange = "m_Parameters.m_EndRange";
+                        if (attribute == CRC.CalculateDigestAscii(ParametersEndRange))
+                        {
+                            return ParametersEndRange;
+                        }
+                        const string ParametersGravityFocus = "m_Parameters.m_GravityFocus";
+                        if (attribute == CRC.CalculateDigestAscii(ParametersGravityFocus))
+                        {
+                            return ParametersGravityFocus;
+                        }
+                    }
+                    return UnknownCustomAttributeName(type, attribute);
 
                 case BindingCustomType.RectTransform:
                     {
@@ -290,7 +318,7 @@ namespace AnimeStudio
                             return PivotY;
                         }
                     }
-                    throw new ArgumentException($"Unknown attribute {attribute} for {type}");
+                    return UnknownCustomAttributeName(type, attribute);
 
 #warning TODO:
                 case BindingCustomType.LineRenderer:
@@ -350,7 +378,7 @@ namespace AnimeStudio
                                 return $"m_Sources.Array.data[{attribute >> 8}].weight";
                         }
                     }
-                    throw new ArgumentException($"Unknown attribute {attribute} for {type}");
+                    return UnknownCustomAttributeName(type, attribute);
 
 #warning TODO:
                 case BindingCustomType.RotationConstraint:
@@ -386,7 +414,7 @@ namespace AnimeStudio
                                 return $"m_Sources.Array.data[{attribute >> 8}].weight";
                         }
                     }
-                    throw new ArgumentException($"Unknown attribute {attribute} for {type}");
+                    return UnknownCustomAttributeName(type, attribute);
 
 #warning TODO:
                 case BindingCustomType.ScaleConstraint:
@@ -422,7 +450,7 @@ namespace AnimeStudio
                                 return $"m_Sources.Array.data[{attribute >> 8}].weight";
                         }
                     }
-                    throw new ArgumentException($"Unknown attribute {attribute} for {type}");
+                    return UnknownCustomAttributeName(type, attribute);
 
 #warning TODO:
                 case BindingCustomType.AimConstraint:
@@ -448,7 +476,7 @@ namespace AnimeStudio
                                 return $"m_Sources.Array.data[{attribute >> 8}].weight";
                         }
                     }
-                    throw new ArgumentException($"Unknown attribute {attribute} for {type}");
+                    return UnknownCustomAttributeName(type, attribute);
 
 #warning TODO:
                 case BindingCustomType.ParentConstraint:
@@ -490,7 +518,7 @@ namespace AnimeStudio
                                 return $"m_Sources.Array.data[{attribute >> 8}].weight";
                         }
                     }
-                    throw new ArgumentException($"Unknown attribute {attribute} for {type}");
+                    return UnknownCustomAttributeName(type, attribute);
 
 #warning TODO:
                 case BindingCustomType.LookAtConstraint:
@@ -512,7 +540,7 @@ namespace AnimeStudio
                                 return "m_Roll";
                         }
                     }
-                    throw new ArgumentException($"Unknown attribute {attribute} for {type}");
+                    return UnknownCustomAttributeName(type, attribute);
 
                 case BindingCustomType.Camera:
                     {
@@ -525,11 +553,17 @@ namespace AnimeStudio
                             return "m_FocalLength";
                         }
                     }
-                    throw new ArgumentException($"Unknown attribute {attribute} for {type}");
+                    return UnknownCustomAttributeName(type, attribute);
 
                 default:
-                    throw new ArgumentException(type.ToString());
+                    return UnknownCustomAttributeName(type, attribute);
             }
+        }
+
+        private static string UnknownCustomAttributeName(BindingCustomType type, uint attribute)
+        {
+            var typeName = Enum.GetName(typeof(BindingCustomType), type) ?? $"CustomType{(byte)type}";
+            return $"unknown_{typeName}_{attribute}";
         }
 
         private GameObject[] Roots

@@ -110,11 +110,20 @@ namespace AnimeStudio
                 avatar = m_Avatar;
 
             m_Animator.m_GameObject.TryGet(out var m_GameObject);
-            InitWithGameObject(m_GameObject, m_Animator.m_HasTransformHierarchy);
+            // Endfield weapon prefabs can mark their Animator hierarchy as
+            // optimized without carrying an Avatar. In that case the prefab
+            // GameObject tree still contains the usable transform hierarchy.
+            InitWithGameObject(m_GameObject, m_Animator.m_HasTransformHierarchy || avatar == null);
         }
 
         private void InitWithGameObject(GameObject m_GameObject, bool hasTransformHierarchy = true)
         {
+            if (m_GameObject == null || m_GameObject.m_Transform == null)
+            {
+                RootFrame = CreateFrame(m_GameObject?.m_Name ?? "Root", Vector3.Zero, new Quaternion(0, 0, 0, 0), Vector3.One);
+                return;
+            }
+
             var m_Transform = m_GameObject.m_Transform;
             if (!hasTransformHierarchy)
             {
@@ -229,7 +238,7 @@ namespace AnimeStudio
             var frame = new ImportedFrame(trans.m_Children.Count);
             transformDictionary.Add(trans, frame);
             trans.m_GameObject.TryGet(out var m_GameObject);
-            frame.Name = m_GameObject.m_Name;
+            frame.Name = m_GameObject?.m_Name ?? trans.Name ?? "Transform";
             SetFrame(frame, trans.m_LocalPosition, trans.m_LocalRotation, trans.m_LocalScale);
             return frame;
         }
@@ -271,10 +280,24 @@ namespace AnimeStudio
         {
             var mesh = GetMesh(meshR);
             if (mesh == null)
+            {
+                PPtr<Mesh> pointer = null;
+                if (meshR is SkinnedMeshRenderer skinned) pointer = skinned.m_Mesh;
+                else if (meshR.m_GameObject.TryGet(out var owner) && owner.m_MeshFilter != null) pointer = owner.m_MeshFilter.m_Mesh;
+                if (pointer != null && pointer.m_PathID != 0)
+                {
+                    var slot = pointer.m_FileID;
+                    var external = slot > 0 && slot <= meshR.assetsFile.m_Externals.Count
+                        ? meshR.assetsFile.m_Externals[slot - 1].fileName : meshR.assetsFile.fileName;
+                    Logger.Warning($"Model part omitted: renderer {meshR.assetsFile.fileName}/{meshR.m_PathID}; Mesh PPtr fileId={slot}, PathID={pointer.m_PathID}, target={external}; target is unresolved or not a parsed Mesh.");
+                }
                 return;
+            }
             var iMesh = new ImportedMesh();
             meshR.m_GameObject.TryGet(out var m_GameObject2);
             iMesh.Path = GetTransformPath(m_GameObject2.m_Transform);
+            transformDictionary.TryGetValue(m_GameObject2.m_Transform, out var meshFrame);
+            iMesh.Frame = meshFrame;
             iMesh.SubmeshList = new List<ImportedSubmesh>();
             var subHashSet = new HashSet<int>();
             var combine = false;
@@ -770,6 +793,10 @@ namespace AnimeStudio
 
         private void ConvertTexture2D(Texture2D m_Texture2D, string name)
         {
+            if (!options.convertTextures)
+            {
+                return;
+            }
             var iTex = ImportedHelpers.FindTexture(name, TextureList);
             if (iTex != null)
             {
@@ -1176,6 +1203,8 @@ namespace AnimeStudio
             public Game game;
             public bool collectAnimations;
             public bool exportMaterials;
+            /// <summary>False: materials name their textures, but the textures are not decoded into TextureList.</summary>
+            public bool convertTextures = true;
             public HashSet<Material> materials;
             public Dictionary<string, (bool, int)> uvs;
             public Dictionary<string, int> texs; 
