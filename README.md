@@ -22,6 +22,17 @@ The CLI and GUI target .NET 8, 9 and 10. Use the matching Windows x64 runtime to
 
 When this checkout is used as `tools/AnimeStudio` in `endfield_research_kit`, its build helper targets `net9.0-windows`. The CLI also provides the `vfs-index` and `dump` commands used by the Endfield corpus pipeline.
 
+## Endfield workspace
+
+In `D:\Endfield`, the private fork uses the `endfield-restoration` branch.
+The corpus pipeline documented in `endfield-decompiled/docs/PIPELINE.md` runs
+`AnimeStudio.CLI\bin\Release\net8.0-windows\AnimeStudio.CLI.exe` for
+`vfs-index` and `dump`.
+
+The integrated exporter supports VFS v5 tags, bounded failure diagnostics,
+deterministic object indexes and signed SparkBuffer `Long` map values. Plain
+UTF-8 documents in Lua blocks keep their original filenames and bytes.
+
 * * *
 
 # How do I download this ?

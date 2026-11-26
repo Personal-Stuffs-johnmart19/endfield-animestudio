@@ -81,6 +81,7 @@ static class Program
         TestEndfieldCompressDataRejectsMalformedContainers();
         TestEndfieldCompressDataCliOutput();
         TestEndfieldLuaDecoderObservedWrappers();
+        TestLuaBlockPlainDocumentOutput();
         TestEndfieldLuaDecoderRejectsMalformedFrames();
         TestEndfieldUsmInspectionAndFramingGuards();
         EndfieldSparkBufferTests.Run();
@@ -501,6 +502,23 @@ static class Program
         if (markdown.CipherBytes.Length != 0 || markdown.LexicalIndex is not null)
         {
             throw new InvalidOperationException("plain wrapper must not claim XXTEA or Lua semantics");
+        }
+    }
+
+    private static void TestLuaBlockPlainDocumentOutput()
+    {
+        var root = Directory.CreateTempSubdirectory("animestudio-lua-document-");
+        try
+        {
+            var relativeName = Path.Combine("docs", "Readme.md");
+            var payload = Encoding.UTF8.GetBytes("# Notes\r\n\r\nRésumé\r\n");
+            var path = EndfieldDumpProcessors.ProcessLuaFile(payload, relativeName, root.FullName);
+            AssertEqual(Path.Combine(root.FullName, "Lua", relativeName), path, "plaintext Lua block output name");
+            AssertBytesEqual(payload, File.ReadAllBytes(path), "plaintext Lua block output bytes");
+        }
+        finally
+        {
+            root.Delete(recursive: true);
         }
     }
 

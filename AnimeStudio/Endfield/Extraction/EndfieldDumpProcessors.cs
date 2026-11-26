@@ -41,11 +41,13 @@ namespace AnimeStudio.Endfield
         public static string ProcessLuaFile(byte[] data, string fileName, string output)
         {
             var decoded = EndfieldLuaDecoder.Decode(data, fileName);
-            var normalized = NormalizeLuaNewlines(decoded.DecodedBytes);
-            var outputPath = ResolveContainedPath(output, Path.Combine("Lua", LuaOutputName(fileName)));
+            var isPlainText = decoded.WrapperVariant == EndfieldLuaWrapperVariant.PlainUtf8;
+            var outputName = isPlainText ? fileName : LuaOutputName(fileName);
+            var outputPath = ResolveContainedPath(output, Path.Combine("Lua", outputName));
             CreateParentDirectory(outputPath);
 
-            File.WriteAllBytes(outputPath, normalized);
+            var outputBytes = isPlainText ? decoded.DecodedBytes : NormalizeLuaNewlines(decoded.DecodedBytes);
+            File.WriteAllBytes(outputPath, outputBytes);
             return outputPath;
         }
 
