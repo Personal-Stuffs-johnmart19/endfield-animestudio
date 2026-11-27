@@ -14,6 +14,8 @@ The CLI and GUI target .NET 8, 9, and 10. Use the matching Windows x64 runtime. 
 
 The `endfield_research_kit` build helper targets `net9.0-windows` when it uses this checkout as `tools/AnimeStudio`. The Endfield corpus pipeline uses `AnimeStudio.CLI\bin\Release\net8.0-windows\AnimeStudio.CLI.exe`.
 
+The [Windows build workflow](../.github/workflows/build.yml) compiles the .NET 8 CLI on pushes to `main`. It also packages the existing .NET 9 and .NET 10 builds.
+
 ## Index and dump resources
 
 The corpus pipeline passes `Endfield_Data\Persistent` as the primary source and `Endfield_Data\StreamingAssets` as the fallback. Set the game path and choose a fresh staging directory for the output.

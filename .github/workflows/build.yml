@@ -3,11 +3,11 @@ name: Build
 on:
   push:
     branches:
+      - 'main'
       - 'master'
     paths-ignore:
       - '**/LICENSE'
       - '**/README.md'
-      - '**/build.yml'
       - '**/.gitignore'
       - '**/.gitattributes'
   workflow_dispatch:
@@ -22,6 +22,7 @@ jobs:
         uses: actions/setup-dotnet@v3
         with:
           dotnet-version: |
+            8.0.x
             9.0.x
             10.0.x
 
@@ -31,6 +32,9 @@ jobs:
       #############
       ### BUILD ###
       #############
+
+      - name: Build Endfield CLI (.NET 8)
+        run: dotnet build AnimeStudio.CLI/AnimeStudio.CLI.csproj -c Release -f net8.0-windows
 
       - name: Build Studio
         shell: pwsh
