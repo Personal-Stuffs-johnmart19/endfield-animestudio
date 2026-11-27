@@ -10,34 +10,9 @@ It comes as a GUI and a CLI, both in the same download. The GUI is what you want
 
 ---
 
-# Endfield export build
+[Endfield extraction guide](docs/ENDFIELD.md)
 
-This checkout includes the Endfield exporter maintained by [Variante](https://github.com/Variante/AnimeStudio/tree/endfield) for `endfield_research_kit`. Build from the repository root with the .NET 10 SDK:
-
-```powershell
-dotnet build AnimeStudio.CLI/AnimeStudio.CLI.csproj -c Release -f net8.0-windows
-```
-
-The CLI and GUI target .NET 8, 9 and 10. Use the matching Windows x64 runtime to run them. The patcher targets .NET 10. The native x64 libraries and release packaging follow the upstream build instructions below.
-
-When this checkout is used as `tools/AnimeStudio` in `endfield_research_kit`, its build helper targets `net9.0-windows`. The CLI also provides the `vfs-index` and `dump` commands used by the Endfield corpus pipeline.
-
-## Endfield workspace
-
-In `D:\Endfield`, the private fork uses the `endfield-restoration` branch.
-The corpus pipeline documented in `endfield-decompiled/docs/PIPELINE.md` runs
-`AnimeStudio.CLI\bin\Release\net8.0-windows\AnimeStudio.CLI.exe` for
-`vfs-index` and `dump`.
-
-The integrated exporter supports VFS v5 tags, bounded failure diagnostics,
-deterministic object indexes and signed SparkBuffer `Long` map values. Plain
-UTF-8 documents in Lua blocks keep their original filenames and bytes.
-
-For Endfield's `factory_data` TextAsset, JSON export preserves the base64
-`m_Script` and includes `m_ScriptText` with `m_ScriptTextEncoding` set to
-`gbk` when the decoded JSON round-trips to the original bytes.
-
-* * *
+---
 
 # How do I download this ?
 
