@@ -18,7 +18,7 @@ The [Windows build workflow](../.github/workflows/build.yml) compiles the .NET 8
 
 ## Portable Windows release
 
-Download `AnimeStudio-Endfield-<tag>-win-x64.zip` and its `.zip.sha256` from the private repository's **Releases** page. Check the SHA-256 and extract the complete ZIP to a new folder. Run `GUI/AnimeStudio.GUI.exe` for the desktop app or `CLI/AnimeStudio.CLI.exe --help` from a terminal. Each app folder includes its own .NET 10 runtime and x64 Windows libraries.
+Download `AnimeStudio-Endfield-<tag>-win-x64.zip` and its `.zip.sha256` from the private repository's [Releases page](https://github.com/Personal-Stuffs-johnmart19/endfield-animestudio/releases). Check the SHA-256 and extract the complete ZIP to a new folder. Run `GUI/AnimeStudio.GUI.exe` for the desktop app or `CLI/AnimeStudio.CLI.exe --help` from a terminal. Each app folder includes its own .NET 10 runtime and x64 Windows libraries.
 
 The release is opt-in. In **Actions → Build → Run workflow**, select `main` and enter a new `vX.Y.Z` release tag, such as `v1.1.0`. A blank tag runs ordinary CI. The portable job runs after the existing CI build. It extracts the ZIP into a fresh directory, verifies the x64 app hosts and bundled files, and runs CLI help commands without opening the GUI. It then creates the tag at the tested commit and attaches the ZIP and checksum. If a publication fails after creating a tag or draft, inspect that state before choosing another tag.
 
@@ -50,5 +50,7 @@ Use `--verify-md5` when checking raw chunks and decrypted file payloads. For a c
 The exporter supports VFS v5 tags, bounded failure diagnostics, deterministic object indexes, and signed SparkBuffer `Long` map values. Plain UTF-8 documents in Lua blocks retain their original filenames and bytes. The JSON exporter preserves the base64 `m_Script` for the `factory_data` TextAsset and emits `m_ScriptText` with `m_ScriptTextEncoding` set to `gbk` when the decoded text round-trips to the original bytes.
 
 ## Verified 1.7.2 inputs
+
+The [v1.1.0 portable CLI](https://github.com/Personal-Stuffs-johnmart19/endfield-animestudio/releases/tag/v1.1.0) extracted 52 selected tables with `--verify-md5` from the local VFS 29026241 install. All 11 Wiki tables and five other catalog inputs matched the research database's source hashes byte for byte.
 
 For VFS 29026241, logical resource release `12026241-3`, the corpus pipeline records resource extraction at AnimeStudio commit `7dc9d96c0ca5669106871475f465ce23f300b9e4`. The subsequent story and `factory_data` export used commit `9ff7a69a9ea797589741788edd4e9175b6ebb6e6` and managed `AnimeStudio.CLI.dll` SHA-256 `630f735c868452c6ac244c7fb1ca3d5618cb84a4e4e12e6577f35b5707380764`. See the [verified extraction record](https://github.com/Personal-Stuffs-johnmart19/endfield-decompiled/blob/main/docs/PIPELINE.md#verified-172-extraction).

@@ -16,10 +16,9 @@ It comes as a GUI and a CLI, both in the same download. The GUI is what you want
 
 # How do I download this ?
 
-- **[.NET 10 Build (Recommended - Latest)](https://nightly.link/Escartem/AnimeStudio/workflows/build/master/AnimeStudio-net10.zip)** ✨
-- **[.NET 9 Build (Stable)](https://nightly.link/Escartem/AnimeStudio/workflows/build/master/AnimeStudio-net9.zip)**
+Download the Windows x64 ZIP and SHA-256 sidecar from this fork's [Releases](https://github.com/Personal-Stuffs-johnmart19/endfield-animestudio/releases). Extract the complete archive. Run `GUI/AnimeStudio.GUI.exe` for the desktop app or `CLI/AnimeStudio.CLI.exe --help` in a terminal. Both directories include their own .NET 10 runtime.
 
-Both builds are Windows x64 only and need the matching [.NET Desktop Runtime](https://dotnet.microsoft.com/download/dotnet) installed. Unzip anywhere and run `AnimeStudio.GUI.exe` or `AnimeStudio.CLI.exe`.
+See the [portable release instructions](docs/ENDFIELD.md#portable-windows-release) for building and publishing the same package.
 
 ---
 
