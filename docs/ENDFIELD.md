@@ -16,6 +16,18 @@ The `endfield_research_kit` build helper targets `net9.0-windows` when it uses t
 
 The [Windows build workflow](../.github/workflows/build.yml) compiles the .NET 8 CLI on pushes to `main`. It also packages the existing .NET 9 and .NET 10 builds.
 
+## Portable Windows release
+
+Download `AnimeStudio-Endfield-<tag>-win-x64.zip` and its `.zip.sha256` from the private repository's **Releases** page. Check the SHA-256 and extract the complete ZIP to a new folder. Run `GUI/AnimeStudio.GUI.exe` for the desktop app or `CLI/AnimeStudio.CLI.exe --help` from a terminal. Each app folder includes its own .NET 10 runtime and x64 Windows libraries.
+
+The release is opt-in. In **Actions → Build → Run workflow**, select `main` and enter a new `vX.Y.Z` release tag, such as `v1.1.0`. A blank tag runs ordinary CI. The portable job runs after the existing CI build. It extracts the ZIP into a fresh directory, verifies the x64 app hosts and bundled files, and runs CLI help commands without opening the GUI. It then creates the tag at the tested commit and attaches the ZIP and checksum. If a publication fails after creating a tag or draft, inspect that state before choosing another tag.
+
+To build and verify the same package from a checkout with a .NET 10 SDK, use a fresh output directory. The archive contains `release-build.json` with the source commit, SDK, bundled runtime versions and native library hashes. To reproduce a published package, check out its commit and select the recorded SDK explicitly with `-SdkVersion`.
+
+```powershell
+./build-portable.ps1 -Tag v1.1.0 -OutputDirectory ./dist/portable-v1.1.0
+```
+
 ## Index and dump resources
 
 The corpus pipeline passes `Endfield_Data\Persistent` as the primary source and `Endfield_Data\StreamingAssets` as the fallback. Set the game path and choose a fresh staging directory for the output.
