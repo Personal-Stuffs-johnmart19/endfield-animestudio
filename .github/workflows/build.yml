@@ -1,15 +1,6 @@
 name: Build
 
 on:
-  push:
-    branches:
-      - 'main'
-      - 'master'
-    paths-ignore:
-      - '**/LICENSE'
-      - '**/README.md'
-      - '**/.gitignore'
-      - '**/.gitattributes'
   workflow_dispatch:
     inputs:
       release_tag:
