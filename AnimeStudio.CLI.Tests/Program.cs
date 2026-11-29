@@ -844,6 +844,36 @@ static class Program
                 throw new InvalidOperationException("failed JSONL VFS index must not publish or retain a temporary output");
             }
 
+            var partialIndexPath = Path.Combine(root, "partial-index.json");
+            var partialJsonlPath = Path.Combine(root, "partial-index.jsonl");
+            foreach (var useJsonLines in new[] { false, true })
+            {
+                var partialPath = useJsonLines ? partialJsonlPath : partialIndexPath;
+                var indexArgs = new List<string>
+                {
+                    "vfs-index", "--allow-missing-chunks", "--verify-md5", "-s", root, "-b", "Terrain", "-o", partialPath,
+                };
+                if (useJsonLines)
+                    indexArgs.Add("--jsonl");
+                if (!EndfieldVfsCli.TryRun(indexArgs.ToArray(), out var partialExit) || partialExit != 0)
+                    throw new InvalidOperationException("partial VFS index must publish metadata for a missing chunk");
+
+                var records = useJsonLines ? File.ReadAllLines(partialPath) : Array.Empty<string>();
+                var header = JsonSerializer.Deserialize<JsonElement>(useJsonLines ? records.First() : File.ReadAllText(partialPath));
+                var summary = useJsonLines ? JsonSerializer.Deserialize<JsonElement>(records.Last()) : header.GetProperty("summary");
+                var chunk = useJsonLines
+                    ? records.Select(line => JsonSerializer.Deserialize<JsonElement>(line))
+                        .Single(row => row.GetProperty("recordType").GetString() == "chunk")
+                    : header.GetProperty("blocks")[0].GetProperty("chunks")[0];
+                if (!header.GetProperty("allowMissingChunks").GetBoolean()
+                    || chunk.GetProperty("exists").GetBoolean()
+                    || chunk.GetProperty("source").GetString() != "missing"
+                    || summary.GetProperty("missingChunkCount").GetInt32() != 1
+                    || summary.GetProperty("missingPayloadFileCount").GetInt32() != 1
+                    || summary.GetProperty("missingPayloadBytes").GetInt64() != 1)
+                    throw new InvalidOperationException("partial VFS index must retain missing chunk, file, and byte counts");
+            }
+
             var blockName = EndfieldVfsHash.VfsBlockHash("Terrain", EndfieldVfsKeys.UnityHashSecret);
             var chunkPath = Path.Combine(
                 root,
@@ -861,6 +891,15 @@ static class Program
             AssertCliFailsForSelectedVfsFile(
                 new[] { "vfs-index", "--verify-md5", "--streaming-assets", root, "--block-type", "Terrain", "--output", Path.Combine(root, "verify-index.json") },
                 "VFS index verifies selected chunk and file MD5 values");
+            var previousPartialIndex = File.ReadAllBytes(partialIndexPath);
+            AssertCliFailsForSelectedVfsFile(
+                new[] { "vfs-index", "--allow-missing-chunks", "--verify-md5", "-s", root, "-b", "Terrain", "-o", partialIndexPath },
+                "Partial VFS index rejects a present chunk that fails MD5 verification");
+            if (!previousPartialIndex.SequenceEqual(File.ReadAllBytes(partialIndexPath)))
+                throw new InvalidOperationException("failed partial index must preserve the previous output");
+            AssertCliFailsForSelectedVfsFile(
+                new[] { "dump", "--allow-missing-chunks", "-s", root, "-b", "Terrain", "-o", Path.Combine(root, "partial-dump") },
+                "Missing-chunk tolerance belongs to VFS indexing only");
             if (!EndfieldVfsCli.TryRun(
                     new[] { "vfs-index", "--streaming-assets", root, "--block-type", "Terrain", "--output", failedIndexPath },
                     out var successfulIndexExit)

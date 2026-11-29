@@ -49,6 +49,26 @@ Use `--verify-md5` when checking raw chunks and decrypted file payloads. For a c
 
 The exporter supports VFS v5 tags, bounded failure diagnostics, deterministic object indexes, and signed SparkBuffer `Long` map values. Plain UTF-8 documents in Lua blocks retain their original filenames and bytes. The JSON exporter preserves the base64 `m_Script` for the `factory_data` TextAsset and emits `m_ScriptText` with `m_ScriptTextEncoding` set to `gbk` when the decoded text round-trips to the original bytes.
 
+### Android APK and installed resources
+
+The Android 1.7.2 capture stores downloaded files under `device-files/VFS` and APK resources under `bundled-vfs/VFS`. Pass their parent folders to the CLI. Use the installed folder as primary and the APK folder as fallback so AnimeStudio can use bundled metadata or chunks wherever the phone has no local copy. For example, the installed `7064D8E2` directory contains chunks and the APK supplies its Bundle `.blc` metadata.
+
+From the AnimeStudio checkout next to `Downloads`, run these commands after building the CLI. The first indexes APK metadata on its own. The second checks the combined capture with the default missing-chunk policy.
+
+```powershell
+$cli = '.\AnimeStudio.CLI\bin\Release\net8.0-windows\AnimeStudio.CLI.exe'
+$android = Join-Path (Resolve-Path ..\Downloads) 'payload/android-1.7.2-v71'
+$bundled = Join-Path $android 'bundled-vfs'
+$installed = Join-Path $android 'device-files'
+
+& $cli vfs-index -s $bundled --allow-missing-chunks --jsonl -o (Join-Path $env:TEMP 'endfield-android-bundled-index.jsonl')
+& $cli vfs-index -s $installed --fallback-assets $bundled --jsonl -o (Join-Path $env:TEMP 'endfield-android-installed-index.jsonl')
+```
+
+Add `--allow-missing-chunks` to the combined index for a partial device capture. The option publishes metadata for absent payloads in JSON or JSONL. Look for chunk rows with `exists: false` and `source: "missing"`. The summary records `missingChunkCount` for all referenced chunks and `missingPayloadFileCount` and `missingPayloadBytes` for selected logical files in those chunks. `--verify-md5` still checks present selected payloads. The root `index_initial.json` and `index_main.json` files are retained as capture evidence. AnimeStudio obtains the logical records in these commands from the `.blc` metadata.
+
+The 1.7.2 APK-only index reported 299 chunk references with 230 absent. The combined capture passed the default index check with 25 parsed blocks and 535,872 logical file references across 1,287 chunks. The 15 absent chunks belong to deferred Chinese, Japanese, and Korean voice and lip-sync blocks. The default policy reports those absences in the index summary.
+
 ## Verified 1.7.2 inputs
 
 The [v1.1.0 portable CLI](https://github.com/Personal-Stuffs-johnmart19/endfield-animestudio/releases/tag/v1.1.0) extracted 52 selected tables with `--verify-md5` from the local VFS 29026241 install. All 11 Wiki tables and five other catalog inputs matched the research database's source hashes byte for byte.

@@ -1108,6 +1108,8 @@ namespace AnimeStudio.CLI
             var totalFiles = 0;
             var totalBytes = 0L;
             var missingChunks = 0;
+            var missingPayloadFileCount = 0;
+            var missingPayloadBytes = 0L;
             var integrityErrorCount = 0;
             var integrityDiagnostics = new List<string>();
 
@@ -1160,6 +1162,7 @@ namespace AnimeStudio.CLI
 
                     var selectedFiles = SelectedFiles(options, chunk).ToList();
                     if (!chunkExists && selectedFiles.Count > 0
+                        && !options.AllowMissingChunks
                         && !excludeMissingAuditAudio
                         && ShouldFailOnFileErrors(options, blockType))
                     {
@@ -1232,6 +1235,11 @@ namespace AnimeStudio.CLI
 
                     blockFileCount += chunkFileCount;
                     blockByteCount += chunkByteCount;
+                    if (!chunkExists)
+                    {
+                        missingPayloadFileCount += chunkFileCount;
+                        missingPayloadBytes += chunkByteCount;
+                    }
 
                     chunkValues.Add(new JObject
                     {
@@ -1296,6 +1304,11 @@ namespace AnimeStudio.CLI
                     ["missingChunkCount"] = missingChunks,
                 },
             };
+            if (options.AllowMissingChunks)
+            {
+                outputPayload["allowMissingChunks"] = true;
+                AnnotateMissingPayload((JObject)outputPayload["summary"], missingPayloadFileCount, missingPayloadBytes);
+            }
 
             var outputParent = Path.GetDirectoryName(options.Output);
             if (!string.IsNullOrEmpty(outputParent))
@@ -1443,6 +1456,8 @@ namespace AnimeStudio.CLI
             var totalBytes = 0L;
             var missingBlocks = 0;
             var missingChunks = 0;
+            var missingPayloadFileCount = 0;
+            var missingPayloadBytes = 0L;
             var integrityErrorCount = 0;
             var integrityDiagnostics = new List<string>();
 
@@ -1450,7 +1465,7 @@ namespace AnimeStudio.CLI
             {
                 NewLine = "\n",
             };
-            WriteJsonLine(writer, new JObject
+            var header = new JObject
             {
                 ["recordType"] = "header",
                 ["format"] = "animestudio-vfs-index",
@@ -1460,7 +1475,12 @@ namespace AnimeStudio.CLI
                 ["fallbackAssets"] = string.IsNullOrEmpty(options.FallbackAssets) ? JValue.CreateNull() : NormalizePath(options.FallbackAssets),
                 ["generatedAtEpoch"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 ["streamingAssets"] = NormalizePath(options.StreamingAssets),
-            });
+            };
+            if (options.AllowMissingChunks)
+            {
+                header["allowMissingChunks"] = true;
+            }
+            WriteJsonLine(writer, header);
 
             foreach (var block in LoadSelectedBlocks(
                 loader,
@@ -1528,6 +1548,7 @@ namespace AnimeStudio.CLI
 
                     var selectedFiles = SelectedFiles(options, chunk).ToList();
                     if (!chunkExists && selectedFiles.Count > 0
+                        && !options.AllowMissingChunks
                         && !excludeMissingAuditAudio
                         && ShouldFailOnFileErrors(options, blockType))
                     {
@@ -1551,6 +1572,11 @@ namespace AnimeStudio.CLI
                             ref integrityErrorCount);
                     }
                     var chunkByteCount = selectedFiles.Sum(file => (long)file.Length);
+                    if (!chunkExists)
+                    {
+                        missingPayloadFileCount += selectedFiles.Count;
+                        missingPayloadBytes += chunkByteCount;
+                    }
                     WriteJsonLine(writer, new JObject
                     {
                         ["recordType"] = "chunk",
@@ -1601,7 +1627,7 @@ namespace AnimeStudio.CLI
                 }
             }
 
-            WriteJsonLine(writer, new JObject
+            var summary = new JObject
             {
                 ["recordType"] = "summary",
                 ["blockCount"] = totalBlocks,
@@ -1610,12 +1636,23 @@ namespace AnimeStudio.CLI
                 ["fileCount"] = totalFiles,
                 ["missingBlockCount"] = missingBlocks,
                 ["missingChunkCount"] = missingChunks,
-            });
+            };
+            if (options.AllowMissingChunks)
+            {
+                AnnotateMissingPayload(summary, missingPayloadFileCount, missingPayloadBytes);
+            }
+            WriteJsonLine(writer, summary);
             Console.WriteLine($"  Done: indexed {totalFiles} files across {totalChunks} chunks -> {options.OutputDisplay ?? options.Output}");
             if (integrityErrorCount > 0)
             {
                 ThrowFileErrors("index", integrityErrorCount, integrityDiagnostics);
             }
+        }
+
+        private static void AnnotateMissingPayload(JObject summary, int fileCount, long byteCount)
+        {
+            summary["missingPayloadFileCount"] = fileCount;
+            summary["missingPayloadBytes"] = byteCount;
         }
 
         private static void WriteJsonLine(TextWriter writer, JObject payload)
@@ -1808,17 +1845,25 @@ namespace AnimeStudio.CLI
                         if (value != null) throw new ArgumentException("--include-deferred-voice does not take a value");
                         options.ExcludeDeferredVoice = false;
                         break;
+                    case "--allow-missing-chunks":
                     case "--jsonl":
                         if (!string.Equals(args[0], "vfs-index", StringComparison.OrdinalIgnoreCase)
                             && !string.Equals(args[0], "vfsindex", StringComparison.OrdinalIgnoreCase))
                         {
-                            throw new ArgumentException("--jsonl is only valid for vfs-index");
+                            throw new ArgumentException($"{token} is only valid for vfs-index");
                         }
                         if (value != null)
                         {
-                            throw new ArgumentException("--jsonl does not take a value");
+                            throw new ArgumentException($"{token} does not take a value");
                         }
-                        options.UseJsonLines = true;
+                        if (token == "--jsonl")
+                        {
+                            options.UseJsonLines = true;
+                        }
+                        else
+                        {
+                            options.AllowMissingChunks = true;
+                        }
                         break;
                     default:
                         throw new ArgumentException($"unexpected argument: {token}");
@@ -1913,6 +1958,8 @@ namespace AnimeStudio.CLI
                         "          Only index files whose VFS filename matches the regex. May be repeated.",
                         "      --verify-md5",
                         "          Verify raw chunk ContentMd5 and decrypted file DataMd5 values.",
+                        "      --allow-missing-chunks",
+                        "          Include metadata for missing chunks in a partial index.",
                         "      --jsonl",
                         "          Write compact newline-delimited records for streaming consumers.",
                         "  -h, --help",
@@ -2089,6 +2136,7 @@ namespace AnimeStudio.CLI
             public string OutputDisplay { get; set; }
             public bool VerifyMd5 { get; set; }
             public bool UseJsonLines { get; set; }
+            public bool AllowMissingChunks { get; set; }
             public int BoundedByteLimit { get; set; } = EndfieldVfsCorpusClassifier.DefaultBoundedByteLimit;
             public string SummaryOutput { get; set; }
             public bool ExcludeDeferredVoice { get; set; } = true;
