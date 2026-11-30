@@ -22,7 +22,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Native sources differ from HEAD; commit them f
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (-not (Test-Path -LiteralPath $vswhere)) { throw 'vswhere.exe not found; install Visual Studio Build Tools with the C++ workload.' }
-$vs = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -property installationPath
+# -all also lists instances the installer is still modifying; take the newest that has MSBuild.
+$instance = & $vswhere -all -products * -sort -format json | ConvertFrom-Json |
+    Where-Object { Test-Path -LiteralPath (Join-Path $_.installationPath 'MSBuild\Current\Bin\amd64\MSBuild.exe') } | Select-Object -First 1
+$vs = $instance.installationPath
 if (-not $vs) { throw 'No Visual Studio installation with MSBuild found.' }
 $msbuild = Join-Path $vs 'MSBuild\Current\Bin\amd64\MSBuild.exe'
 $msvcRoot = Join-Path $vs 'VC\Tools\MSVC'
@@ -74,7 +77,7 @@ $manifest = [ordered]@{
     schemaVersion = 1
     sourceCommit = $sourceCommit
     builtBy = 'build-native.ps1'
-    visualStudio = (& $vswhere -latest -products * -requires Microsoft.Component.MSBuild -property catalog_productDisplayVersion)
+    visualStudio = '{0} {1}' -f $instance.displayName, $instance.catalog.productDisplayVersion
     msbuildToolset = $platformToolset
     msvcToolsVersion = $VCToolsVersion
     windowsSdk = $sdk
