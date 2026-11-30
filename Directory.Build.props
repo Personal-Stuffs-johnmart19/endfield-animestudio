@@ -9,4 +9,14 @@
     <AssemblyVersion>1.1.0</AssemblyVersion>
     <FileVersion>1.1.0</FileVersion>
   </PropertyGroup>
+  <!-- Reproducible native builds: hash-based timestamps/GUIDs (/Brepro), deterministic compiler
+       output, and a PDB reference without the build machine's path. -->
+  <ItemDefinitionGroup Condition="'$(MSBuildProjectExtension)' == '.vcxproj' And '$(Configuration)' == 'Release'">
+    <ClCompile>
+      <AdditionalOptions>/Brepro /experimental:deterministic /pathmap:&quot;$(AnimeStudioRoot.TrimEnd('\'))&quot;=\src /pathmap:&quot;$(IntDir.TrimEnd('\'))&quot;=\obj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <AdditionalOptions>/Brepro /PDBALTPATH:%25_PDB%25 %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+  </ItemDefinitionGroup>
 </Project>
