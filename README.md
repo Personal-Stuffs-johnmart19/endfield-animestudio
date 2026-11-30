@@ -44,7 +44,7 @@ The [official wiki](https://github.com/Escartem/AnimeStudio/wiki) goes into deta
 
 # Building
 
-You need Visual Studio 2022 with the C++ desktop workload and the .NET 9 and 10 SDKs.
+You need the .NET 8, 9 and 10 SDKs. Rebuilding the native libraries needs Visual Studio 2026 Build Tools (18.x) with the C++ workload (v145 toolset).
 
 `build.ps1` builds the GUI and the CLI for both frameworks and packages them into `dist`. That's the same script the CI runs, so if it works there it works locally. For day to day work `dotnet build AnimeStudio.GUI` is enough, the packaging step is only needed for a release.
 
@@ -57,7 +57,7 @@ The native libraries are not built by that script, they sit prebuilt in `AnimeSt
 | `AnimeStudio.HLSLDecompiler` | `AnimeStudio.HLSLDecompiler.dll` | Shader decompilation |
 | `AnimeStudio.ACL.DB` / `.MHY` / `.SR` / `.ZZZ` / `.ZZZV2` | `AnimeStudio.ACL.*.dll` | Animation decompression, one per ACL version |
 
-They are all x64 only and excluded from the solution build, build them by hand when needed. The `native` job of the Build workflow builds every one except FBXNative with the v143 toolset and uploads them as the `AnimeStudio-native-x64` artifact with a `SHA256SUMS.txt`.
+They are all x64 only and excluded from the solution build. `build-native.ps1` rebuilds every one except FBXNative with VS 2026 Build Tools and the v145 toolset, and `-Install` copies them here together with `NATIVE-MANIFEST.json`, which records the source commit, toolchain and SHA-256 of each DLL. See [docs/RELEASING.md](docs/RELEASING.md).
 
 Current prebuilt libraries :
 

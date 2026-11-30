@@ -23,10 +23,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Native sources differ from HEAD; commit them f
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (-not (Test-Path -LiteralPath $vswhere)) { throw 'vswhere.exe not found; install Visual Studio Build Tools with the C++ workload.' }
 # -all also lists instances the installer is still modifying; take the newest that has MSBuild.
-$instance = & $vswhere -all -products * -sort -format json | ConvertFrom-Json |
+# Only VS 2026 Build Tools (version 18) provide the v145 toolset the projects target.
+$instance = & $vswhere -all -products * -version '[18.0,19.0)' -sort -format json | ConvertFrom-Json |
     Where-Object { Test-Path -LiteralPath (Join-Path $_.installationPath 'MSBuild\Current\Bin\amd64\MSBuild.exe') } | Select-Object -First 1
 $vs = $instance.installationPath
-if (-not $vs) { throw 'No Visual Studio installation with MSBuild found.' }
+if (-not $vs) { throw 'No Visual Studio 2026 (18.x) installation with MSBuild found; install VS 2026 Build Tools with the C++ workload.' }
 $msbuild = Join-Path $vs 'MSBuild\Current\Bin\amd64\MSBuild.exe'
 $msvcRoot = Join-Path $vs 'VC\Tools\MSVC'
 $installedTools = Get-ChildItem -LiteralPath $msvcRoot -Directory | ForEach-Object { $_.Name } | Sort-Object { [version]$_ } -Descending
@@ -78,6 +79,7 @@ $manifest = [ordered]@{
     sourceCommit = $sourceCommit
     builtBy = 'build-native.ps1'
     visualStudio = '{0} {1}' -f $instance.displayName, $instance.catalog.productDisplayVersion
+    toolchain = 'VS Build Tools {0} / {1}' -f $instance.catalog.productDisplayVersion, $platformToolset
     msbuildToolset = $platformToolset
     msvcToolsVersion = $VCToolsVersion
     windowsSdk = $sdk

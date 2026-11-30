@@ -4,7 +4,7 @@ Everything is built on the release machine. GitHub Actions no longer builds the 
 
 ## Prerequisites
 
-- Visual Studio 2026 Build Tools with the C++ workload (v145 toolset) and Windows SDK 10.0.26100
+- Visual Studio 2026 Build Tools (18.x) with the C++ workload (v145 toolset) and Windows SDK 10.0.26100. No Visual Studio 2022 is needed. `build-native.ps1` builds the `.vcxproj` files with MSBuild; for a CMake build of `AnimeStudio.Ooz/CMakeLists.txt`, use the `Visual Studio 18 2026` generator.
 - .NET 10 SDK (the managed build also targets .NET 8 and 9; set `DOTNET_ROLL_FORWARD=Major` when only .NET 10 is installed)
 - PowerShell 7 (`pwsh`)
 - GitHub CLI (`gh`) signed in with write access to the repository
