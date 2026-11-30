@@ -89,7 +89,7 @@ namespace acl
 				range_reduction_flags8 range_reduction;			//  32 |  52
 				uint8_t num_rotation_components;				//  33 |  53
 
-				uint8_t padding0[2];							//  34 |  54
+				uint8_t padding0[sizeof(void*) == 4 ? 2 : 6];	// explicit fill up to the pointer alignment
 
 				// Seeking related data
 				const uint8_t* format_per_track_data[2];		//  36 |  56
@@ -101,7 +101,7 @@ namespace acl
 				float interpolation_alpha;						//  68 | 112
 				float sample_time;								//  76 | 120
 
-				uint8_t padding1[sizeof(void*) == 4 ? 52 : 4];	//  80 | 124
+				uint8_t padding1[sizeof(void*) == 4 ? 64 : 24];	// explicit fill up to the 128-byte cache-line multiple
 
 				//									Total size:	   128 | 128
 			};

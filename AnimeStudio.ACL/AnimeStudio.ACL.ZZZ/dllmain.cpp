@@ -79,11 +79,11 @@ struct acl_writer : public track_writer
 	uint32_t m_num_constant_tracks;
 	float* m_values;
 
-	constexpr uint32_t calculate_qvvf_index(uint16_t track_index) { return m_sample_index * calculate_qvvf_size(m_num_tracks) + m_sample_index * calculate_float1f_size(m_num_constant_tracks) + calculate_qvvf_size(track_index); }
-	constexpr uint32_t calculate_float1f_index(uint16_t track_index) { return (m_sample_index + 1) * calculate_qvvf_size(m_num_tracks) + m_sample_index * calculate_float1f_size(m_num_constant_tracks) + track_index; }
+	constexpr uint32_t calculate_qvvf_index(uint32_t track_index) { return m_sample_index * calculate_qvvf_size(m_num_tracks) + m_sample_index * calculate_float1f_size(m_num_constant_tracks) + calculate_qvvf_size(track_index); }
+	constexpr uint32_t calculate_float1f_index(uint32_t track_index) { return (m_sample_index + 1) * calculate_qvvf_size(m_num_tracks) + m_sample_index * calculate_float1f_size(m_num_constant_tracks) + track_index; }
 
-	constexpr static uint32_t calculate_qvvf_size(uint16_t num_track) { return num_track * 0xA; }
-	constexpr static uint32_t calculate_float1f_size(uint16_t num_track) { return num_track; }
+	constexpr static uint32_t calculate_qvvf_size(uint32_t num_track) { return num_track * 0xA; }
+	constexpr static uint32_t calculate_float1f_size(uint32_t num_track) { return num_track; }
 };
 
 struct database_transform_decompression_settings : public default_transform_decompression_settings

@@ -22,9 +22,6 @@ namespace acl
 			ACL_ASSERT(tracks.get_algorithm_type() == algorithm_type8::uniformly_sampled, "Invalid algorithm type [" ACL_ASSERT_STRING_FORMAT_SPECIFIER "], expected [" ACL_ASSERT_STRING_FORMAT_SPECIFIER "]", get_algorithm_name(tracks.get_algorithm_type()), get_algorithm_name(algorithm_type8::uniformly_sampled));
 			ACL_ASSERT(tracks.get_version() == compressed_tracks_version16::vHoYo, "Invalid compressed tracks version for HoYo decompression (!= %d)", (uint16_t)compressed_tracks_version16::vHoYo);
 
-			const tracks_header& header = get_tracks_header(tracks);
-			const hoyo_tracks_header& hoyo_header = get_hoyo_tracks_header(tracks);
-
 			// Context is always the first member and versions should always match
 			const database_context_v0* db = bit_cast<const database_context_v0*>(database);
 

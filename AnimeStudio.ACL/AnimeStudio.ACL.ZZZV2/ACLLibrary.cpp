@@ -151,8 +151,7 @@ static void set_last_error(const char* message)
 {
 	if (message == nullptr)
 		message = "unknown native exception";
-	std::strncpy(g_last_error, message, sizeof(g_last_error) - 1);
-	g_last_error[sizeof(g_last_error) - 1] = '\0';
+	strncpy_s(g_last_error, message, _TRUNCATE);
 }
 
 // transform_data / scalar_data / database_data / bulk_data are raw 16-byte-aligned buffers or null.
@@ -381,7 +380,7 @@ static void decompress_zzz(void* transform_data, int transform_size, void* scala
 		catch (const std::exception& e)
 		{
 			set_last_error(e.what());
-			std::strncat(g_last_error, " [transform pass]", sizeof(g_last_error) - std::strlen(g_last_error) - 1);
+			strncat_s(g_last_error, " [transform pass]", _TRUNCATE);
 		}
 	}
 
@@ -399,7 +398,7 @@ static void decompress_zzz(void* transform_data, int transform_size, void* scala
 		catch (const std::exception& e)
 		{
 			set_last_error(e.what());
-			std::strncat(g_last_error, " [scalar pass]", sizeof(g_last_error) - std::strlen(g_last_error) - 1);
+			strncat_s(g_last_error, " [scalar pass]", _TRUNCATE);
 		}
 	}
 }

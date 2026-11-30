@@ -43,19 +43,19 @@ struct SRWriter : public OutputWriter
 		index = 0;
 	}
 
-	void write_bone_rotation(uint16_t bone_index, rtm::quatf_arg0 rotation)
+	void write_bone_rotation(uint16_t /*bone_index*/, rtm::quatf_arg0 rotation)
 	{
 		rtm::quat_store(rotation, &m_values[index]);
 		index += 4;
 	}
 
-	void write_bone_translation(uint16_t bone_index, rtm::vector4f_arg0 translation)
+	void write_bone_translation(uint16_t /*bone_index*/, rtm::vector4f_arg0 translation)
 	{
 		rtm::vector_store3(translation, &m_values[index]);
 		index += 3;
 	}
 
-	void write_bone_scale(uint16_t bone_index, rtm::vector4f_arg0 scale)
+	void write_bone_scale(uint16_t /*bone_index*/, rtm::vector4f_arg0 scale)
 	{
 		rtm::vector_store3(scale, &m_values[index]);
 		index += 3;

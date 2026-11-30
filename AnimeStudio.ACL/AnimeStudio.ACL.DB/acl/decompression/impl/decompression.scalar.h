@@ -640,7 +640,8 @@ namespace acl
 
 			for (uint32_t track_index = 0; track_index < num_tracks; ++track_index)
 			{
-				uint32_t num_bits_per_component;
+				// Only read on the non-miHoYo path below, which always assigns it first.
+				uint32_t num_bits_per_component = 0;
 				if (!context.is_mhy_context)
 				{
 					const acl_impl::track_metadata& metadata = per_track_metadata[track_index];
