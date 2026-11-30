@@ -58,6 +58,48 @@ jobs:
           name: AnimeStudio-net10
           path: output-net10
 
+  native:
+    # The native projects target the VS 2022 v143 toolset, which windows-2025 provides.
+    # FBXNative is not built here: it needs the Autodesk FBX SDK 2020.3.7, which is
+    # distributed under Autodesk's licence and is not available to the runner.
+    runs-on: windows-2025
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v3
+
+      - name: Build native libraries
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'native\'
+          $projects = @(
+            'AnimeStudio.HLSLDecompiler/AnimeStudio.HLSLDecompiler.vcxproj',
+            'AnimeStudio.Ooz/AnimeStudio.Ooz.vcxproj'
+          ) + @(Get-ChildItem AnimeStudio.ACL/*/*.vcxproj | Sort-Object Name | ForEach-Object { $_.FullName })
+          foreach ($project in $projects) {
+            $name = [IO.Path]::GetFileNameWithoutExtension($project)
+            msbuild $project /p:Configuration=Release /p:Platform=x64 "/p:OutDir=$out" "/p:IntDir=$env:RUNNER_TEMP\obj\$name\" /m /nologo /v:m
+            if ($LASTEXITCODE -ne 0) { throw "$name build failed" }
+          }
+          $sums = Get-ChildItem $out -Filter '*.dll' | Sort-Object Name | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          }
+          $sums | Set-Content (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii
+          $sums
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          "MSVC tools: $(Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt")"
+
+      - name: Upload native libraries
+        uses: actions/upload-artifact@v6
+        with:
+          name: AnimeStudio-native-x64
+          path: |
+            ${{ runner.temp }}/native/*.dll
+            ${{ runner.temp }}/native/SHA256SUMS.txt
+          if-no-files-found: error
+
   portable-release:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'Personal-Stuffs-johnmart19/endfield-animestudio' && inputs.release_tag != ''
     needs: build
