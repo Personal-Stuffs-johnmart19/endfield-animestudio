@@ -83,6 +83,8 @@ static class Program
         TestEndfieldVfsCatalogInvariants();
         TestEndfieldVfsMd5Verification();
         TestEndfieldVfsAuditSyntheticFixtures();
+        TestEndfieldVfsExtractDecoderTable();
+        TestEndfieldVfsExtractCoverageAndResume();
         TestEndfieldJsonLipBlocks();
         TestEndfieldAudioAuditConditionalMissing();
         StreamExtensionsTests.Run();
@@ -1293,6 +1295,97 @@ static class Program
         TestEndfieldVfsAuditUnknownIdAndExcludedVoice();
         TestEndfieldVfsAuditMissingAuditAudioExclusion();
         TestEndfieldVfsAuditUninstalledBlocks();
+    }
+
+    private static void TestEndfieldVfsExtractCoverageAndResume()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"animestudio-vfs-extract-{Guid.NewGuid():N}");
+        var output = Path.Combine(root, "out");
+        Directory.CreateDirectory(root);
+        try
+        {
+            PrepareAuditCatalog(root);
+            WriteAuditBlock(root, EndfieldVfsBlockType.Terrain, "Data/Terrain/t.bin", new byte[] { 0x10, 0x20 });
+            WriteAuditBlock(root, EndfieldVfsBlockType.Lua, "Data/Lua/README.md", "# notes\n"u8.ToArray());
+            // Not a SparkBuffer table: decoding fails, the payload is still written raw and the error recorded.
+            WriteAuditBlock(root, EndfieldVfsBlockType.Table, "Data/Table/broken.bytes", new byte[] { 1, 2, 3 });
+            WriteAuditBlock(root, EndfieldVfsBlockType.JsonData, "Data/Json/missing.json", new byte[] { 0x7b }, writeChunk: false);
+
+            const byte unknownType = 222;
+            const string unknownName = "SyntheticUnknown";
+            var unknownHash = EndfieldVfsHash.VfsBlockHash(unknownName, EndfieldVfsKeys.UnityHashSecret);
+            var unknownPayload = "{}"u8.ToArray();
+            var unknownMd5 = UInt128FromLittleEndian(System.Security.Cryptography.MD5.HashData(unknownPayload));
+            WriteAuditMetadata(root, unknownHash, BuildAuditMetadata(unknownName, unknownType, 1, unknownPayload.Length, writer =>
+            {
+                writer.Write(1);
+                WriteAuditChunkHeader(writer, unknownPayload.Length, 1, unknownMd5, (EndfieldVfsBlockType)unknownType);
+                WriteAuditFile(writer, "Data/Unknown/x.json", 0, unknownPayload.Length, 0, unknownMd5, (EndfieldVfsBlockType)unknownType);
+            }));
+            File.WriteAllBytes(Path.Combine(root, "VFS", unknownHash, "00000000000000000000000000000000.chk"), unknownPayload);
+
+            var options = new EndfieldVfsExtract.Options { Primary = root, Output = output, VerifyMd5 = true, Jobs = 2 };
+            var first = EndfieldVfsExtract.Extract(options, TextWriter.Null);
+            EndfieldVfsExtract.BlockCoverage Block(List<EndfieldVfsExtract.BlockCoverage> run, string name) =>
+                run.Single(b => b.BlockType == name);
+
+            AssertEqual(1, Block(first, "Terrain").Raw, "vfs-extract writes Terrain raw");
+            AssertEqual(1, Block(first, "Lua").Decoded, "vfs-extract decodes Lua");
+            AssertEqual(1, Block(first, "Table").Raw, "vfs-extract keeps an undecodable table raw");
+            AssertEqual(1, Block(first, "JsonData").Missing, "vfs-extract reports a missing chunk");
+            var unknown = Block(first, "Unknown(222)");
+            AssertEqual(false, unknown.KnownBlockType, "unknown block type is flagged");
+            AssertEqual(1, unknown.Raw, "unknown block type is extracted, not skipped");
+            AssertEqual(1, unknown.Formats["json"], "unknown block payload is sniffed");
+            AssertBytesEqual(new byte[] { 0x10, 0x20 }, File.ReadAllBytes(Path.Combine(output, "Terrain", "Data", "Terrain", "t.bin")), "raw payload is byte-exact");
+            AssertBytesEqual(unknownPayload, File.ReadAllBytes(Path.Combine(output, $"Unknown_222_{unknownHash}", "Data", "Unknown", "x.json")), "unknown payload is byte-exact");
+            var failures = File.ReadAllText(Path.Combine(output, EndfieldVfsExtract.StateDirectoryName, "failures.jsonl"));
+            if (!failures.Contains("broken.bytes", StringComparison.Ordinal) || !failures.Contains("sparkbuffer-json:", StringComparison.Ordinal))
+                throw new InvalidOperationException("vfs-extract did not record the table decoder failure");
+            var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, EndfieldVfsExtract.StateDirectoryName, "summary.json"))).RootElement;
+            AssertEqual(1, summary.GetProperty("unknownBlockCount").GetInt32(), "summary counts unknown blocks");
+
+            var second = EndfieldVfsExtract.Extract(options, TextWriter.Null);
+            AssertEqual(1, Block(second, "Terrain").Resumed, "completed raw file is resumed");
+            AssertEqual(1, Block(second, "Lua").Resumed, "completed decoded file is resumed");
+            AssertEqual(1, Block(second, "JsonData").Missing, "missing file is retried, not resumed");
+
+            File.Delete(Path.Combine(output, "Terrain", "Data", "Terrain", "t.bin"));
+            var third = EndfieldVfsExtract.Extract(options, TextWriter.Null);
+            AssertEqual(1, Block(third, "Terrain").Raw, "file whose output was deleted is extracted again");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static void TestEndfieldVfsExtractDecoderTable()
+    {
+        foreach (var blockType in Enum.GetValues<EndfieldVfsBlockType>())
+        {
+            var decoder = EndfieldVfsExtract.DecoderFor((byte)blockType);
+            if (decoder is not ("raw" or "sparkbuffer-json" or "lua" or "usm" or "akpk" or "compress-data"))
+                throw new InvalidOperationException($"unexpected decoder {decoder} for {blockType}");
+        }
+        AssertEqual("raw", EndfieldVfsExtract.DecoderFor(23), "unknown block type 23 is extracted raw");
+        AssertEqual("akpk", EndfieldVfsExtract.DecoderFor((byte)EndfieldVfsBlockType.AudioKorean), "voice blocks are AKPK");
+        AssertEqual("unityfs", EndfieldVfsExtract.SniffFormat("UnityFS\0"u8), "UnityFS signature");
+        AssertEqual("json", EndfieldVfsExtract.SniffFormat("\uFEFF  [1]"u8), "BOM-prefixed JSON");
+        AssertEqual("binary", EndfieldVfsExtract.SniffFormat(new byte[] { 0x99, 0x01 }), "opaque binary");
+        AssertEqual("empty", EndfieldVfsExtract.SniffFormat(ReadOnlySpan<byte>.Empty), "empty payload");
+        AssertEqual(".ivf", EndfieldUsmConverter.DetectVideoExtension("DKIF\0\0"u8.ToArray()), "VP9 IVF stream");
+        AssertEqual(".m2v", EndfieldUsmConverter.DetectVideoExtension(new byte[] { 0, 0, 1, 0xB3 }), "MPEG-2 stream");
+        AssertEqual(".h264", EndfieldUsmConverter.DetectVideoExtension(new byte[] { 0, 0, 0, 1, 0x67 }), "H.264 stream");
+        try
+        {
+            EndfieldVfsExtract.Parse(new[] { "vfs-extract", "-s", "x", "--block-hash", "XYZ" });
+            throw new InvalidOperationException("invalid --block-hash was accepted");
+        }
+        catch (ArgumentException)
+        {
+        }
     }
 
     private static void TestEndfieldVfsAuditCurrentMetadataAndDeterminism()

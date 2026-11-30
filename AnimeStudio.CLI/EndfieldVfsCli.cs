@@ -27,6 +27,7 @@ namespace AnimeStudio.CLI
             "vfs-audit",
             "vfs-profile",
             "vfs-inner-audit",
+            "vfs-extract",
             "list",
             "extend-data",
             "extenddata",
@@ -44,6 +45,11 @@ namespace AnimeStudio.CLI
             {
                 if (args.Skip(1).Any(IsHelp))
                 {
+                    if (string.Equals(args[0], "vfs-extract", StringComparison.OrdinalIgnoreCase))
+                    {
+                        EndfieldVfsExtract.PrintHelp();
+                        return true;
+                    }
                     PrintCommandHelp(args[0]);
                     return true;
                 }
@@ -65,6 +71,9 @@ namespace AnimeStudio.CLI
                         return true;
                     case "vfs-profile":
                         RunVfsProfile(ParseVfsOptions(args, "./vfs_profile_ledger.jsonl.gz"));
+                        return true;
+                    case "vfs-extract":
+                        exitCode = EndfieldVfsExtract.Run(args);
                         return true;
                     case "vfs-inner-audit":
                         RunVfsInnerAudit(ParseVfsOptions(args, "./vfs_inner_audit_ledger.jsonl.gz"));

@@ -49,6 +49,33 @@ Use `--verify-md5` when checking raw chunks and decrypted file payloads. For a c
 
 The exporter supports VFS v5 tags, bounded failure diagnostics, deterministic object indexes, and signed SparkBuffer `Long` map values. Plain UTF-8 documents in Lua blocks retain their original filenames and bytes. The JSON exporter preserves the base64 `m_Script` for the `factory_data` TextAsset and emits `m_ScriptText` with `m_ScriptTextEncoding` set to `gbk` when the decoded text round-trips to the original bytes.
 
+### Extract the whole VFS
+
+`vfs-extract` writes every logical file of every block directory on disk in one run. It reads the block list from the directories themselves, so a block type that AnimeStudio does not know is still extracted byte for byte under `Unknown_<id>_<hash>` and counted as unknown.
+
+```powershell
+& $cli vfs-extract -s $persistent --fallback-assets $streaming --verify-md5 -o (Join-Path $work 'vfs')
+```
+
+| Block types | Output |
+| --- | --- |
+| Table | SparkBuffer JSON under `Table/Table/<name>.json` |
+| Lua | Decrypted Lua source; plain UTF-8 documents keep their bytes |
+| Video, AuditVideo | MP4 through ffmpeg; without ffmpeg, the demuxed video (`.ivf`, `.m2v` or `.h264`) and audio (`.hca`, `.adx`) streams |
+| Audio blocks (Init, main, Audit, Hotfix and the four voice languages) | `<pck>.unpacked/` with decrypted `.bnk` banks and `.wem`/`.plug` media named by Wwise ID |
+| ExtendData, InitialExtendData | `CompressData.bin.records/<index>.json`; other files byte for byte |
+| Every other block, including Bundle, JsonData, Streaming, IV, Terrain, IFixPatchOut, BundleManifest and JsonLip | Byte-exact payload at its VFS path |
+
+A file whose decoder rejects it is still written byte for byte, and the error goes to the failure list. Add `--keep-containers` to keep the original `.pck`, table or CompressData file next to the decoded output. Add `--block-hash` to limit a run to specific block directories.
+
+The run state lives in `<output>/_extract/`. `ledger.jsonl` records each finished file, and a repeated run skips files whose outputs still exist, so an interrupted run continues where it stopped. `failures.jsonl` lists decoder and read failures. `summary.json` reports per block the decoder, the counts of decoded, raw, failed, missing and resumed files, and the payload signatures found (`unityfs`, `json`, `akpk`, `binary` and so on). The command exits with code 2 when any file or block failed.
+
+JsonData `.json` files are MemoryPack binaries, not JSON text. Their schemas come from the client's IL2CPP metadata, so the corpus pipeline in `Decompiled/scripts` (`memorypack_decode.py`) decodes them from the extracted files. AnimeStudio does not ship those schemas, so the files are extracted byte for byte.
+
+### Animation clips
+
+Live skeletal AnimationClips keep their curves in `m_AclCompressedBuffer`. That buffer holds stock ACL 2.1 tracks (format version 10): one transform track per bone and one float track per Animator or other float binding. AnimeStudio decodes these tracks with `AnimeStudio.ACL.DB`, maps them back to the clip bindings and exports them through the normal AnimationClip (`.anim`) and FBX paths. This format is not the HoYo-patched ACL that ZZZ uses, so the ZZZ decoders do not apply.
+
 ### Android APK and installed resources
 
 The Android 1.7.2 capture stores downloaded files under `device-files/VFS` and APK resources under `bundled-vfs/VFS`. Pass their parent folders to the CLI. Use the installed folder as primary and the APK folder as fallback so AnimeStudio can use bundled metadata or chunks wherever the phone has no local copy. For example, the installed `7064D8E2` directory contains chunks and the APK supplies its Bundle `.blc` metadata.
