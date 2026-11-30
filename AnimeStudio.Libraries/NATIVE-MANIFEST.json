@@ -1,7 +1,7 @@
 {
   "format": "animestudio-native-manifest",
   "schemaVersion": 1,
-  "sourceCommit": "e8df170e9ed49820448b3f46af1a04f1df19d578",
+  "sourceCommit": "65886ac02fed2eb6f523cd2fd2e6ab995bbca713",
   "builtBy": "build-native.ps1",
   "visualStudio": "Visual Studio Build Tools 2026 18.12.1",
   "toolchain": "VS Build Tools 18.12.1 / v145",
@@ -10,14 +10,14 @@
   "windowsSdk": "10.0.26100.0",
   "configuration": "Release|x64",
   "libraries": {
-    "AnimeStudio.ACL.DB.dll": "ee7e7ff7cd1f47b51516a03013c12680eeeabb4799b78f37e692056fb4d814db",
-    "AnimeStudio.ACL.MHY.dll": "9e74b2463d0ebec836ccb1881cd36ee13afccf5098aee626ae4c34bda8e46da3",
-    "AnimeStudio.ACL.SR.dll": "ea85e43967a38fc337321907921c70934bd5c8667aeadcd932b217e6878669ad",
-    "AnimeStudio.ACL.ZZZ.dll": "b7fc8cf23a0db3bb6d82cc41ef5e053b226799c3a0d44f6839ea1abdc37bd114",
-    "AnimeStudio.ACL.ZZZV2.dll": "6ed9963e05ac93b4896d4fc4591df570cefb33bad14f6a06cd3885054d334eeb",
-    "AnimeStudio.FBXNative.dll": "dac085823b815486c835e495ceabba07059e1ead7afec4fdfd0146950cfa49c7",
-    "AnimeStudio.HLSLDecompiler.dll": "8440c9031c5bf1fa81df2433e6061a02e41623e286caab3e020e0db91d527eff",
-    "AnimeStudio.Ooz.dll": "10e481b7eda5ee3929b1d8808e58a0c70ee7f128d317eea9f1ac265094984b29"
+    "AnimeStudio.ACL.DB.dll": "20210af4e7ea4aa393069171a04cdf0b539193abd56d20409e9290be4150e787",
+    "AnimeStudio.ACL.MHY.dll": "d85f0bf6ae7dbf149ee2d1964fd9514e3f8dfd044ac7800ca7cdeea86ff22d17",
+    "AnimeStudio.ACL.SR.dll": "e5943e3f6069abcc81ad29a2b3b15ac39ce6ca90cf921ca001af99f02ca96c63",
+    "AnimeStudio.ACL.ZZZ.dll": "ae0f96d31d1e357055a222e12d0bc022a1c9ee5ae427353e7d4dce38e2548335",
+    "AnimeStudio.ACL.ZZZV2.dll": "6acbeba3535d8bab1a5cdc0023f434f193c2a742e81aa6fd5a249972081b8480",
+    "AnimeStudio.FBXNative.dll": "2fec622c10348ef73d710e4d8ab917c4fe82fd33c54eb0b787a965fb5e1dc834",
+    "AnimeStudio.HLSLDecompiler.dll": "240900523ffb13a08c924dbbb2c638e17dba523cec46f54ea078bd83baa53a85",
+    "AnimeStudio.Ooz.dll": "14f71cfcc13e8313dcaae10bad902dcaaa6902619ab9923c8ac62d9a214c63d1"
   },
   "fbxSdk": "2020.3.11",
   "notBuiltHere": {

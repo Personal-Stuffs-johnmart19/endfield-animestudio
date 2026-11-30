@@ -11,7 +11,7 @@ Everything is built on the release machine. GitHub Actions no longer builds the 
 
 ## 1. Native libraries (only when native sources changed)
 
-`AnimeStudio.Libraries` holds the prebuilt HLSLDecompiler, Ooz, `AnimeStudio.ACL.*` and FBXNative DLLs together with `NATIVE-MANIFEST.json`. The manifest records the source commit, toolchain, MSVC version, Windows SDK, FBX SDK and SHA-256 hash of each DLL. FBXNative is built only when the Autodesk FBX SDK 2020.3.11 is installed (or `-FbxSdkDir`/`FBX_SDK_DIR` points at another install); otherwise the committed DLL is kept. FMOD is a vendor binary and stays as committed. Every project builds at warning level 4 and the script treats warnings as errors.
+`AnimeStudio.Libraries` holds the prebuilt HLSLDecompiler, Ooz, `AnimeStudio.ACL.*` and FBXNative DLLs together with `NATIVE-MANIFEST.json`. The manifest records the source commit, toolchain, MSVC version, Windows SDK, FBX SDK and SHA-256 hash of each DLL. FBXNative is built only when the Autodesk FBX SDK 2020.3.11 is installed (or `-FbxSdkDir`/`FBX_SDK_DIR` points at another install); otherwise the committed DLL is kept. FMOD is a vendor binary and stays as committed. Every project builds at warning level 4 and the script treats warnings as errors. Builds are reproducible: two runs of `build-native.ps1` on the same commit, in any output directories, give byte-identical DLLs, so the hashes in the manifest can be checked by rebuilding.
 
 To check FBX export end to end, export a mesh with an animation and re-read the file with the FBX SDK:
 

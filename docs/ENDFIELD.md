@@ -74,6 +74,21 @@ The run state lives in `<output>/_extract/`. `ledger.jsonl` records each finishe
 
 JsonData `.json` files are MemoryPack binaries, not JSON text. Their schemas come from the client's IL2CPP metadata, so the corpus pipeline in `Decompiled/scripts` (`memorypack_decode.py`) decodes them from the extracted files. AnimeStudio does not ship those schemas, so the files are extracted byte for byte.
 
+### Exporting one chunk at a time
+
+A Bundle chunk often references meshes and other objects in bundles that live in other chunks, the InitBundle block or the Persistent overlay. Without those, model export logs "Model part omitted". Build a CABMap for each root once, then load them while exporting:
+
+```powershell
+$maps = Join-Path $work 'maps'
+& $cli "$streaming\VFS\7064D8E2" $work --game ArknightsEndfield --map_op CABMap --map_name endfield-bundle --cab_map_dir $maps
+& $cli "$streaming\VFS\0CE8FA57" $work --game ArknightsEndfield --map_op CABMap --map_name endfield-init --cab_map_dir $maps
+& $cli "$persistent\VFS\7064D8E2" $work --game ArknightsEndfield --map_op CABMap --map_name endfield-persistent --cab_map_dir $maps
+& $cli <chunk.chk> <out> --game ArknightsEndfield --export_type Convert --map_op CABMap,Load --map_name endfield-bundle `
+    --fallback_cab_map (Join-Path $maps 'endfield-init.bin') (Join-Path $maps 'endfield-persistent.bin') --cab_map_dir $maps
+```
+
+On the 1.7.2 chunk `2161B6058FA915AD1065B205CEF1C03F.chk`, Animator export omitted 982 model parts without maps, 7 with the Bundle map and 0 with the InitBundle fallback added.
+
 ### Animation clips
 
 Live skeletal AnimationClips keep their curves in `m_AclCompressedBuffer`. That buffer holds stock ACL 2.1 tracks (format version 10): one transform track per bone and one float track per Animator or other float binding. AnimeStudio decodes these tracks with `AnimeStudio.ACL.DB`, maps them back to the clip bindings and exports them through the normal AnimationClip (`.anim`) and FBX paths. This format is not the HoYo-patched ACL that ZZZ uses, so the ZZZ decoders do not apply.
