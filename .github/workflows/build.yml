@@ -95,8 +95,8 @@ jobs:
           if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or $commit -cnotmatch '^[0-9a-f]{40}$') {
             throw 'Invalid release tag or dispatch commit.'
           }
-          $privateMain = gh repo view $repo --json visibility,defaultBranchRef --jq '.visibility == "PRIVATE" and .defaultBranchRef.name == "main"'
-          if ($LASTEXITCODE -ne 0 -or $privateMain -cne 'true') { throw 'Expected a private repository with main as the default branch.' }
+          $defaultMain = gh repo view $repo --json defaultBranchRef --jq '.defaultBranchRef.name == "main"'
+          if ($LASTEXITCODE -ne 0 -or $defaultMain -cne 'true') { throw 'Expected main as the default branch.' }
           $releaseTags = gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[].tag_name'
           if ($LASTEXITCODE -ne 0) { throw 'Cannot check existing releases.' }
           if ($releaseTags -ccontains $tag) { throw "A release already uses $tag." }
