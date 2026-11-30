@@ -121,7 +121,7 @@ static class Program
             "colliding AssetMap paths remain distinct");
         AssertEqual(true, ReferenceEquals(firstEntry.Container, StringCache.Get(new string(first.ToCharArray()))),
             "exact AssetMap path still interns");
-        AssertEqual<string>(null, StringCache.Get(null), "null AssetMap path");
+        AssertEqual<string?>(null, StringCache.Get(null), "null AssetMap path");
     }
 
     private static void TestTexture2DNativeMipLayout()
