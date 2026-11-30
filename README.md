@@ -53,24 +53,24 @@ The native libraries are not built by that script, they sit prebuilt in `AnimeSt
 | Project | Output | What it does |
 | --- | --- | --- |
 | `AnimeStudio.Ooz` | `AnimeStudio.Ooz.dll` | Kraken / Mermaid / Leviathan decompression |
-| `AnimeStudio.FBXNative` | `AnimeStudio.FBXNative.dll` | FBX export, needs the Autodesk FBX SDK at exactly version 2020.3.7 installed |
+| `AnimeStudio.FBXNative` | `AnimeStudio.FBXNative.dll` | FBX export, needs the Autodesk FBX SDK 2020.3.11 (default path, or set `FBX_SDK_DIR` / `/p:FbxSdkDir`) |
 | `AnimeStudio.HLSLDecompiler` | `AnimeStudio.HLSLDecompiler.dll` | Shader decompilation |
 | `AnimeStudio.ACL.DB` / `.MHY` / `.SR` / `.ZZZ` / `.ZZZV2` | `AnimeStudio.ACL.*.dll` | Animation decompression, one per ACL version |
 
-They are all x64 only and excluded from the solution build. `build-native.ps1` rebuilds every one except FBXNative with VS 2026 Build Tools and the v145 toolset, and `-Install` copies them here together with `NATIVE-MANIFEST.json`, which records the source commit, toolchain and SHA-256 of each DLL. See [docs/RELEASING.md](docs/RELEASING.md).
+They are all x64 only and excluded from the solution build. `build-native.ps1` rebuilds every one (FBXNative when the FBX SDK is installed) with VS 2026 Build Tools and the v145 toolset at warning level 4 with warnings as errors, and `-Install` copies them here together with `NATIVE-MANIFEST.json`, which records the source commit, toolchain and SHA-256 of each DLL. See [docs/RELEASING.md](docs/RELEASING.md).
 
-Current prebuilt libraries :
+Current prebuilt libraries (built with VS Build Tools 18.12.1 / v145, MSVC 14.52.37025, Windows SDK 10.0.26100.0; `NATIVE-MANIFEST.json` is authoritative) :
 
 | Library | Upstream base | Built by | SHA-256 |
 | --- | --- | --- | --- |
-| `AnimeStudio.HLSLDecompiler.dll` | 3Dmigoto 1.4.10 (`b52b130`) | CI run 46507977187 | `89b2234ae0a0038eb10d4cd756245cfc4d09636ba6ce6716c0f3babc5e284828` |
-| `AnimeStudio.Ooz.dll` | zao/ooz `ff5aeb9` (decompressor sources unchanged since `0f04232`) | CI run 46507977187 | `d28270d09edef9451d45296735c201c9c45cea889c0e815337d400f086d203a0` |
-| `AnimeStudio.ACL.DB.dll` | ACL 2.1.99 development snapshot | CI run 46519431038 | `dd001ffcb01b768b90dde84a6611147e22fe87b645ca9d8950ee3a37a8124cd6` |
-| `AnimeStudio.ACL.MHY.dll` | ACL 1.x fork for miHoYo clips | CI run 46507977187 | `db3d05aeade435d6297595ed449f7b8a5bfb40292156bd4730afe6c60c012540` |
-| `AnimeStudio.ACL.SR.dll` | ACL 1.x fork for Star Rail clips | CI run 46507977187 | `a55c5cdd18b4573302725fe5c42adf787f165105e7f877bf3e5e9f4870f0a9b7` |
-| `AnimeStudio.ACL.ZZZ.dll` | ACL 2.0.99 development snapshot | CI run 46507977187 | `2b22af08d700c1f8323c93862cf4df699074dc09a8be7b1ce1096171a891b2f3` |
-| `AnimeStudio.ACL.ZZZV2.dll` | ACL 2.1.0 | CI run 46507977187 | `e0526000c3fbb7c7567b8de3d862afc7ecd8784e14ab76fd39d6874b40bba826` |
-| `AnimeStudio.FBXNative.dll` | FBX SDK 2020.3.7 | prebuilt (SDK not available to CI) | `e2d34781e397370e86b46c1000678e61319aa8b4c0c9ca3dc83c6f38174e26d0` |
+| `AnimeStudio.HLSLDecompiler.dll` | 3Dmigoto 1.4.10 (`b52b130`) | build-native.ps1 at `e8df170` | `8440c9031c5bf1fa81df2433e6061a02e41623e286caab3e020e0db91d527eff` |
+| `AnimeStudio.Ooz.dll` | zao/ooz `ff5aeb9` (decompressor sources unchanged since `0f04232`) | build-native.ps1 at `e8df170` | `10e481b7eda5ee3929b1d8808e58a0c70ee7f128d317eea9f1ac265094984b29` |
+| `AnimeStudio.ACL.DB.dll` | ACL 2.1.99 development snapshot | build-native.ps1 at `e8df170` | `ee7e7ff7cd1f47b51516a03013c12680eeeabb4799b78f37e692056fb4d814db` |
+| `AnimeStudio.ACL.MHY.dll` | ACL 1.x fork for miHoYo clips | build-native.ps1 at `e8df170` | `9e74b2463d0ebec836ccb1881cd36ee13afccf5098aee626ae4c34bda8e46da3` |
+| `AnimeStudio.ACL.SR.dll` | ACL 1.x fork for Star Rail clips | build-native.ps1 at `e8df170` | `ea85e43967a38fc337321907921c70934bd5c8667aeadcd932b217e6878669ad` |
+| `AnimeStudio.ACL.ZZZ.dll` | ACL 2.0.99 development snapshot | build-native.ps1 at `e8df170` | `b7fc8cf23a0db3bb6d82cc41ef5e053b226799c3a0d44f6839ea1abdc37bd114` |
+| `AnimeStudio.ACL.ZZZV2.dll` | ACL 2.1.0 | build-native.ps1 at `e8df170` | `6ed9963e05ac93b4896d4fc4591df570cefb33bad14f6a06cd3885054d334eeb` |
+| `AnimeStudio.FBXNative.dll` | FBX SDK 2020.3.11 (static -mt libraries) | build-native.ps1 at `e8df170` | `dac085823b815486c835e495ceabba07059e1ead7afec4fdfd0146950cfa49c7` |
 | `AnimeStudio.FMOD.dll` | FMOD Engine 1.7.16 (build 78421) | Firelight binary | `cad8c684b8f45573ffda50bfdb92208cade53d2a7ec9eb2bb2b7d2d575f9aaba` |
 
 Contributions are welcome, whether it's a new game, a fix for an existing one or anything else. Open a PR and it'll get looked at.

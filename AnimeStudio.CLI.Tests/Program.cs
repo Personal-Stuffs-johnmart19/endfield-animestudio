@@ -36,6 +36,8 @@ static class Program
             Console.WriteLine("SparkBuffer fixtures passed");
             return 0;
         }
+        if (args.Length == 5 && args[0] == "fbx-export")
+            return FbxExportProbe.Run(args[1], args[2], args[3], args[4]);
         if (args.Length == 1 && args[0] == "mesh-collision")
             return MeshCollisionTests.Run();
         if (args.Length == 1 && args[0] == "packed-dump-stress")
