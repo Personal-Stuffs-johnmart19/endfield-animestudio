@@ -1148,6 +1148,12 @@ namespace AnimeStudio
             }
         }
 
+        /// <summary>
+        /// A packed sprite that already references an atlas moves to the parent atlas only when that
+        /// reference resolves to a loaded variant atlas (upstream Escartem/AnimeStudio#144).
+        /// </summary>
+        internal static bool ShouldReplaceSpriteAtlas(bool oldAtlasLoaded, bool oldAtlasIsVariant) => oldAtlasLoaded && oldAtlasIsVariant;
+
         private void ProcessAssets()
         {
             Logger.Info("Process Assets...");
@@ -1261,8 +1267,9 @@ namespace AnimeStudio
                                     }
                                     else
                                     {
-                                        m_Sprite.m_SpriteAtlas.TryGet(out var m_SpriteAtlaOld);
-                                        if (m_SpriteAtlaOld.m_IsVariant)
+                                        // The sprite may point at an atlas in a bundle that is not loaded; keep that reference.
+                                        var oldAtlasLoaded = m_Sprite.m_SpriteAtlas.TryGet(out var m_SpriteAtlaOld);
+                                        if (ShouldReplaceSpriteAtlas(oldAtlasLoaded, m_SpriteAtlaOld?.m_IsVariant == true))
                                         {
                                             Logger.Verbose($"Fetched Sprite with {m_Sprite.m_PathID} in file {m_Sprite.assetsFile.fileName} has a variant of the origianl SpriteAtlas, disposing of the variant and assinging to the parent SpriteAtlas...");
                                             m_Sprite.m_SpriteAtlas.Set(m_SpriteAtlas);
