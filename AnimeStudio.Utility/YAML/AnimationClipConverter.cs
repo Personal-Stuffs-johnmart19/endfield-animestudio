@@ -447,14 +447,14 @@ namespace AnimeStudio
 
         private void AddScriptCurve(GenericBinding binding, string path, float time, float value)
         {
-#warning TODO:
+// TODO:
             FloatCurve curve = new FloatCurve(path, ScriptPropertyPrefix + binding.attribute, ClassIDType.MonoBehaviour, binding.script.Cast<MonoScript>());
             AddFloatKeyframe(curve, time, value);
         }
 
         private void AddEngineCurve(GenericBinding binding, string path, float time, float value)
         {
-#warning TODO:
+// TODO:
             FloatCurve curve = new FloatCurve(path, TypeTreePropertyPrefix + binding.attribute, binding.typeID, new PPtr<MonoScript>(0, 0, null));
             AddFloatKeyframe(curve, time, value);
         }

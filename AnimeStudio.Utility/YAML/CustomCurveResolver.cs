@@ -232,7 +232,7 @@ namespace AnimeStudio
                     }
                     return UnknownCustomAttributeName(type, attribute);
 
-#warning TODO:
+// TODO:
                 case BindingCustomType.ParticleSystem:
                     return "ParticleSystem_" + attribute;
                 /*{
@@ -320,7 +320,7 @@ namespace AnimeStudio
                     }
                     return UnknownCustomAttributeName(type, attribute);
 
-#warning TODO:
+// TODO:
                 case BindingCustomType.LineRenderer:
                     {
                         const string ParametersWidthMultiplier = "m_Parameters" + "." + "widthMultiplier";
@@ -332,7 +332,7 @@ namespace AnimeStudio
                     // TODO: old versions animate all properties as custom curves
                     return "LineRenderer_" + attribute;
 
-#warning TODO:
+// TODO:
                 case BindingCustomType.TrailRenderer:
                     {
                         const string ParametersWidthMultiplier = "m_Parameters" + "." + "widthMultiplier";
@@ -344,7 +344,7 @@ namespace AnimeStudio
                     // TODO: old versions animate all properties as custom curves
                     return "TrailRenderer_" + attribute;
 
-#warning TODO:
+// TODO:
                 case BindingCustomType.PositionConstraint:
                     {
                         uint property = attribute & 0xF;
@@ -380,7 +380,7 @@ namespace AnimeStudio
                     }
                     return UnknownCustomAttributeName(type, attribute);
 
-#warning TODO:
+// TODO:
                 case BindingCustomType.RotationConstraint:
                     {
                         uint property = attribute & 0xF;
@@ -416,7 +416,7 @@ namespace AnimeStudio
                     }
                     return UnknownCustomAttributeName(type, attribute);
 
-#warning TODO:
+// TODO:
                 case BindingCustomType.ScaleConstraint:
                     {
                         uint property = attribute & 0xF;
@@ -452,7 +452,7 @@ namespace AnimeStudio
                     }
                     return UnknownCustomAttributeName(type, attribute);
 
-#warning TODO:
+// TODO:
                 case BindingCustomType.AimConstraint:
                     {
                         uint property = attribute & 0xF;
@@ -478,7 +478,7 @@ namespace AnimeStudio
                     }
                     return UnknownCustomAttributeName(type, attribute);
 
-#warning TODO:
+// TODO:
                 case BindingCustomType.ParentConstraint:
                     {
                         uint property = attribute & 0xF;
@@ -520,7 +520,7 @@ namespace AnimeStudio
                     }
                     return UnknownCustomAttributeName(type, attribute);
 
-#warning TODO:
+// TODO:
                 case BindingCustomType.LookAtConstraint:
                     {
                         uint property = attribute & 0xF;

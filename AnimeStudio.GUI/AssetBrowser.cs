@@ -514,7 +514,6 @@ namespace AnimeStudio.GUI
         private void AssetBrowser_FormClosing(object sender, FormClosingEventArgs e)
         {
             Clear();
-            base.OnClosing(e);
         }
         public void Clear()
         {

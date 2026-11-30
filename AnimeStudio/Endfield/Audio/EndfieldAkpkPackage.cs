@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
@@ -6763,7 +6764,7 @@ namespace AnimeStudio.Endfield
                 var current = body[cursor];
                 cursor = checked(cursor + 1);
                 // Most-significant group first, as the engine's readers accumulate it.
-                value = (value << 7) | (ulong)(current & 0x7F);
+                value = (value << 7) | (ulong)(uint)(current & 0x7F);
                 if ((current & 0x80) == 0)
                 {
                     failure = null;
@@ -6783,7 +6784,7 @@ namespace AnimeStudio.Endfield
                 return false;
             }
             // Five groups carry 35 bits; anything above 32 is an overflow.
-            value = (value << 7) | (ulong)(last & 0x7F);
+            value = (value << 7) | (ulong)(uint)(last & 0x7F);
             if (value > uint.MaxValue)
             {
                 failure = HircFrameOutcome("failed", $"overflow_{what}", cursor - 1, 1, 1);
