@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.IO;
 using System.Text;
 using Newtonsoft.Json;
@@ -29,7 +30,17 @@ namespace AnimeStudio.Endfield
 
             if (fileName.EndsWith(".usm", StringComparison.Ordinal))
             {
-                EndfieldUsmConverter.ConvertBytesToMp4(data, outputPath);
+                try
+                {
+                    EndfieldUsmConverter.ConvertBytesToMp4(data, outputPath);
+                }
+                catch (Win32Exception)
+                {
+                    // ffmpeg could not be started (not installed or not on PATH). Keep the decoded
+                    // elementary streams instead of failing the file; they remux losslessly later.
+                    var streams = EndfieldUsmConverter.DemuxToElementaryStreams(data, outputPath[..^".mp4".Length]);
+                    return streams[0];
+                }
             }
             else
             {

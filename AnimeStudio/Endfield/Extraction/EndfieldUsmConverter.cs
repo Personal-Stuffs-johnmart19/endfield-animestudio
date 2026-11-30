@@ -36,6 +36,55 @@ namespace AnimeStudio.Endfield
             MuxToMp4(streams, outputPath);
         }
 
+        /// <summary>
+        /// Writes the first video stream and the first audio stream of a USM as elementary streams
+        /// next to <paramref name="outputBasePath"/> (extension chosen from the stream signature).
+        /// This needs no external tool, so it is the fallback when ffmpeg is unavailable.
+        /// </summary>
+        public static IReadOnlyList<string> DemuxToElementaryStreams(byte[] data, string outputBasePath)
+        {
+            var inspection = Inspect(data);
+            var streams = DemuxBytes(data, inspection);
+            var parent = Path.GetDirectoryName(outputBasePath);
+            if (!string.IsNullOrEmpty(parent))
+            {
+                Directory.CreateDirectory(parent);
+            }
+
+            var outputs = new List<string>();
+            var videoPath = outputBasePath + DetectVideoExtension(streams.Video);
+            File.WriteAllBytes(videoPath, streams.Video);
+            outputs.Add(videoPath);
+            if (streams.Audio != null)
+            {
+                var audioPath = outputBasePath + streams.AudioExtension;
+                File.WriteAllBytes(audioPath, streams.Audio);
+                outputs.Add(audioPath);
+            }
+            return outputs;
+        }
+
+        internal static string DetectVideoExtension(byte[] data)
+        {
+            if (data == null || data.Length < 4)
+            {
+                return ".video.bin";
+            }
+            if (data[0] == (byte)'D' && data[1] == (byte)'K' && data[2] == (byte)'I' && data[3] == (byte)'F')
+            {
+                return ".ivf";
+            }
+            if (data[0] == 0 && data[1] == 0 && data[2] == 1 && data[3] == 0xB3)
+            {
+                return ".m2v";
+            }
+            if (data[0] == 0 && data[1] == 0 && (data[2] == 1 || (data[2] == 0 && data[3] == 1)))
+            {
+                return ".h264";
+            }
+            return ".video.bin";
+        }
+
         internal static UsmInspection Inspect(byte[] data)
         {
             if (data == null)
