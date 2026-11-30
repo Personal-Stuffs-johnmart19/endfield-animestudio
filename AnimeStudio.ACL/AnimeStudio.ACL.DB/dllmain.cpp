@@ -152,8 +152,7 @@ AS_API(void) DecompressTracks(void* data, void* database, void* streamer, decomp
 				transform_context->initialize(*transform_compressed_tracks);
 			}
 
-			decompressed_clip.times_count += transform_compressed_tracks->get_num_samples_per_track();
-			decompressed_clip.values_count += transform_compressed_tracks->get_num_samples_per_track() * acl_writer::calculate_qvvf_size(transform_compressed_tracks->get_num_tracks());
+			decompressed_clip.times_count = transform_compressed_tracks->get_num_samples_per_track();
 
 			data = add_offset_to_ptr<void>(data, align_to(transform_compressed_tracks->get_size(), alignof(compressed_tracks)));
 			compressed_track = make_compressed_tracks(data, &tracks_error);
@@ -173,8 +172,18 @@ AS_API(void) DecompressTracks(void* data, void* database, void* streamer, decomp
 				scalar_context->initialize(*scalar_compressed_tracks);
 			}
 
-			decompressed_clip.times_count += decompressed_clip.times_count != 0 ? 0 : scalar_compressed_tracks->get_num_samples_per_track();
-			decompressed_clip.values_count += scalar_compressed_tracks->get_num_samples_per_track() * acl_writer::calculate_float1f_size(scalar_compressed_tracks->get_num_tracks());
+			// The two blobs can differ by a sample (99 transform vs 98 scalar samples on live
+			// Endfield clips). Every frame below writes both blocks, so size the output for the
+			// longer blob; seeking past the shorter one's end clamps to its last sample.
+			if (scalar_compressed_tracks->get_num_samples_per_track() > static_cast<uint32_t>(decompressed_clip.times_count))
+				decompressed_clip.times_count = scalar_compressed_tracks->get_num_samples_per_track();
+		}
+
+		{
+			const uint32_t num_transform_tracks = transform_compressed_tracks != nullptr ? transform_compressed_tracks->get_num_tracks() : 0;
+			const uint32_t num_scalar_tracks = scalar_error.empty() && scalar_compressed_tracks != nullptr ? scalar_compressed_tracks->get_num_tracks() : 0;
+			decompressed_clip.values_count = decompressed_clip.times_count
+				* (acl_writer::calculate_qvvf_size(num_transform_tracks) + acl_writer::calculate_float1f_size(num_scalar_tracks));
 		}
 
 		if (transform_context->is_initialized() || scalar_context->is_initialized())
@@ -202,12 +211,14 @@ AS_API(void) DecompressTracks(void* data, void* database, void* streamer, decomp
 				decompressed_clip.times[sample_index] = sample_time;
 
 				writer.m_sample_index = sample_index;
-				if (transform_error.empty())
+				// Only decompress contexts that were initialized: a scalar-only blob leaves the
+				// transform context untouched.
+				if (transform_context->is_initialized())
 				{
 					transform_context->seek(sample_time, sample_rounding_policy::none);
 					transform_context->decompress_tracks(writer);
 				}
-				if (scalar_error.empty())
+				if (scalar_context->is_initialized())
 				{
 					scalar_context->seek(sample_time, sample_rounding_policy::none);
 					scalar_context->decompress_tracks(writer);
