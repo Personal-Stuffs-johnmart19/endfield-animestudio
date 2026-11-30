@@ -69,7 +69,7 @@ if (Test-Path -LiteralPath (Join-Path $FbxSdkDir 'lib\x64\release\libfbxsdk-mt.l
 foreach ($project in $projects) {
     $name = [IO.Path]::GetFileNameWithoutExtension($project)
     & $msbuild $project /p:Configuration=Release /p:Platform=x64 "/p:OutDir=$out" "/p:IntDir=$obj\$name\" `
-        "/p:VCToolsVersion=$VCToolsVersion" "/p:FbxSdkDir=$FbxSdkDir" /m /nologo /v:m
+        "/p:VCToolsVersion=$VCToolsVersion" "/p:FbxSdkDir=$FbxSdkDir" /warnaserror /m /nologo /v:m
     if ($LASTEXITCODE -ne 0) { throw "$name build failed ($LASTEXITCODE)." }
 }
 
