@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Threading;
 using System.IO;
 using System.Text;
 using Newtonsoft.Json;
@@ -8,6 +9,8 @@ namespace AnimeStudio.Endfield
 {
     public static class EndfieldDumpProcessors
     {
+        private static int ffmpegMissingReported;
+
         public static string ProcessTableFile(byte[] data, string output)
         {
             var parseResult = EndfieldSparkBuffer.ParseBytes(data);
@@ -34,10 +37,14 @@ namespace AnimeStudio.Endfield
                 {
                     EndfieldUsmConverter.ConvertBytesToMp4(data, outputPath);
                 }
-                catch (Win32Exception)
+                catch (Exception e) when (e is EndfieldFfmpegMissingException or Win32Exception)
                 {
-                    // ffmpeg could not be started (not installed or not on PATH). Keep the decoded
-                    // elementary streams instead of failing the file; they remux losslessly later.
+                    // ffmpeg is optional: without it keep the decoded elementary streams instead of
+                    // failing the file; they remux losslessly later.
+                    if (Interlocked.Exchange(ref ffmpegMissingReported, 1) == 0)
+                    {
+                        Logger.Warning($"{EndfieldUsmConverter.FfmpegMissingMessage} Writing USM elementary streams instead of MP4 ({e.Message}).");
+                    }
                     var streams = EndfieldUsmConverter.DemuxToElementaryStreams(data, outputPath[..^".mp4".Length]);
                     return streams[0];
                 }

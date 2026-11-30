@@ -84,6 +84,7 @@ static class Program
         TestEndfieldVfsMd5Verification();
         TestEndfieldVfsAuditSyntheticFixtures();
         TestEndfieldVfsExtractDecoderTable();
+        TestFfmpegResolution();
         TestEndfieldVfsExtractCoverageAndResume();
         TestEndfieldJsonLipBlocks();
         TestEndfieldAudioAuditConditionalMissing();
@@ -1353,6 +1354,38 @@ static class Program
             File.Delete(Path.Combine(output, "Terrain", "Data", "Terrain", "t.bin"));
             var third = EndfieldVfsExtract.Extract(options, TextWriter.Null);
             AssertEqual(1, Block(third, "Terrain").Raw, "file whose output was deleted is extracted again");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static void TestFfmpegResolution()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"animestudio-ffmpeg-{Guid.NewGuid():N}");
+        try
+        {
+            var empty = Path.Combine(root, "empty");
+            Directory.CreateDirectory(empty);
+            AssertEqual<string?>(null, EndfieldUsmConverter.ResolveFfmpeg(null, empty, empty, empty), "no ffmpeg anywhere");
+
+            var package = Path.Combine(root, "local", "Microsoft", "WinGet", "Packages", "Gyan.FFmpeg.Essentials_x", "ffmpeg-9.0-essentials_build", "bin");
+            Directory.CreateDirectory(package);
+            File.WriteAllBytes(Path.Combine(package, "ffmpeg.exe"), Array.Empty<byte>());
+            AssertEqual<string?>(Path.Combine(package, "ffmpeg.exe"),
+                EndfieldUsmConverter.ResolveFfmpeg(null, empty, empty, Path.Combine(root, "local")), "WinGet package install with a stale PATH");
+
+            var onPath = Path.Combine(root, "path");
+            Directory.CreateDirectory(onPath);
+            File.WriteAllBytes(Path.Combine(onPath, "ffmpeg.exe"), Array.Empty<byte>());
+            AssertEqual<string?>(Path.Combine(onPath, "ffmpeg.exe"),
+                EndfieldUsmConverter.ResolveFfmpeg(Path.Combine(root, "missing.exe"), empty, empty + Path.PathSeparator + onPath, Path.Combine(root, "local")), "PATH wins over WinGet");
+
+            var configured = Path.Combine(root, "custom.exe");
+            File.WriteAllBytes(configured, Array.Empty<byte>());
+            AssertEqual<string?>(configured, EndfieldUsmConverter.ResolveFfmpeg(configured, empty, onPath, null), "ANIMESTUDIO_FFMPEG wins");
         }
         finally
         {

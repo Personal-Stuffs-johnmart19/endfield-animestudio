@@ -350,7 +350,7 @@ namespace AnimeStudio.Endfield
 
         private static void MuxToMp4(DemuxedStreams streams, string outputPath)
         {
-            var ffmpeg = ResolveFfmpeg();
+            var ffmpeg = ResolveFfmpeg() ?? throw new EndfieldFfmpegMissingException(FfmpegMissingMessage);
             var tempDir = Path.Combine(Path.GetTempPath(), $"AnimeStudioUsm_{Guid.NewGuid():N}");
             Directory.CreateDirectory(tempDir);
             try
@@ -427,21 +427,75 @@ namespace AnimeStudio.Endfield
             return process.ExitCode;
         }
 
-        private static string ResolveFfmpeg()
+        public const string FfmpegMissingMessage =
+            "ffmpeg was not found. Install it (for example winget install Gyan.FFmpeg.Essentials), put it on PATH, "
+            + "place ffmpeg.exe beside AnimeStudio.CLI or set ANIMESTUDIO_FFMPEG.";
+
+        /// <summary>
+        /// Finds an ffmpeg executable. ffmpeg is an optional runtime dependency and is never bundled.
+        /// Search order: ANIMESTUDIO_FFMPEG, beside the application, PATH, then the per-user WinGet
+        /// links and package folders (a process started before a WinGet install has a stale PATH).
+        /// Returns null when none exists.
+        /// </summary>
+        public static string ResolveFfmpeg() => ResolveFfmpeg(
+            Environment.GetEnvironmentVariable("ANIMESTUDIO_FFMPEG"),
+            AppContext.BaseDirectory,
+            Environment.GetEnvironmentVariable("PATH"),
+            Environment.GetEnvironmentVariable("LOCALAPPDATA"));
+
+        internal static string ResolveFfmpeg(string configured, string applicationDirectory, string pathVariable, string localAppData)
         {
-            var configured = Environment.GetEnvironmentVariable("ANIMESTUDIO_FFMPEG");
+            const string executable = "ffmpeg.exe";
             if (!string.IsNullOrEmpty(configured) && File.Exists(configured))
             {
                 return configured;
             }
 
-            var local = Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe");
-            if (File.Exists(local))
+            if (!string.IsNullOrEmpty(applicationDirectory) && File.Exists(Path.Combine(applicationDirectory, executable)))
             {
-                return local;
+                return Path.Combine(applicationDirectory, executable);
             }
 
-            return "ffmpeg";
+            foreach (var directory in (pathVariable ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                try
+                {
+                    var candidate = Path.Combine(directory.Trim().Trim('"'), executable);
+                    if (File.Exists(candidate))
+                    {
+                        return candidate;
+                    }
+                }
+                catch (ArgumentException)
+                {
+                    // A malformed PATH entry cannot hold ffmpeg; keep looking.
+                }
+            }
+
+            if (!string.IsNullOrEmpty(localAppData))
+            {
+                var winget = Path.Combine(localAppData, "Microsoft", "WinGet");
+                var link = Path.Combine(winget, "Links", executable);
+                if (File.Exists(link))
+                {
+                    return link;
+                }
+
+                var packages = Path.Combine(winget, "Packages");
+                if (Directory.Exists(packages))
+                {
+                    var installed = Directory.EnumerateDirectories(packages, "*FFmpeg*")
+                        .SelectMany(package => Directory.EnumerateFiles(package, executable, SearchOption.AllDirectories))
+                        .OrderByDescending(path => path, StringComparer.OrdinalIgnoreCase)
+                        .FirstOrDefault();
+                    if (installed != null)
+                    {
+                        return installed;
+                    }
+                }
+            }
+
+            return null;
         }
 
         private static bool IsKnownBlock(byte[] id) =>
@@ -559,6 +613,14 @@ namespace AnimeStudio.Endfield
             public IReadOnlyDictionary<string, int> BlockCounts { get; init; }
             public IReadOnlyList<byte> VideoStreamIds { get; init; }
             public IReadOnlyList<byte> AudioStreamIds { get; init; }
+        }
+    }
+
+    /// <summary>Raised when an optional ffmpeg conversion is requested but no ffmpeg executable exists.</summary>
+    public sealed class EndfieldFfmpegMissingException : EndfieldVfsException
+    {
+        public EndfieldFfmpegMissingException(string message) : base(message)
+        {
         }
     }
 }
