@@ -30,7 +30,7 @@ static void ReadInputSignatures(const uint32_t* pui32Tokens,
     InOutSignature* psSignatures;
     const uint32_t* pui32FirstSignatureToken = pui32Tokens;
     const uint32_t ui32ElementCount = *pui32Tokens++;
-    const uint32_t ui32Key = *pui32Tokens++;
+    pui32Tokens++;  // skip the key
 
     psSignatures = new InOutSignature[ui32ElementCount];
     psShaderInfo->psInputSignatures = psSignatures;
@@ -76,7 +76,7 @@ static void ReadOutputSignatures(const uint32_t* pui32Tokens,
     InOutSignature* psSignatures;
     const uint32_t* pui32FirstSignatureToken = pui32Tokens;
     const uint32_t ui32ElementCount = *pui32Tokens++;
-    const uint32_t ui32Key = *pui32Tokens++;
+    pui32Tokens++;  // skip the key
 
     psSignatures = new InOutSignature[ui32ElementCount];
     psShaderInfo->psOutputSignatures = psSignatures;
@@ -122,7 +122,7 @@ static void ReadPatchConstantSignatures(const uint32_t* pui32Tokens,
     InOutSignature* psSignatures;
     const uint32_t* pui32FirstSignatureToken = pui32Tokens;
     const uint32_t ui32ElementCount = *pui32Tokens++;
-    const uint32_t ui32Key = *pui32Tokens++;
+    pui32Tokens++;  // skip the key
 
     psSignatures = new InOutSignature[ui32ElementCount];
     psShaderInfo->psPatchConstantSignatures = psSignatures;
@@ -283,17 +283,14 @@ static const uint32_t* ReadConstantBuffer(ShaderInfo* psShaderInfo,
 
 		if (psShaderInfo->ui32MajorVersion  >= 5)
 		{
-			uint32_t StartTexture = *pui32VarToken++;
-			uint32_t TextureSize = *pui32VarToken++;
-			uint32_t StartSampler = *pui32VarToken++;
-			uint32_t SamplerSize = *pui32VarToken++;
+			pui32VarToken += 4;  // skip StartTexture, TextureSize, StartSampler and SamplerSize
 		}
 
 		psVar->haveDefaultValue = false;
 
         if(ui32DefaultValueOffset)
         {
-			uint32_t i = 0;
+			uint32_t v = 0;
 			const uint32_t ui32NumDefaultValues = psVar->ui32Size / 4;
 			const uint32_t* pui32DefaultValToken = (const uint32_t*)((const char*)pui32FirstConstBufToken+ui32DefaultValueOffset);
 
@@ -303,9 +300,9 @@ static const uint32_t* ReadConstantBuffer(ShaderInfo* psShaderInfo,
 
 			psVar->haveDefaultValue = true;
 
-			for(i=0; i<ui32NumDefaultValues;++i)
+			for(v=0; v<ui32NumDefaultValues;++v)
 			{
-				psVar->pui32DefaultValues.push_back(pui32DefaultValToken[i]);
+				psVar->pui32DefaultValues.push_back(pui32DefaultValToken[v]);
 			}
         }
     }
@@ -340,8 +337,7 @@ static void ReadResources(const uint32_t* pui32Tokens,//in
 
     uint32_t ui32NumResourceBindings = *pui32Tokens++;
     uint32_t ui32ResourceBindingOffset = *pui32Tokens++;
-    uint32_t ui32ShaderModel = *pui32Tokens++;
-    uint32_t ui32CompileFlags = *pui32Tokens++;//D3DCompile flags? http://msdn.microsoft.com/en-us/library/gg615083(v=vs.85).aspx
+    pui32Tokens += 2;  // skip the shader model and the D3DCompile flags//D3DCompile flags? http://msdn.microsoft.com/en-us/library/gg615083(v=vs.85).aspx
 
     //Resources
     pui32ResourceBindings = (const uint32_t*)((const char*)pui32FirstToken + ui32ResourceBindingOffset);
@@ -435,7 +431,7 @@ static void ReadInterfaces(const uint32_t* pui32Tokens,
     const uint32_t ui32ClassInstanceCount = *pui32Tokens++;
     const uint32_t ui32ClassTypeCount = *pui32Tokens++;
     const uint32_t ui32InterfaceSlotRecordCount = *pui32Tokens++;
-    const uint32_t ui32InterfaceSlotCount = *pui32Tokens++;
+    pui32Tokens++;  // skip the interface slot count
     const uint32_t ui32ClassInstanceOffset = *pui32Tokens++;
     const uint32_t ui32ClassTypeOffset = *pui32Tokens++;
     const uint32_t ui32InterfaceSlotOffset = *pui32Tokens++;

@@ -46,7 +46,8 @@ static void DecodeOperandDX9(const Shader* psShader,
     const uint32_t ui32WriteMask = DecodeDestWriteMaskDX9(ui32Token);
     const uint32_t ui32Swizzle = DecodeOperandSwizzleDX9(ui32Token);
 
-	SHADER_VARIABLE_TYPE ConstType;
+	// Assigned below for the constant register types, the only operands that read it.
+	SHADER_VARIABLE_TYPE ConstType = SVT_FLOAT;
 
     psOperand->ui32RegisterNumber = ui32RegNum;
 
@@ -397,7 +398,7 @@ static void DecodeOperandDX9(const Shader* psShader,
     }
 }
 
-static void DeclareNumTemps(Shader* psShader,
+static void DeclareNumTemps(Shader* /*psShader*/,
     const uint32_t ui32NumTemps,
     Declaration* psDecl)
 {
@@ -405,7 +406,7 @@ static void DeclareNumTemps(Shader* psShader,
     psDecl->value.ui32NumTemps = ui32NumTemps;
 }
 
-static void SetupRegisterUsage(const Shader* psShader,
+static void SetupRegisterUsage(const Shader* /*psShader*/,
                                 const uint32_t ui32Token0,
                                 const uint32_t ui32Token1)
 {
@@ -427,8 +428,6 @@ static void SetupRegisterUsage(const Shader* psShader,
 static void DeclareConstantBuffer(const Shader* psShader,
                                 Declaration* psDecl)
 {
-    DECLUSAGE_DX9 eUsage = (DECLUSAGE_DX9)0;
-    uint32_t ui32UsageIndex = 0;
 	//Pick any constant register in the table. Might not start at c0 (e.g. when register(cX) is used).
 
 	// This code differs from upstream. Is this a bug fix? -DSS
@@ -473,9 +472,6 @@ static void DecodeDeclarationDX9(const Shader* psShader,
                                 const uint32_t ui32Token1,
                                 Declaration* psDecl)
 {
-    DECLUSAGE_DX9 eUsage = DecodeUsageDX9(ui32Token0);
-    uint32_t ui32UsageIndex = DecodeUsageIndexDX9(ui32Token0);
-    uint32_t ui32RegNum = DecodeOperandRegisterNumberDX9(ui32Token1);
     uint32_t ui32RegType = DecodeOperandTypeDX9(ui32Token1);
 
 	if(psShader->eShaderType == VERTEX_SHADER)
@@ -520,7 +516,7 @@ static void DecodeDeclarationDX9(const Shader* psShader,
     }
 }
 
-static void DefineDX9(Shader* psShader,
+static void DefineDX9(Shader* /*psShader*/,
                       const uint32_t ui32RegNum,
 					  const uint32_t ui32Flags,
                       const uint32_t c0,

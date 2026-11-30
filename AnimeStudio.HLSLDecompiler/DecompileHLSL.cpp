@@ -261,7 +261,7 @@ public:
 	// Just take the current input line, and copy it to the output.
 	// This is used when we aren't sure what to do with something, and gives us the lines
 	// in the output as ASM for reference. Specifically modifying the input pos.
-	void ASMLineOut(const char *c, size_t &pos, size_t max)
+	void ASMLineOut(const char *c, size_t &pos, size_t /*max*/)
 	{
 		char buffer[256];
 
@@ -370,7 +370,7 @@ public:
 			{
 				int regOut = stoi(vRegister.substr(1));
 				uint32_t binReg = declaration.asOperands[0].ui32RegisterNumber;
-				if (regOut == binReg)
+				if (regOut >= 0 && static_cast<uint32_t>(regOut) == binReg)
 				{
 					switch (declaration.value.eInterpolation)
 					{
@@ -680,7 +680,9 @@ public:
 			else if (numRead == 3)
 			{
 				char sysValue[64];
-				int numRead = sscanf_s(c + pos, "// %s %d %s %s %s %s",
+				// Re-parse as the 6-field system-value form. This used to declare a new numRead,
+				// so the check below still saw 3 and stopped parsing the output signature here.
+				numRead = sscanf_s(c + pos, "// %s %d %s %s %s %s",
 					name, UCOUNTOF(name), &index, mask, UCOUNTOF(mask), sysValue, UCOUNTOF(sysValue), format2, UCOUNTOF(format2), format, UCOUNTOF(format));
 				// Write.
 				char buffer[256];
@@ -1123,7 +1125,7 @@ public:
 		return 0;
 	}
 
-	void ParseBufferDefinitions(Shader *shader, const char *c, size_t size)
+	void ParseBufferDefinitions(Shader * /*shader*/, const char *c, size_t size)
 	{
 		mUsesProjection = false;
 		mCBufferData.clear();
@@ -1202,7 +1204,7 @@ public:
 				{
 					++structLevel;
 					mOutput.insert(mOutput.end(), '\n');
-					for (int i = -1; i < structLevel; ++i)
+					for (int k = -1; k < structLevel; ++k)
 					{
 						mOutput.insert(mOutput.end(), ' '); mOutput.insert(mOutput.end(), ' ');
 					}
@@ -1211,7 +1213,7 @@ public:
 					//if (structLevel)
 					structHeader = "struct\n";
 					mOutput.insert(mOutput.end(), structHeader, structHeader + strlen(structHeader));
-					for (int i = -1; i < structLevel; ++i)
+					for (int k = -1; k < structLevel; ++k)
 					{
 						mOutput.push_back(' '); mOutput.push_back(' ');
 					}
@@ -1242,7 +1244,7 @@ public:
 						sprintf_s(buffer + bpos, sizeof(buffer) - bpos, " : packoffset(c%d);\n\n", offset / 16);
 					else
 						sprintf_s(buffer + bpos, sizeof(buffer) - bpos, ";\n\n");
-					for (int i = -1; i < structLevel; ++i)
+					for (int k = -1; k < structLevel; ++k)
 					{
 						mOutput.push_back(' '); mOutput.push_back(' ');
 					}
@@ -1255,11 +1257,11 @@ public:
 					size_t arrayPos = structName.find('[');
 					if (arrayPos == string::npos)
 					{
-						for (vector<int>::iterator i = pendingStructAttributes[structLevel].begin(); i != pendingStructAttributes[structLevel].end(); ++i)
+						for (vector<int>::iterator k = pendingStructAttributes[structLevel].begin(); k != pendingStructAttributes[structLevel].end(); ++k)
 						{
-							mCBufferData[*i].Name = structName + mCBufferData[*i].Name;
+							mCBufferData[*k].Name = structName + mCBufferData[*k].Name;
 							if (structLevel)
-								pendingStructAttributes[structLevel - 1].push_back(*i);
+								pendingStructAttributes[structLevel - 1].push_back(*k);
 						}
 					}
 					else
@@ -1275,14 +1277,14 @@ public:
 						int structSize = 0;
 						for (vector<int>::iterator j = pendingStructAttributes[structLevel].begin(); j != pendingStructAttributes[structLevel].end(); ++j)
 							structSize += getDataTypeSize(mCBufferData[*j].bt);
-						for (int i = arraySize - 1; i >= 0; --i)
+						for (int k = arraySize - 1; k >= 0; --k)
 						{
-							sprintf(buffer, "%s[%d].", structName.c_str(), i);
+							sprintf(buffer, "%s[%d].", structName.c_str(), k);
 							for (vector<int>::iterator j = pendingStructAttributes[structLevel].begin(); j != pendingStructAttributes[structLevel].end(); ++j)
 							{
-								mCBufferData[*j + i * structSize].Name = buffer + mCBufferData[*j].Name;
+								mCBufferData[*j + k * structSize].Name = buffer + mCBufferData[*j].Name;
 								if (structLevel)
-									pendingStructAttributes[structLevel - 1].push_back(*j + i * structSize);
+									pendingStructAttributes[structLevel - 1].push_back(*j + k * structSize);
 							}
 						}
 					}
@@ -1399,9 +1401,9 @@ public:
 						(counter == 12 && numElements*counter < byteSize))
 						counter = 16;
 
-					for (int i = 0; i < numElements; ++i)
+					for (int k = 0; k < numElements; ++k)
 					{
-						sprintf(buffer, "%s[%d]", baseName.c_str(), i);
+						sprintf(buffer, "%s[%d]", baseName.c_str(), k);
 						e.Name = buffer;
 						int offsetPos;
 
@@ -1411,24 +1413,24 @@ public:
 							case DT_float3x4:
 							case DT_float2x4:  // Not positive this is right
 								e.matrixRow = 3;
-								offsetPos = (bufferRegister << 16) + offset + i*counter + 3 * 16;
+								offsetPos = (bufferRegister << 16) + offset + k*counter + 3 * 16;
 								mCBufferData[offsetPos] = e; if (structLevel >= 0) pendingStructAttributes[structLevel].push_back(offsetPos);
 							case DT_float4x3:
 							case DT_float3x3:
 								e.matrixRow = 2;
-								offsetPos = (bufferRegister << 16) + offset + i*counter + 2 * 16;
+								offsetPos = (bufferRegister << 16) + offset + k*counter + 2 * 16;
 								mCBufferData[offsetPos] = e; if (structLevel >= 0) pendingStructAttributes[structLevel].push_back(offsetPos);
 							case DT_float4x2:
 								e.matrixRow = 1;
-								offsetPos = (bufferRegister << 16) + offset + i*counter + 1 * 16;
+								offsetPos = (bufferRegister << 16) + offset + k*counter + 1 * 16;
 								mCBufferData[offsetPos] = e; if (structLevel >= 0) pendingStructAttributes[structLevel].push_back(offsetPos);
 								e.matrixRow = 0;
-								offsetPos = (bufferRegister << 16) + offset + i*counter;
+								offsetPos = (bufferRegister << 16) + offset + k*counter;
 								mCBufferData[offsetPos] = e; if (structLevel >= 0) pendingStructAttributes[structLevel].push_back(offsetPos);
 
 								break;
 							default:
-								offsetPos = (bufferRegister << 16) + offset + i*counter;
+								offsetPos = (bufferRegister << 16) + offset + k*counter;
 								mCBufferData[offsetPos] = e; if (structLevel >= 0) pendingStructAttributes[structLevel].push_back(offsetPos);
 						}
 					}
@@ -1465,7 +1467,7 @@ public:
 				int packoffset = offset / 16; int suboffset = (offset % 16) / 4;
 				const char INDEX_MASK[] = "xyzw";
 				string structSpacing;
-				for (int i = -1; i < structLevel; ++i) structSpacing += "  ";
+				for (int k = -1; k < structLevel; ++k) structSpacing += "  ";
 				if (!strncmp(c + pos, defaultid, strlen(defaultid)))
 				{
 					// No idea what an assignment to a bool4 would look like in ASM, so let's just log if we see
@@ -1510,9 +1512,9 @@ public:
 						
 						mOutput.insert(mOutput.end(), buffer, buffer + strlen(buffer));
 
-						for (int i = 0; i < numRead - 1; ++i)
+						for (int k = 0; k < numRead - 1; ++k)
 						{
-							sprintf(buffer, "%i,", in[i]);
+							sprintf(buffer, "%i,", in[k]);
 							mOutput.insert(mOutput.end(), buffer, buffer + strlen(buffer));
 						}
 						sprintf(buffer, "%i};\n", in[numRead - 1]);
@@ -1536,9 +1538,9 @@ public:
 
 						mOutput.insert(mOutput.end(), buffer, buffer + strlen(buffer));
 
-						for (int i = 0; i < numRead - 1; ++i)
+						for (int k = 0; k < numRead - 1; ++k)
 						{
-							sprintf(buffer, "%.9g,", v[i]);
+							sprintf(buffer, "%.9g,", v[k]);
 							mOutput.insert(mOutput.end(), buffer, buffer + strlen(buffer));
 						}
 						sprintf(buffer, "%.9g};\n", v[numRead - 1]);
@@ -1548,9 +1550,9 @@ public:
 					else if (e.bt == DT_float4x4)
 					{
 						float v[16];
-						for (size_t i = 0; i < 4; i++)
+						for (size_t k = 0; k < 4; k++)
 						{
-							numRead = sscanf_s(c + pos, "//%*[ =]0x%lx 0x%lx 0x%lx 0x%lx", (unsigned long*)&v[i * 4 + 0], (unsigned long*)&v[i * 4 + 1], (unsigned long*)&v[i * 4 + 2], (unsigned long*)&v[i * 4 + 3]);
+							numRead = sscanf_s(c + pos, "//%*[ =]0x%lx 0x%lx 0x%lx 0x%lx", (unsigned long*)&v[k * 4 + 0], (unsigned long*)&v[k * 4 + 1], (unsigned long*)&v[k * 4 + 2], (unsigned long*)&v[k * 4 + 3]);
 							if (numRead != 4)
 							{
 								logDecompileError("Default values for float4x4 not read correctly, n:" + numRead);
@@ -1571,9 +1573,9 @@ public:
 
 						mOutput.insert(mOutput.end(), buffer, buffer + strlen(buffer));
 
-						for (int i = 0; i < 16 - 1; ++i)
+						for (int k = 0; k < 16 - 1; ++k)
 						{
-							sprintf(buffer, "%.9g,", v[i]);
+							sprintf(buffer, "%.9g,", v[k]);
 							mOutput.insert(mOutput.end(), buffer, buffer + strlen(buffer));
 						}
 						sprintf(buffer, "%.9g};\n", v[15]);
@@ -1648,7 +1650,7 @@ public:
 		return false;
 	}
 
-	void ParseStructureDefinitions(Shader *shader, const char *c, size_t size)
+	void ParseStructureDefinitions(Shader * /*shader*/, const char *c, size_t size)
 	{
 		// Pulls out struct type declaration for structured buffers.
 		// These will be referenced later when parsing the resource
@@ -1674,7 +1676,7 @@ public:
 		int n;
 		string hlsl;
 
-		while (pos = find_next_header("// Resource bind info for ", c, pos, size)) {
+		while ((pos = find_next_header("// Resource bind info for ", c, pos, size)) != 0) {
 			n = sscanf_s(c + pos, "// Resource bind info for %s", bind_name, UCOUNTOF(bind_name));
 			if (n != 1) {
 				logDecompileError("Error parsing structure bind name: " + string(c + pos, 80));
@@ -1922,13 +1924,13 @@ public:
 
 			char buff[opcodeSize];
 			char suffix[opcodeSize];
-			char * pos = strchr(right2, '.');
-			if (pos != NULL)
+			char * dot = strchr(right2, '.');
+			if (dot != NULL)
 			{
-				strncpy(buff, right2, pos - right2);
-				buff[pos - right2] = 0;
-				size_t len = strlen(right2) - (right2 - pos) - 1;
-				strncpy(suffix, pos + 1, len);
+				strncpy(buff, right2, dot - right2);
+				buff[dot - right2] = 0;
+				size_t len = strlen(right2) - (right2 - dot) - 1;
+				strncpy(suffix, dot + 1, len);
 				suffix[len] = 0;
 			}
 			else
@@ -2201,8 +2203,8 @@ public:
 						// Start fresh with original string and just replace, not char* manipulate.
 						// base e.g: g_OmniLights[0].m_PositionFar
 						string base = i->second.Name;
-						size_t left = base.find('[') + 1;
-						size_t length = base.find(']') - left;
+						size_t bracketStart = base.find('[') + 1;
+						size_t length = base.find(']') - bracketStart;
 
 						// Another bug was to miss array indexing into a variable name. So if i->second.Name
 						// is not a zero index element, we need to preserve the offset.
@@ -2214,14 +2216,14 @@ public:
 						if (offset == 0)
 						{
 							// e.g. cb0[r21.y + 55] -> PointLight[r21.y]
-							base.replace(left, length, regAndSwiz);
+							base.replace(bracketStart, length, regAndSwiz);
 						}
 						else
 						{
 							// leave it named with register and bufOffset, e.g. cb0[r19.w + 63] -> Globals[r19.w+63]
 							char regAndOffset[opcodeSize];
 							sprintf_s(regAndOffset, "%s+%d", regAndSwiz, bufOffset);
-							base.replace(left, length, regAndOffset);
+							base.replace(bracketStart, length, regAndOffset);
 						}
 
 						strcpy(right3, base.c_str());
@@ -4004,16 +4006,16 @@ public:
 	//0 different, 1 same, 2 same but sign different
 	int IsInstructionOperandSame(Instruction * instr1, int opIndex1, Instruction * instr2, int opIndex2, const char * instr1Op1 = NULL, const char * instr2Op1 = NULL)
 	{
-		Operand & op1 = instr1->asOperands[opIndex1];
-		Operand & op2 = instr2->asOperands[opIndex2];
+		Operand & operand1 = instr1->asOperands[opIndex1];
+		Operand & operand2 = instr2->asOperands[opIndex2];
 
 		string component1 = GetComponentStrFromInstruction(instr1, opIndex1);
 		string component2 = GetComponentStrFromInstruction(instr2, opIndex2);
 
 		char buff1[opcodeSize];
 		char buff2[opcodeSize];
-		sprintf_s(buff1, opcodeSize, "r%d.%s", op1.ui32RegisterNumber, component1.c_str());
-		sprintf_s(buff2, opcodeSize, "r%d.%s", op2.ui32RegisterNumber, component2.c_str());
+		sprintf_s(buff1, opcodeSize, "r%d.%s", operand1.ui32RegisterNumber, component1.c_str());
+		sprintf_s(buff2, opcodeSize, "r%d.%s", operand2.ui32RegisterNumber, component2.c_str());
 
 
 		if (instr1Op1 != NULL)
@@ -4044,8 +4046,8 @@ public:
 
 		if (same)
 		{
-			if (((op1.eModifier == OPERAND_MODIFIER_NEG || op1.eModifier == OPERAND_MODIFIER_ABSNEG) && (op2.eModifier == OPERAND_MODIFIER_NONE || op2.eModifier == OPERAND_MODIFIER_ABS)) ||
-				((op2.eModifier == OPERAND_MODIFIER_NEG || op2.eModifier == OPERAND_MODIFIER_ABSNEG) && (op1.eModifier == OPERAND_MODIFIER_NONE || op1.eModifier == OPERAND_MODIFIER_ABS)))
+			if (((operand1.eModifier == OPERAND_MODIFIER_NEG || operand1.eModifier == OPERAND_MODIFIER_ABSNEG) && (operand2.eModifier == OPERAND_MODIFIER_NONE || operand2.eModifier == OPERAND_MODIFIER_ABS)) ||
+				((operand2.eModifier == OPERAND_MODIFIER_NEG || operand2.eModifier == OPERAND_MODIFIER_ABSNEG) && (operand1.eModifier == OPERAND_MODIFIER_NONE || operand1.eModifier == OPERAND_MODIFIER_ABS)))
 			{
 				return 2;
 			}
@@ -4508,13 +4510,13 @@ public:
 					if (i == mTextureNames.end())
 					{
 						// Raw buffer has no format parameter; create a ByteAddressBuffer directly.
-						char buffer[128];
-						sprintf(buffer, "t%d", bufIndex);
-						mTextureNames[bufIndex] = buffer;
+						char regName[128];
+						sprintf(regName, "t%d", bufIndex);
+						mTextureNames[bufIndex] = regName;
 						mTextureType[bufIndex] = "ByteAddressBuffer";
-						sprintf(buffer, "ByteAddressBuffer t%d : register(t%d);\n\n", bufIndex, bufIndex);
-						mOutput.insert(mOutput.begin(), buffer, buffer + strlen(buffer));
-						mCodeStartPos += strlen(buffer);
+						sprintf(regName, "ByteAddressBuffer t%d : register(t%d);\n\n", bufIndex, bufIndex);
+						mOutput.insert(mOutput.begin(), regName, regName + strlen(regName));
+						mCodeStartPos += strlen(regName);
 					}
 				}
 			}
@@ -4559,10 +4561,10 @@ public:
 				// not in input signature when reflection is stripped.
 				if (!strcmp(op1, "vCoverage"))
 				{
-					char *pos = strstr(mOutput.data(), "void main(");
-					while (*pos != 0x0a) pos++; pos++;
+					char *mainPos = strstr(mOutput.data(), "void main(");
+					while (*mainPos != 0x0a) mainPos++; mainPos++;
 					sprintf(buffer, "  uint vCoverage : SV_Coverage,\n");
-					mOutput.insert(mOutput.begin() + (pos - mOutput.data()), buffer, buffer + strlen(buffer));
+					mOutput.insert(mOutput.begin() + (mainPos - mOutput.data()), buffer, buffer + strlen(buffer));
 				}
 			}
 			else if (!strcmp(statement, "dcl_temps"))
@@ -6732,7 +6734,7 @@ public:
 			WritePatches();
 	}
 
-	void ParseCodeOnlyShaderType(Shader *shader, const char *c, size_t size)
+	void ParseCodeOnlyShaderType(Shader * /*shader*/, const char *c, size_t size)
 	{
 		mOutputRegisterValues.clear();
 		mBooleanRegisters.clear();

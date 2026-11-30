@@ -40,7 +40,7 @@ extern bool gLogDebug;
 #define LogDebugNoNL LogDebug
 #define LogDebugWNoNL LogDebugW
 
-static string LogTime()
+static inline string LogTime()
 {
 	string timeStr;
 	char cTime[32];
