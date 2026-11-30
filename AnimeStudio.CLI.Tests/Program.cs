@@ -101,6 +101,7 @@ static class Program
         TestEndfieldUsmInspectionAndFramingGuards();
         EndfieldSparkBufferTests.Run();
         EndfieldAkpkTests.Run();
+        EndfieldAclClipTests.Run();
         DocumentStoreTests.Run();
         Console.WriteLine("Managed-reference and VFS recovery tests passed.");
         return 0;

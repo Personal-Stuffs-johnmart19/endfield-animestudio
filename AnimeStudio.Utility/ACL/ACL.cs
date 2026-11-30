@@ -200,6 +200,76 @@ namespace ACLLibs
             }
         }
 
+        /// <summary>
+        /// Decompresses one stock ACL 2.x compressed_tracks blob with no database, as stored in the
+        /// Endfield AnimClipAclCompressedBuffer. The header is validated before the native call because
+        /// the decoder trusts it. The blob is copied into a 16-byte aligned buffer followed by zeroed
+        /// padding: after a qvvf blob the native entry point probes for a trailing scalar blob, and the
+        /// zero padding makes that probe fail its tag check instead of reading foreign memory.
+        /// </summary>
+        public static void DecompressStandaloneTracks(byte[] tracks, bool transform, out float[] values, out int sampleCount)
+        {
+            values = Array.Empty<float>();
+            sampleCount = 0;
+            if (tracks == null || tracks.Length == 0)
+                return;
+
+            const int headerSize = 32;
+            const int trailingPadding = 64;
+            if (tracks.Length < headerSize)
+                throw new InvalidDataException($"ACL tracks blob is {tracks.Length} bytes, shorter than its {headerSize}-byte header.");
+            var declaredSize = BitConverter.ToUInt32(tracks, 0);
+            var tag = BitConverter.ToUInt32(tracks, 8);
+            var version = BitConverter.ToUInt16(tracks, 12);
+            var trackType = tracks[15];
+            var trackCount = BitConverter.ToUInt32(tracks, 16);
+            var samples = BitConverter.ToUInt32(tracks, 20);
+            if (tag != 0xAC11AC11)
+                throw new InvalidDataException($"ACL tracks tag 0x{tag:X8} is not 0xAC11AC11.");
+            if (declaredSize < headerSize || declaredSize > tracks.Length)
+                throw new InvalidDataException($"ACL tracks blob declares {declaredSize} bytes but {tracks.Length} were provided.");
+            if (version < 7 || version > 10)
+                throw new InvalidDataException($"ACL tracks version {version} is outside the ACL 2.0-2.1 range supported by AnimeStudio.ACL.DB.");
+            var expectedType = transform ? 12 : 0; // track_type8::qvvf / track_type8::float1f
+            if (trackType != expectedType)
+                throw new InvalidDataException($"ACL tracks type {trackType} does not match the expected type {expectedType}.");
+            var stride = transform ? 10L : 1L;
+            var expectedValues = (long)samples * trackCount * stride;
+            if (expectedValues > int.MaxValue)
+                throw new InvalidDataException($"ACL tracks declare {samples} samples of {trackCount} tracks, which is too large.");
+
+            var dataBase = Marshal.AllocHGlobal(tracks.Length + 15 + trailingPadding);
+            var dbBase = Marshal.AllocHGlobal(128 + 15);
+            var decompressedClip = new DecompressedClip();
+            try
+            {
+                var data = new IntPtr((dataBase.ToInt64() + 15) & ~15L);
+                var db = new IntPtr((dbBase.ToInt64() + 15) & ~15L);
+                unsafe
+                {
+                    new Span<byte>((void*)data, tracks.Length + trailingPadding).Clear();
+                    new Span<byte>((void*)db, 128).Clear();
+                }
+                Marshal.Copy(tracks, 0, data, tracks.Length);
+
+                DecompressTracks(data, db, IntPtr.Zero, ref decompressedClip);
+                if (decompressedClip.ValuesCount != expectedValues || decompressedClip.TimesCount != samples)
+                    throw new InvalidDataException($"ACL decoder returned {decompressedClip.ValuesCount} values in {decompressedClip.TimesCount} samples; expected {expectedValues} in {samples}.");
+
+                values = new float[decompressedClip.ValuesCount];
+                if (values.Length > 0)
+                    Marshal.Copy(decompressedClip.Values, values, 0, values.Length);
+                sampleCount = (int)samples;
+            }
+            finally
+            {
+                if (decompressedClip.Values != IntPtr.Zero || decompressedClip.Times != IntPtr.Zero)
+                    Dispose(ref decompressedClip);
+                Marshal.FreeHGlobal(dataBase);
+                Marshal.FreeHGlobal(dbBase);
+            }
+        }
+
         // Serialized database layout (acl): [raw_buffer_header: 8 bytes, size + hash]
         // [database_header: 56 bytes, tag 0xAC11DB01 first] [chunk descriptions: 8 * (numChunks0 + numChunks1)]
         // [clip metadata: 8 * numClips]. When the bulk data is not stored inline the clip reader

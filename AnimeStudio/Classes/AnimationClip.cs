@@ -1928,6 +1928,8 @@ namespace AnimeStudio
         public ushort[] m_ConstantIndexs;
         public float[] m_ConstantValues;
 
+        public AnimClipAclCompressedBuffer() { }
+
         public AnimClipAclCompressedBuffer(EndianBinaryReader reader)
         {
             Version = reader.ReadInt32();
@@ -2311,6 +2313,10 @@ namespace AnimeStudio
             if (reader.Game.Type.IsArknightsEndfieldCB3() || reader.Game.Type.IsArknightsEndfield())
             {
                 m_AclCompressedBuffer = new AnimClipAclCompressedBuffer(reader);
+                if (m_MuscleClip?.m_Clip != null && EndfieldACLClip.HasTrackData(m_AclCompressedBuffer))
+                {
+                    m_MuscleClip.m_Clip.m_ACLClip = new EndfieldACLClip(m_AclCompressedBuffer, m_ClipBindingConstant, m_MuscleClip.m_ValueArrayDelta);
+                }
             }
             if (version[0] > 2018 || (version[0] == 2018 && version[1] >= 3)) //2018.3 and up
             {

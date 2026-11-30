@@ -16,6 +16,14 @@ namespace AnimeStudio
             {
                 switch (m_ACLClip)
                 {
+                    case EndfieldACLClip endfieldClip:
+                        DBACL.DecompressStandaloneTracks(endfieldClip.TransformTracks, true, out var transformValues, out var transformSamples);
+                        DBACL.DecompressStandaloneTracks(endfieldClip.FloatTracks, false, out var floatValues, out var floatSamples);
+                        var sampleRate = EndfieldACLClip.ReadSampleRate(endfieldClip.TransformTracks);
+                        if (sampleRate == 0f)
+                            sampleRate = EndfieldACLClip.ReadSampleRate(endfieldClip.FloatTracks);
+                        values = endfieldClip.BuildFrames(transformValues, transformSamples, floatValues, floatSamples, sampleRate, out times);
+                        break;
                     case GIACLClip giaclClip:
                         DBACL.DecompressTracks(giaclClip.m_ClipData, giaclClip.m_DatabaseData, out values, out times);
                         break;

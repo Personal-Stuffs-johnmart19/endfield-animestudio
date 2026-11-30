@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 
@@ -101,14 +102,16 @@ namespace AnimeStudio
 		public Emitter Write(float value)
 		{
 			WriteDelayed();
-			m_stream.Write(value);
+			// Unity YAML always uses '.' as the decimal separator; TextWriter.Write would use the current culture.
+			m_stream.Write(value.ToString(CultureInfo.InvariantCulture));
 			return this;
 		}
 
 		public Emitter Write(double value)
 		{
 			WriteDelayed();
-			m_stream.Write(value);
+			// Unity YAML always uses '.' as the decimal separator; TextWriter.Write would use the current culture.
+			m_stream.Write(value.ToString(CultureInfo.InvariantCulture));
 			return this;
 		}
 
