@@ -1,0 +1,98 @@
+[CmdletBinding()]
+param(
+    # Where the DLLs are built. Must not exist yet.
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    # Copy the verified DLLs into AnimeStudio.Libraries and rewrite NATIVE-MANIFEST.json.
+    [switch]$Install,
+    # MSVC compiler version (folder under VC\Tools\MSVC). Defaults to the toolset's default version.
+    [string]$VCToolsVersion
+)
+
+# Builds the native libraries the managed build and the portable package consume:
+# HLSLDecompiler, Ooz and every AnimeStudio.ACL.* variant. FBXNative (Autodesk FBX SDK licence)
+# and FMOD (vendor binary) are not built here and stay as committed.
+
+$ErrorActionPreference = 'Stop'
+$repo = $PSScriptRoot
+$sourceCommit = git -C $repo rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or $sourceCommit -cnotmatch '^[0-9a-f]{40}$') { throw 'Cannot identify the source commit.' }
+$nativeSources = @('AnimeStudio.HLSLDecompiler', 'AnimeStudio.Ooz', 'AnimeStudio.ACL')
+git -C $repo diff --quiet HEAD -- @nativeSources
+if ($LASTEXITCODE -ne 0) { throw 'Native sources differ from HEAD; commit them first so the manifest names their commit.' }
+
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (-not (Test-Path -LiteralPath $vswhere)) { throw 'vswhere.exe not found; install Visual Studio Build Tools with the C++ workload.' }
+$vs = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -property installationPath
+if (-not $vs) { throw 'No Visual Studio installation with MSBuild found.' }
+$msbuild = Join-Path $vs 'MSBuild\Current\Bin\amd64\MSBuild.exe'
+$msvcRoot = Join-Path $vs 'VC\Tools\MSVC'
+$installedTools = Get-ChildItem -LiteralPath $msvcRoot -Directory | ForEach-Object { $_.Name } | Sort-Object { [version]$_ } -Descending
+# The projects target the v145 toolset (VS 2026 Build Tools). Its default compiler is recorded in
+# Microsoft.VCToolsVersion.v145.default.txt; -VCToolsVersion pins another installed compiler.
+$platformToolset = 'v145'
+if (-not $VCToolsVersion) {
+    $defaultFile = Join-Path $vs 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.v145.default.txt'
+    if (-not (Test-Path -LiteralPath $defaultFile)) { throw 'The v145 C++ toolset is not installed; install VS 2026 Build Tools with the C++ workload.' }
+    $VCToolsVersion = (Get-Content -LiteralPath $defaultFile -Raw).Trim()
+}
+if ($installedTools -notcontains $VCToolsVersion) { throw "MSVC $VCToolsVersion is not installed under $msvcRoot. Installed: $($installedTools -join ', ')" }
+$sdk = (Get-ChildItem -LiteralPath (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Include') -Directory |
+    Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1).Name
+
+$output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+if (Test-Path -LiteralPath $output) { throw "Choose a new output directory. Already exists: $output" }
+$out = Join-Path $output 'bin\'
+$obj = Join-Path $output 'obj'
+New-Item -ItemType Directory -Path $out -Force | Out-Null
+
+$projects = @(
+    (Join-Path $repo 'AnimeStudio.HLSLDecompiler/AnimeStudio.HLSLDecompiler.vcxproj'),
+    (Join-Path $repo 'AnimeStudio.Ooz/AnimeStudio.Ooz.vcxproj')
+) + @(Get-ChildItem (Join-Path $repo 'AnimeStudio.ACL/*/*.vcxproj') | Sort-Object Name | ForEach-Object { $_.FullName })
+foreach ($project in $projects) {
+    $name = [IO.Path]::GetFileNameWithoutExtension($project)
+    & $msbuild $project /p:Configuration=Release /p:Platform=x64 "/p:OutDir=$out" "/p:IntDir=$obj\$name\" `
+        "/p:VCToolsVersion=$VCToolsVersion" /m /nologo /v:m
+    if ($LASTEXITCODE -ne 0) { throw "$name build failed ($LASTEXITCODE)." }
+}
+
+$dlls = Get-ChildItem -LiteralPath $out -Filter 'AnimeStudio.*.dll' | Sort-Object Name
+$expected = @($projects | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) + '.dll' }) | Sort-Object
+if ((@($dlls.Name) -join '|') -cne ($expected -join '|')) { throw "Unexpected build outputs: $($dlls.Name -join ', ')" }
+
+# Every DLL must load as an x64 module.
+foreach ($dll in $dlls) {
+    $handle = [IntPtr]::Zero
+    if (-not [System.Runtime.InteropServices.NativeLibrary]::TryLoad($dll.FullName, [ref]$handle)) { throw "$($dll.Name) does not load." }
+    [System.Runtime.InteropServices.NativeLibrary]::Free($handle)
+}
+
+$entries = [ordered]@{}
+foreach ($dll in $dlls) { $entries[$dll.Name] = (Get-FileHash -LiteralPath $dll.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+$manifest = [ordered]@{
+    format = 'animestudio-native-manifest'
+    schemaVersion = 1
+    sourceCommit = $sourceCommit
+    builtBy = 'build-native.ps1'
+    visualStudio = (& $vswhere -latest -products * -requires Microsoft.Component.MSBuild -property catalog_productDisplayVersion)
+    msbuildToolset = $platformToolset
+    msvcToolsVersion = $VCToolsVersion
+    windowsSdk = $sdk
+    configuration = 'Release|x64'
+    libraries = $entries
+    notBuiltHere = [ordered]@{
+        'AnimeStudio.FBXNative.dll' = 'needs the Autodesk FBX SDK 2020.3.7 (Autodesk licence); kept as committed'
+        'AnimeStudio.FMOD.dll' = 'FMOD vendor binary; kept as committed'
+    }
+}
+$manifestJson = ($manifest | ConvertTo-Json -Depth 4) -replace "`r`n", "`n"
+[IO.File]::WriteAllText((Join-Path $output 'NATIVE-MANIFEST.json'), $manifestJson + "`n", [Text.UTF8Encoding]::new($false))
+$entries.GetEnumerator() | ForEach-Object { '{0}  {1}' -f $_.Value, $_.Key }
+"MSVC $VCToolsVersion via $platformToolset, Windows SDK $sdk, source $sourceCommit"
+
+if ($Install) {
+    $libraries = Join-Path $repo 'AnimeStudio.Libraries'
+    foreach ($dll in $dlls) { Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $libraries $dll.Name) -Force }
+    Copy-Item -LiteralPath (Join-Path $output 'NATIVE-MANIFEST.json') -Destination (Join-Path $libraries 'NATIVE-MANIFEST.json') -Force
+    "Installed into $libraries; run the test programs before committing."
+}
