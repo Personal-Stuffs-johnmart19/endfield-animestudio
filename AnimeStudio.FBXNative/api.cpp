@@ -766,8 +766,8 @@ AS_API(void) AsFbxMeshSkinAddCluster(AsFbxSkinContext* pSkinContext, FbxArray<Fb
 	{
 		for (int n = 0; n < 4; n += 1)
 		{
-			auto index = IndexFrom4x4(m, n);
-			boneMatrix.mData[m][n] = pBoneMatrix[index];
+			auto cellIndex = IndexFrom4x4(m, n);
+			boneMatrix.mData[m][n] = pBoneMatrix[cellIndex];
 		}
 	}
 
