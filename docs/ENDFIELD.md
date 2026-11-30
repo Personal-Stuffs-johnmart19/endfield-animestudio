@@ -66,6 +66,8 @@ The exporter supports VFS v5 tags, bounded failure diagnostics, deterministic ob
 | ExtendData, InitialExtendData | `CompressData.bin.records/<index>.json`; other files byte for byte |
 | Every other block, including Bundle, JsonData, Streaming, IV, Terrain, IFixPatchOut, BundleManifest and JsonLip | Byte-exact payload at its VFS path |
 
+ffmpeg is optional and is not bundled. AnimeStudio looks for it in `ANIMESTUDIO_FFMPEG`, next to the CLI, on `PATH`, and in the per-user WinGet folders (`winget install Gyan.FFmpeg.Essentials`). Without ffmpeg it logs one warning and writes the elementary streams instead.
+
 A file whose decoder rejects it is still written byte for byte, and the error goes to the failure list. Add `--keep-containers` to keep the original `.pck`, table or CompressData file next to the decoded output. Add `--block-hash` to limit a run to specific block directories.
 
 The run state lives in `<output>/_extract/`. `ledger.jsonl` records each finished file, and a repeated run skips files whose outputs still exist, so an interrupted run continues where it stopped. `failures.jsonl` lists decoder and read failures. `summary.json` reports per block the decoder, the counts of decoded, raw, failed, missing and resumed files, and the payload signatures found (`unityfs`, `json`, `akpk`, `binary` and so on). The command exits with code 2 when any file or block failed.
