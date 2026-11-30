@@ -59,6 +59,12 @@ internal static class EndfieldAkpkTests
         {
             throw new InvalidOperationException("HIRC fixture framing/type census mismatch");
         }
+        // vfs-extract writes banks through GetBankData: the bank-ID cipher must be undone.
+        if (package.Banks.Count != 1 || package.Banks[0].Id != 0x12345678
+            || !package.GetBankData(package.Banks[0]).AsSpan().SequenceEqual(bank))
+        {
+            throw new InvalidOperationException("AKPK bank entry did not round-trip to the plaintext BNK");
+        }
     }
 
     private static void TestMalformedHircFailsClosed()

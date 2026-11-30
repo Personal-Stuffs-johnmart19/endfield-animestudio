@@ -17,6 +17,8 @@ namespace AnimeStudio.Endfield
         }
 
         public List<EndfieldWemEntry> Entries { get; } = new();
+        /// <summary>Sound banks stored in the bank sector, in package order.</summary>
+        public List<EndfieldBankEntry> Banks { get; } = new();
         public Dictionary<uint, string> Languages { get; } = new();
         public uint HeaderSize { get; private set; }
         public uint Version { get; private set; }
@@ -2342,6 +2344,23 @@ namespace AnimeStudio.Endfield
             return reader.ReadUInt32();
         }
 
+        /// <summary>
+        /// Returns a bank decrypted with its bank-ID stream cipher, as ParseBnk reads it (starts with BKHD).
+        /// Embedded media in its DATA section keep their per-media framing; GetWemData returns them.
+        /// </summary>
+        public byte[] GetBankData(EndfieldBankEntry bank)
+        {
+            if (bank.Offset > int.MaxValue || bank.Size > int.MaxValue || bank.Offset + bank.Size > (ulong)data.Length || bank.Id > uint.MaxValue)
+            {
+                throw new EndfieldVfsException("invalid AKPK bank range");
+            }
+
+            var result = new byte[bank.Size];
+            Array.Copy(data, (long)bank.Offset, result, 0, (long)bank.Size);
+            EndfieldAudioCrypto.DecryptVfs(result, 0, result.Length, (uint)bank.Id, 0);
+            return result;
+        }
+
         public byte[] GetWemData(EndfieldWemEntry entry)
         {
             if (entry.Offset > int.MaxValue || entry.Size > int.MaxValue || entry.Offset + entry.Size > (ulong)data.Length)
@@ -2543,6 +2562,7 @@ namespace AnimeStudio.Endfield
                 var finalId = fileIdHigh.HasValue ? (fileIdHigh.Value << 32) | fileIdLow : fileIdLow;
                 if (!isSounds)
                 {
+                    Banks.Add(new EndfieldBankEntry { Id = fileIdLow, Offset = offset, Size = size, Language = language });
                     foreach (var (wemId, wemOffset, wemSize) in ParseBnk(fileIdLow, offset, size))
                     {
                         Entries.Add(new EndfieldWemEntry
@@ -7051,6 +7071,14 @@ namespace AnimeStudio.Endfield
             }
             return bytes;
         }
+    }
+
+    public sealed class EndfieldBankEntry
+    {
+        public ulong Id { get; set; }
+        public ulong Offset { get; set; }
+        public ulong Size { get; set; }
+        public string Language { get; set; }
     }
 
     public sealed class EndfieldWemEntry
