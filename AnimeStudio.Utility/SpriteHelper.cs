@@ -376,7 +376,7 @@ namespace AnimeStudio
             var scale = m_Sprite.m_PixelsToUnits;
             var offsetX = m_Sprite.m_Rect.width * m_Sprite.m_Pivot.X - textureRectOffset.X;
             var offsetY = m_Sprite.m_Rect.height * m_Sprite.m_Pivot.Y - textureRectOffset.Y;
-            var path = new SKPath
+            using var builder = new SKPathBuilder
             {
                 FillType = SKPathFillType.Winding
             };
@@ -388,15 +388,15 @@ namespace AnimeStudio
                     continue;
                 }
 
-                path.MoveTo(triangle[0].X * scale + offsetX, triangle[0].Y * scale + offsetY);
+                builder.MoveTo(triangle[0].X * scale + offsetX, triangle[0].Y * scale + offsetY);
                 for (int i = 1; i < triangle.Length; i++)
                 {
-                    path.LineTo(triangle[i].X * scale + offsetX, triangle[i].Y * scale + offsetY);
+                    builder.LineTo(triangle[i].X * scale + offsetX, triangle[i].Y * scale + offsetY);
                 }
-                path.Close();
+                builder.Close();
             }
 
-            return path;
+            return builder.Detach();
         }
 
         private static Vector2[][] GetTriangles(SpriteRenderData m_RD)
