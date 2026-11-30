@@ -1789,17 +1789,21 @@ public:
 			return;
 		}
 
+		// Parse only the components the literal has. The loop used to run four times regardless,
+		// so a literal with fewer components read past the string (endPos + 1 on a null endPos)
+		// and left the remaining args uninitialized; their garbage then appeared in the output.
 		char *beginPos = right + 2;
-		float args[4];
-		unsigned hex_args[4];
-		bool is_hex[4];
-		for (int i = 0; i < 4; ++i)
+		float args[4] = { 0, 0, 0, 0 };
+		unsigned hex_args[4] = { 0, 0, 0, 0 };
+		bool is_hex[4] = { false, false, false, false };
+		for (int i = 0; i < 4 && beginPos; ++i)
 		{
 			char *endPos = strchr(beginPos, ',');
 			if (endPos) *endPos = 0;
-			sscanf_s(beginPos, "%f", args + i);
+			if (sscanf_s(beginPos, "%f", args + i) != 1)
+				args[i] = 0;
 			is_hex[i] = (sscanf_s(beginPos, " 0x%x", hex_args + i) == 1);
-			beginPos = endPos + 1;
+			beginPos = endPos ? endPos + 1 : nullptr;
 		}
 		if (pos == 1)
 		{
