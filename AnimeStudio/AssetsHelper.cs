@@ -796,6 +796,7 @@ namespace AnimeStudio
                         asset.Hash = hashSource.byteSize >= largeHashSkip
                             ? $"size:{hashSource.byteSize:x}"
                             : hashSource.GetHash();
+                        asset.StreamHash = hashSource.GetStreamHash();
                         matches.Add(asset);
                     }
                 }
@@ -1030,6 +1031,9 @@ namespace AnimeStudio
                         serializer.Serialize(file, new
                         {
                             GameType = game.Type,
+                            // Every entry's StreamHash was computed: a missing
+                            // one means the object streams nothing.
+                            StreamHashSchema = 1,
                             AssetEntries = toExportAssets
                         });
                     }
