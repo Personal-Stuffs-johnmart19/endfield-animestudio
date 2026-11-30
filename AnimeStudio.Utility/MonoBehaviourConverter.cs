@@ -87,6 +87,37 @@ namespace AnimeStudio
             return result;
         }
 
+        /// <summary>
+        /// Builds the MonoBehaviour type tree of <paramref name="script"/> from the loaded dummy DLLs.
+        /// Returns null when the script type cannot be resolved.
+        /// </summary>
+        public static TypeTree ConvertScriptToTypeTree(MonoScript script, AssemblyLoader assemblyLoader)
+        {
+            if (script == null || assemblyLoader == null || !assemblyLoader.Loaded || string.IsNullOrEmpty(script.m_ClassName))
+            {
+                return null;
+            }
+            var fullName = string.IsNullOrEmpty(script.m_Namespace) ? script.m_ClassName : $"{script.m_Namespace}.{script.m_ClassName}";
+            var typeDef = assemblyLoader.GetTypeDefinition(script.m_AssemblyName, fullName);
+            if (typeDef == null)
+            {
+                return null;
+            }
+            try
+            {
+                var helper = new SerializedTypeHelper(script.version);
+                var m_Type = new TypeTree { m_Nodes = new List<TypeTreeNode>() };
+                helper.AddMonoBehaviour(m_Type.m_Nodes, 0);
+                m_Type.m_Nodes.AddRange(new TypeDefinitionConverter(typeDef, helper, 1).ConvertToTypeTreeNodes());
+                return m_Type;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warning($"Unable to build type tree for script {fullName}: {ex.Message}");
+                return null;
+            }
+        }
+
         private static bool TryUseSerializedTypeScriptIdentity(SerializedType serializedType, MonoBehaviourTypeTreeConversion result)
         {
             if (serializedType == null

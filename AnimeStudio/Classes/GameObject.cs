@@ -64,9 +64,9 @@ namespace AnimeStudio
 
                 return meshes.Any(x => x == true);
             }
-            catch(Exception)
+            catch(Exception e)
             {
-                Logger.Warning($"Unable to verify if {m_Transform?.Name} has meshes, skipping...");
+                Logger.Warning($"Unable to verify if {m_Transform?.Name} has meshes, skipping... {e.Message}");
                 return false;
             }
         }

@@ -1,4 +1,4 @@
-#nullable enable annotations
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
@@ -1347,12 +1347,12 @@ namespace AnimeStudio.CLI
 
         private sealed class AudioAuditOptions
         {
-            public string StreamingAssets { get; set; }
-            public string FallbackAssets { get; set; }
+            public string StreamingAssets { get; set; } = "";
+            public string? FallbackAssets { get; set; }
             public string Output { get; set; } = "./akpk_audit.json";
             public List<EndfieldVfsBlockType> BlockTypes { get; } = new();
             public bool HircOnly { get; set; }
-            public string NamedHashFile { get; set; }
+            public string? NamedHashFile { get; set; }
         }
 
         private static AudioAuditOptions ParseAuditOptions(string[] args)
@@ -1507,7 +1507,7 @@ namespace AnimeStudio.CLI
             EndfieldVfsBlockType blockType) =>
             ExtractPckFiles(loader.LoadBlockInfo(blockType));
 
-        private static void WriteAudioFile(byte[] wemData, string outputPath, AudioOutputFormat format, EndfieldVgmstreamConverter converter)
+        private static void WriteAudioFile(byte[] wemData, string outputPath, AudioOutputFormat format, EndfieldVgmstreamConverter? converter)
         {
             var parent = Path.GetDirectoryName(outputPath);
             if (!string.IsNullOrEmpty(parent))
@@ -1519,13 +1519,20 @@ namespace AnimeStudio.CLI
             {
                 File.WriteAllBytes(outputPath, wemData);
             }
-            else if (format == AudioOutputFormat.Flac)
-            {
-                converter.ConvertBytesToFlac(wemData, outputPath);
-            }
             else
             {
-                converter.ConvertBytes(wemData, outputPath);
+                if (converter == null)
+                {
+                    throw new ArgumentNullException(nameof(converter), $"{format} output requires a vgmstream converter");
+                }
+                if (format == AudioOutputFormat.Flac)
+                {
+                    converter.ConvertBytesToFlac(wemData, outputPath);
+                }
+                else
+                {
+                    converter.ConvertBytes(wemData, outputPath);
+                }
             }
         }
 
@@ -1589,7 +1596,7 @@ namespace AnimeStudio.CLI
             for (var i = 1; i < args.Length; i++)
             {
                 var token = args[i];
-                string value = null;
+                string? value = null;
                 var equalsIndex = token.IndexOf('=');
                 if (equalsIndex > 0)
                 {
@@ -1693,13 +1700,13 @@ namespace AnimeStudio.CLI
 
         private sealed class AudioOptions
         {
-            public string StreamingAssets { get; set; }
-            public string FallbackAssets { get; set; }
-            public string Output { get; set; }
-            public string SharedOutput { get; set; }
-            public string CategoryMap { get; set; }
-            public string SourceManifest { get; set; }
-            public string LanguageMode { get; set; }
+            public string StreamingAssets { get; set; } = "";
+            public string? FallbackAssets { get; set; }
+            public string Output { get; set; } = "./output";
+            public string? SharedOutput { get; set; }
+            public string? CategoryMap { get; set; }
+            public string? SourceManifest { get; set; }
+            public string LanguageMode { get; set; } = "all";
             public AudioOutputFormat Format { get; set; }
             public AudioBlockMode BlockMode { get; set; }
             public int Jobs { get; set; }

@@ -22194,7 +22194,7 @@ namespace AnimeStudio.CLI
             if (!TryExportFile(exportPath, item, ".anim", out var exportFullPath))
                 return false;
             var m_AnimationClip = (AnimationClip)item.Asset;
-            var str = m_AnimationClip.Convert();
+            var str = m_AnimationClip.Convert(Studio.assemblyLoader);
             if (string.IsNullOrEmpty(str)) 
                 return false;
             DocumentOutput.WriteAllText(exportFullPath, str);

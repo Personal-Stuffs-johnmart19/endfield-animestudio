@@ -1,19 +1,34 @@
 ﻿using System;
+using System.Collections.Generic;
 using SevenZip;
 using System.Linq;
-using System.Xml.Linq;
 
 namespace AnimeStudio
 {
     public sealed class CustomCurveResolver
     {
         public CustomCurveResolver(AnimationClip clip)
+            : this(clip, new CurvePropertyResolver(AnimationTypeTreeSource.FromAssets(clip?.assetsFile, null)))
+        {
+        }
+
+        public CustomCurveResolver(AnimationClip clip, CurvePropertyResolver propertyResolver)
         {
             if (clip == null)
             {
                 throw new ArgumentNullException(nameof(clip));
             }
             m_clip = clip;
+            m_propertyResolver = propertyResolver ?? throw new ArgumentNullException(nameof(propertyResolver));
+        }
+
+        /// <summary>
+        /// Resolver without a clip: custom types that need the scene hierarchy (blend shapes, material
+        /// properties) fall back to their numeric names; everything else resolves normally.
+        /// </summary>
+        public CustomCurveResolver(CurvePropertyResolver propertyResolver)
+        {
+            m_propertyResolver = propertyResolver ?? throw new ArgumentNullException(nameof(propertyResolver));
         }
 
         public string ToAttributeName(BindingCustomType type, uint attribute, string path)
@@ -232,13 +247,9 @@ namespace AnimeStudio
                     }
                     return UnknownCustomAttributeName(type, attribute);
 
-// TODO:
                 case BindingCustomType.ParticleSystem:
-                    return "ParticleSystem_" + attribute;
-                /*{
-					// TODO: ordinal propertyName
-				}
-				throw new ArgumentException($"Unknown attribute {attribute} for {_this}");*/
+                    return ResolveClassProperty(ClassIDType.ParticleSystem, attribute, KnownCurvePropertyPaths.ParticleSystem, "ParticleSystem")
+                        ?? "ParticleSystem_" + attribute;
 
                 case BindingCustomType.ParticleSystemForceField:
                     {
@@ -320,227 +331,25 @@ namespace AnimeStudio
                     }
                     return UnknownCustomAttributeName(type, attribute);
 
-// TODO:
                 case BindingCustomType.LineRenderer:
-                    {
-                        const string ParametersWidthMultiplier = "m_Parameters" + "." + "widthMultiplier";
-                        if (attribute == CRC.CalculateDigestAscii(ParametersWidthMultiplier))
-                        {
-                            return ParametersWidthMultiplier;
-                        }
-                    }
-                    // TODO: old versions animate all properties as custom curves
-                    return "LineRenderer_" + attribute;
+                    // Current Unity versions only bind m_Parameters.widthMultiplier as a custom curve; old versions
+                    // animate every renderer property this way, so match against the full renderer property set.
+                    return ResolveClassProperty(ClassIDType.LineRenderer, attribute, KnownCurvePropertyPaths.LineRenderer, "LineRenderer")
+                        ?? "LineRenderer_" + attribute;
 
-// TODO:
                 case BindingCustomType.TrailRenderer:
-                    {
-                        const string ParametersWidthMultiplier = "m_Parameters" + "." + "widthMultiplier";
-                        if (attribute == CRC.CalculateDigestAscii(ParametersWidthMultiplier))
-                        {
-                            return ParametersWidthMultiplier;
-                        }
-                    }
-                    // TODO: old versions animate all properties as custom curves
-                    return "TrailRenderer_" + attribute;
+                    return ResolveClassProperty(ClassIDType.TrailRenderer, attribute, KnownCurvePropertyPaths.TrailRenderer, "TrailRenderer")
+                        ?? "TrailRenderer_" + attribute;
 
-// TODO:
                 case BindingCustomType.PositionConstraint:
-                    {
-                        uint property = attribute & 0xF;
-                        switch (property)
-                        {
-                            case 0:
-                                return "m_RestTranslation.x";
-                            case 1:
-                                return "m_RestTranslation.y";
-                            case 2:
-                                return "m_RestTranslation.z";
-                            case 3:
-                                return "m_Weight";
-                            case 4:
-                                return "m_TranslationOffset.x";
-                            case 5:
-                                return "m_TranslationOffset.y";
-                            case 6:
-                                return "m_TranslationOffset.z";
-                            case 7:
-                                return "m_AffectTranslationX";
-                            case 8:
-                                return "m_AffectTranslationY";
-                            case 9:
-                                return "m_AffectTranslationZ";
-                            case 10:
-                                return "m_Active";
-                            case 11:
-                                return $"m_Sources.Array.data[{attribute >> 8}].sourceTransform";
-                            case 12:
-                                return $"m_Sources.Array.data[{attribute >> 8}].weight";
-                        }
-                    }
-                    return UnknownCustomAttributeName(type, attribute);
-
-// TODO:
                 case BindingCustomType.RotationConstraint:
-                    {
-                        uint property = attribute & 0xF;
-                        switch (property)
-                        {
-                            case 0:
-                                return "m_RestRotation.x";
-                            case 1:
-                                return "m_RestRotation.y";
-                            case 2:
-                                return "m_RestRotation.z";
-                            case 3:
-                                return "m_Weight";
-                            case 4:
-                                return "m_RotationOffset.x";
-                            case 5:
-                                return "m_RotationOffset.y";
-                            case 6:
-                                return "m_RotationOffset.z";
-                            case 7:
-                                return "m_AffectRotationX";
-                            case 8:
-                                return "m_AffectRotationY";
-                            case 9:
-                                return "m_AffectRotationZ";
-                            case 10:
-                                return "m_Active";
-                            case 11:
-                                return $"m_Sources.Array.data[{attribute >> 8}].sourceTransform";
-                            case 12:
-                                return $"m_Sources.Array.data[{attribute >> 8}].weight";
-                        }
-                    }
-                    return UnknownCustomAttributeName(type, attribute);
-
-// TODO:
                 case BindingCustomType.ScaleConstraint:
-                    {
-                        uint property = attribute & 0xF;
-                        switch (property)
-                        {
-                            case 0:
-                                return "m_ScaleAtRest.x";
-                            case 1:
-                                return "m_ScaleAtRest.y";
-                            case 2:
-                                return "m_ScaleAtRest.z";
-                            case 3:
-                                return "m_Weight";
-                            case 4:
-                                return "m_ScalingOffset.x";
-                            case 5:
-                                return "m_ScalingOffset.y";
-                            case 6:
-                                return "m_ScalingOffset.z";
-                            case 7:
-                                return "m_AffectScalingX";
-                            case 8:
-                                return "m_AffectScalingY";
-                            case 9:
-                                return "m_AffectScalingZ";
-                            case 10:
-                                return "m_Active";
-                            case 11:
-                                return $"m_Sources.Array.data[{attribute >> 8}].sourceTransform";
-                            case 12:
-                                return $"m_Sources.Array.data[{attribute >> 8}].weight";
-                        }
-                    }
-                    return UnknownCustomAttributeName(type, attribute);
-
-// TODO:
                 case BindingCustomType.AimConstraint:
-                    {
-                        uint property = attribute & 0xF;
-                        switch (property)
-                        {
-                            case 0:
-                                return "m_Weight";
-                            case 1:
-                                return "m_AffectRotationX";
-                            case 2:
-                                return "m_AffectRotationY";
-                            case 3:
-                                return "m_AffectRotationZ";
-                            case 4:
-                                return "m_Active";
-                            case 5:
-                                return "m_WorldUpObject";
-                            case 6:
-                                return $"m_Sources.Array.data[{attribute >> 8}].sourceTransform";
-                            case 7:
-                                return $"m_Sources.Array.data[{attribute >> 8}].weight";
-                        }
-                    }
-                    return UnknownCustomAttributeName(type, attribute);
-
-// TODO:
                 case BindingCustomType.ParentConstraint:
-                    {
-                        uint property = attribute & 0xF;
-                        switch (property)
-                        {
-                            case 0:
-                                return "m_Weight";
-                            case 1:
-                                return "m_AffectTranslationX";
-                            case 2:
-                                return "m_AffectTranslationY";
-                            case 3:
-                                return "m_AffectTranslationZ";
-                            case 4:
-                                return "m_AffectRotationX";
-                            case 5:
-                                return "m_AffectRotationY";
-                            case 6:
-                                return "m_AffectRotationZ";
-                            case 7:
-                                return "m_Active";
-                            case 8:
-                                return $"m_TranslationOffsets.Array.data[{attribute >> 8}].x";
-                            case 9:
-                                return $"m_TranslationOffsets.Array.data[{attribute >> 8}].y";
-                            case 10:
-                                return $"m_TranslationOffsets.Array.data[{attribute >> 8}].z";
-                            case 11:
-                                return $"m_RotationOffsets.Array.data[{attribute >> 8}].x";
-                            case 12:
-                                return $"m_RotationOffsets.Array.data[{attribute >> 8}].y";
-                            case 13:
-                                return $"m_RotationOffsets.Array.data[{attribute >> 8}].z";
-                            case 14:
-                                return $"m_Sources.Array.data[{attribute >> 8}].sourceTransform";
-                            case 15:
-                                return $"m_Sources.Array.data[{attribute >> 8}].weight";
-                        }
-                    }
-                    return UnknownCustomAttributeName(type, attribute);
-
-// TODO:
                 case BindingCustomType.LookAtConstraint:
-                    {
-                        uint property = attribute & 0xF;
-                        switch (property)
-                        {
-                            case 0:
-                                return "m_Weight";
-                            case 1:
-                                return "m_Active";
-                            case 2:
-                                return "m_WorldUpObject";
-                            case 3:
-                                return $"m_Sources.Array.data[{attribute >> 8}].sourceTransform";
-                            case 4:
-                                return $"m_Sources.Array.data[{attribute >> 8}].weight";
-                            case 5:
-                                return "m_Roll";
-                        }
-                    }
-                    return UnknownCustomAttributeName(type, attribute);
+                    return ResolveClassProperty(ConstraintClassID(type), attribute, KnownCurvePropertyPaths.Constraint(type), type.ToString())
+                        ?? ConstraintOrdinalAttributeName(type, attribute)
+                        ?? UnknownCustomAttributeName(type, attribute);
 
                 case BindingCustomType.Camera:
                     {
@@ -560,6 +369,125 @@ namespace AnimeStudio
             }
         }
 
+        private string ResolveClassProperty(ClassIDType classID, uint attribute, IReadOnlyList<string> knownPaths, string knownPathsKey)
+        {
+            return m_propertyResolver.ResolveClassProperty((int)classID, attribute, knownPaths, knownPathsKey);
+        }
+
+        private static ClassIDType ConstraintClassID(BindingCustomType type)
+        {
+            switch (type)
+            {
+                case BindingCustomType.PositionConstraint:
+                    return ClassIDType.PositionConstraint;
+                case BindingCustomType.RotationConstraint:
+                    return ClassIDType.RotationConstraint;
+                case BindingCustomType.ScaleConstraint:
+                    return ClassIDType.ScaleConstraint;
+                case BindingCustomType.AimConstraint:
+                    return ClassIDType.AimConstraint;
+                case BindingCustomType.ParentConstraint:
+                    return ClassIDType.ParentConstraint;
+                case BindingCustomType.LookAtConstraint:
+                    return ClassIDType.LookAtConstraint;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(type));
+            }
+        }
+
+        /// <summary>
+        /// Ordinal constraint attribute encoding: the low nibble selects the property, bits 8 and up hold the
+        /// source / offset index. Property names are the constraint components' serialized field names.
+        /// Returns null for an ordinal without a known meaning.
+        /// </summary>
+        public static string ConstraintOrdinalAttributeName(BindingCustomType type, uint attribute)
+        {
+            uint property = attribute & 0xF;
+            uint index = attribute >> 8;
+            string source = $"m_Sources.Array.data[{index}]";
+            switch (type)
+            {
+                case BindingCustomType.PositionConstraint:
+                    return AxisConstraintOrdinal(property, source, "m_TranslationAtRest", "m_TranslationOffset", "m_AffectTranslation");
+                case BindingCustomType.RotationConstraint:
+                    return AxisConstraintOrdinal(property, source, "m_RotationAtRest", "m_RotationOffset", "m_AffectRotation");
+                case BindingCustomType.ScaleConstraint:
+                    return AxisConstraintOrdinal(property, source, "m_ScaleAtRest", "m_ScaleOffset", "m_AffectScaling");
+                case BindingCustomType.AimConstraint:
+                    switch (property)
+                    {
+                        case 0: return "m_Weight";
+                        case 1: return "m_AffectRotationX";
+                        case 2: return "m_AffectRotationY";
+                        case 3: return "m_AffectRotationZ";
+                        case 4: return "m_IsContraintActive";
+                        case 5: return "m_WorldUpObject";
+                        case 6: return source + ".sourceTransform";
+                        case 7: return source + ".weight";
+                    }
+                    // TODO: ordinals 8-15 (aim/up/world-up vectors, up type, rest/offset rotation) cannot be decoded:
+                    // no Unity-produced clip binding them ordinally is available; they resolve only via the CRC path match.
+                    return null;
+                case BindingCustomType.ParentConstraint:
+                    switch (property)
+                    {
+                        case 0: return "m_Weight";
+                        case 1: return "m_AffectTranslationX";
+                        case 2: return "m_AffectTranslationY";
+                        case 3: return "m_AffectTranslationZ";
+                        case 4: return "m_AffectRotationX";
+                        case 5: return "m_AffectRotationY";
+                        case 6: return "m_AffectRotationZ";
+                        case 7: return "m_IsContraintActive";
+                        case 8: return $"m_TranslationOffsets.Array.data[{index}].x";
+                        case 9: return $"m_TranslationOffsets.Array.data[{index}].y";
+                        case 10: return $"m_TranslationOffsets.Array.data[{index}].z";
+                        case 11: return $"m_RotationOffsets.Array.data[{index}].x";
+                        case 12: return $"m_RotationOffsets.Array.data[{index}].y";
+                        case 13: return $"m_RotationOffsets.Array.data[{index}].z";
+                        case 14: return source + ".sourceTransform";
+                        case 15: return source + ".weight";
+                    }
+                    return null;
+                case BindingCustomType.LookAtConstraint:
+                    switch (property)
+                    {
+                        case 0: return "m_Weight";
+                        case 1: return "m_IsContraintActive";
+                        case 2: return "m_WorldUpObject";
+                        case 3: return source + ".sourceTransform";
+                        case 4: return source + ".weight";
+                        case 5: return "m_Roll";
+                    }
+                    // TODO: ordinals 6-15 (rest/offset rotation, m_UseUpObject) cannot be decoded: no Unity-produced
+                    // clip binding them ordinally is available; they resolve only via the CRC path match.
+                    return null;
+                default:
+                    return null;
+            }
+        }
+
+        private static string AxisConstraintOrdinal(uint property, string source, string atRest, string offset, string affect)
+        {
+            switch (property)
+            {
+                case 0: return atRest + ".x";
+                case 1: return atRest + ".y";
+                case 2: return atRest + ".z";
+                case 3: return "m_Weight";
+                case 4: return offset + ".x";
+                case 5: return offset + ".y";
+                case 6: return offset + ".z";
+                case 7: return affect + "X";
+                case 8: return affect + "Y";
+                case 9: return affect + "Z";
+                case 10: return "m_IsContraintActive";
+                case 11: return source + ".sourceTransform";
+                case 12: return source + ".weight";
+                default: return null;
+            }
+        }
+
         private static string UnknownCustomAttributeName(BindingCustomType type, uint attribute)
         {
             var typeName = Enum.GetName(typeof(BindingCustomType), type) ?? $"CustomType{(byte)type}";
@@ -572,7 +500,7 @@ namespace AnimeStudio
             {
                 if (!m_rootInited)
                 {
-                    m_roots = m_clip.FindRoots().ToArray();
+                    m_roots = m_clip == null ? Array.Empty<GameObject>() : m_clip.FindRoots().ToArray();
                     m_rootInited = true;
                 }
                 return m_roots;
@@ -580,6 +508,7 @@ namespace AnimeStudio
         }
 
         private readonly AnimationClip m_clip = null;
+        private readonly CurvePropertyResolver m_propertyResolver;
 
         private GameObject[] m_roots = null;
         private bool m_rootInited = false;

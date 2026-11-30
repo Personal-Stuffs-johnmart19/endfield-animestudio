@@ -511,9 +511,13 @@ namespace AnimeStudio.GUI
                 assetDataGridView.Refresh();
             }
         }
-        private void AssetBrowser_FormClosing(object sender, FormClosingEventArgs e)
+        protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            Clear();
+            base.OnFormClosing(e);
+            if (!e.Cancel)
+            {
+                Clear();
+            }
         }
         public void Clear()
         {

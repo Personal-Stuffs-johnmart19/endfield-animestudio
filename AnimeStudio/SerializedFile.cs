@@ -30,6 +30,17 @@ namespace AnimeStudio
         public int bigIDEnabled = 0;
         public List<ObjectInfo> m_Objects;
         private List<LocalSerializedObjectIdentifier> m_ScriptTypes;
+
+        public bool TryGetScriptType(int scriptTypeIndex, out LocalSerializedObjectIdentifier identifier)
+        {
+            if (m_ScriptTypes != null && scriptTypeIndex >= 0 && scriptTypeIndex < m_ScriptTypes.Count)
+            {
+                identifier = m_ScriptTypes[scriptTypeIndex];
+                return true;
+            }
+            identifier = null;
+            return false;
+        }
         public List<FileIdentifier> m_Externals;
         public List<SerializedType> m_RefTypes;
         public string userInformation;

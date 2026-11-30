@@ -1,5 +1,4 @@
-﻿#nullable enable annotations
-
+﻿
 using Newtonsoft.Json;
 using OpenTK.Graphics.OpenGL;
 using System;
@@ -1662,7 +1661,7 @@ namespace AnimeStudio.GUI
 
         private void PreviewAnimationClip(AnimationClip clip)
         {
-            var str = clip.Convert();
+            var str = clip.Convert(assemblyLoader);
             if (string.IsNullOrEmpty(str))
                 str = "Legacy animation is not supported";
             PreviewText(str.Replace("\n", "\r\n"));
@@ -2729,7 +2728,7 @@ namespace AnimeStudio.GUI
             Logger.FileLogging = enableFileLogging.Checked;
         }
 
-        private void LoggerEventMenuItem_Click(object? sender, EventArgs e)
+        private void LoggerEventMenuItem_Click(object sender, EventArgs e)
         {
             if (sender is not ToolStripMenuItem clickedItem) return;
             if (clickedItem.Tag is not LoggerEvent clickedEvent) return;

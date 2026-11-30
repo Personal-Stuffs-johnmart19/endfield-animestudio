@@ -18,6 +18,7 @@ namespace AnimeStudio
         private readonly Game game;
         private readonly AnimationClip animationClip;
         private readonly CustomCurveResolver m_customCurveResolver;
+        private readonly CurvePropertyResolver m_propertyResolver;
 
         private readonly Dictionary<Vector3Curve, List<Keyframe<Vector3>>> m_translations = new Dictionary<Vector3Curve, List<Keyframe<Vector3>>>();
         private readonly Dictionary<QuaternionCurve, List<Keyframe<Quaternion>>> m_rotations = new Dictionary<QuaternionCurve, List<Keyframe<Quaternion>>>();
@@ -33,16 +34,17 @@ namespace AnimeStudio
         public List<FloatCurve> Floats { get; private set; }
         public List<PPtrCurve> PPtrs { get; private set; }
 
-        public AnimationClipConverter(AnimationClip clip)
+        public AnimationClipConverter(AnimationClip clip, AssemblyLoader assemblyLoader = null)
         {
             game = clip.assetsFile.game;
             animationClip = clip;
-            m_customCurveResolver = new CustomCurveResolver(animationClip);
+            m_propertyResolver = new CurvePropertyResolver(AnimationTypeTreeSource.FromAssets(clip.assetsFile, assemblyLoader));
+            m_customCurveResolver = new CustomCurveResolver(animationClip, m_propertyResolver);
         }
 
-        public static AnimationClipConverter Process(AnimationClip clip)
+        public static AnimationClipConverter Process(AnimationClip clip, AssemblyLoader assemblyLoader = null)
         {
-            var converter = new AnimationClipConverter(clip);
+            var converter = new AnimationClipConverter(clip, assemblyLoader);
             converter.ProcessInner();
             return converter;
         }
@@ -447,16 +449,34 @@ namespace AnimeStudio
 
         private void AddScriptCurve(GenericBinding binding, string path, float time, float value)
         {
-// TODO:
-            FloatCurve curve = new FloatCurve(path, ScriptPropertyPrefix + binding.attribute, ClassIDType.MonoBehaviour, binding.script.Cast<MonoScript>());
+            var script = binding.script.Cast<MonoScript>();
+            script.TryGet(out var monoScript);
+            FloatCurve curve = new FloatCurve(path, GetScriptAttributeName(m_propertyResolver, monoScript, binding.attribute), ClassIDType.MonoBehaviour, script);
             AddFloatKeyframe(curve, time, value);
         }
 
         private void AddEngineCurve(GenericBinding binding, string path, float time, float value)
         {
-// TODO:
-            FloatCurve curve = new FloatCurve(path, TypeTreePropertyPrefix + binding.attribute, binding.typeID, new PPtr<MonoScript>(0, 0, null));
+            FloatCurve curve = new FloatCurve(path, GetEngineAttributeName(m_propertyResolver, binding.typeID, binding.attribute), binding.typeID, new PPtr<MonoScript>(0, 0, null));
             AddFloatKeyframe(curve, time, value);
+        }
+
+        /// <summary>
+        /// Serialized field path of a script curve, matched by CRC32 against the script's type tree
+        /// (serialized type tree, else dummy-DLL type definition); "script_&lt;crc&gt;" when nothing matches.
+        /// </summary>
+        public static string GetScriptAttributeName(CurvePropertyResolver resolver, MonoScript script, uint attribute)
+        {
+            return resolver?.ResolveScriptProperty(script, attribute) ?? ScriptPropertyPrefix + attribute;
+        }
+
+        /// <summary>
+        /// Property path of an engine class curve, matched by CRC32 against the class type tree;
+        /// "typetree_&lt;crc&gt;" when nothing matches.
+        /// </summary>
+        public static string GetEngineAttributeName(CurvePropertyResolver resolver, ClassIDType typeID, uint attribute)
+        {
+            return resolver?.ResolveClassProperty((int)typeID, attribute) ?? TypeTreePropertyPrefix + attribute;
         }
 
         private void AddAnimatorMuscleCurve(GenericBinding binding, float time, float value)

@@ -17,6 +17,7 @@ static class Program
         TestEndfieldPartialConstantBufferMetadata();
         TestShaderRecoveryContract();
         TestSpirvHlslEmitter();
+        CurvePropertyResolverTests.Run();
         Console.WriteLine("Shader boundary synthetic tests passed.");
         return 0;
     }

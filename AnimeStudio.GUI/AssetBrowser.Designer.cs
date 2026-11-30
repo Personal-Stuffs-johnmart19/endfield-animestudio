@@ -364,7 +364,6 @@ namespace AnimeStudio.GUI
             Padding = new Padding(20, 15, 20, 20);
             StartPosition = FormStartPosition.CenterScreen;
             Text = "Asset Browser";
-            FormClosing += AssetBrowser_FormClosing;
             tableLayoutPanel2.ResumeLayout(false);
             ((System.ComponentModel.ISupportInitialize)assetDataGridView).EndInit();
             tableLayoutPanel1.ResumeLayout(false);
