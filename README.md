@@ -65,7 +65,7 @@ Current prebuilt libraries :
 | --- | --- | --- | --- |
 | `AnimeStudio.HLSLDecompiler.dll` | 3Dmigoto 1.4.10 (`b52b130`) | CI run 46507977187 | `89b2234ae0a0038eb10d4cd756245cfc4d09636ba6ce6716c0f3babc5e284828` |
 | `AnimeStudio.Ooz.dll` | zao/ooz `ff5aeb9` (decompressor sources unchanged since `0f04232`) | CI run 46507977187 | `d28270d09edef9451d45296735c201c9c45cea889c0e815337d400f086d203a0` |
-| `AnimeStudio.ACL.DB.dll` | ACL 2.1.99 development snapshot | CI run 46507977187 | `9252544b7425e7dae51012bee17d5255a144eecc0cbf753275229bc65f680aec` |
+| `AnimeStudio.ACL.DB.dll` | ACL 2.1.99 development snapshot | CI run 46519431038 | `dd001ffcb01b768b90dde84a6611147e22fe87b645ca9d8950ee3a37a8124cd6` |
 | `AnimeStudio.ACL.MHY.dll` | ACL 1.x fork for miHoYo clips | CI run 46507977187 | `db3d05aeade435d6297595ed449f7b8a5bfb40292156bd4730afe6c60c012540` |
 | `AnimeStudio.ACL.SR.dll` | ACL 1.x fork for Star Rail clips | CI run 46507977187 | `a55c5cdd18b4573302725fe5c42adf787f165105e7f877bf3e5e9f4870f0a9b7` |
 | `AnimeStudio.ACL.ZZZ.dll` | ACL 2.0.99 development snapshot | CI run 46507977187 | `2b22af08d700c1f8323c93862cf4df699074dc09a8be7b1ce1096171a891b2f3` |

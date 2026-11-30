@@ -193,7 +193,7 @@ static class EndfieldAclClipTests
             return;
         }
 
-        int clips = 0, curves = 0;
+        int clips = 0, curves = 0, mismatched = 0;
         double worst = 0;
         foreach (var path in Directory.EnumerateFiles(directory, "*.json"))
         {
@@ -239,6 +239,19 @@ static class EndfieldAclClipTests
             var values = clip.BuildFrames(transformValues, transformSamples, floatValues, floatSamples,
                 EndfieldACLClip.ReadSampleRate(clip.TransformTracks), out _);
 
+            if (transformSamples != floatSamples)
+            {
+                // Regression: the combined entry point used to write past its output when the
+                // scalar blob was shorter than the transform blob (the CI DLL from run 46519431038 sizes for both).
+                var combined = clip.TransformTracks.Concat(new byte[(16 - clip.TransformTracks.Length % 16) % 16]).Concat(clip.FloatTracks).ToArray();
+                DBACL.DecompressTracks(combined, new byte[64], out var combinedValues, out var combinedTimes);
+                var frames = Math.Max(transformSamples, floatSamples);
+                Expect(combinedTimes.Length == frames
+                    && combinedValues.Length == frames * (buffer.OutputTrackCount * EndfieldACLClip.TransformStride + buffer.FloatCurveCount),
+                    $"{Path.GetFileName(path)}: combined decode sized {combinedValues.Length} values in {combinedTimes.Length} frames");
+                mismatched++;
+            }
+
             // The value-array delta records each curve's value at the start of the clip.
             for (var i = 0; i < delta.Count; i++)
             {
@@ -259,7 +272,7 @@ static class EndfieldAclClipTests
         }
         Expect(clips > 0, $"no Endfield ACL clips found in {directory}");
         Expect(worst < 1e-4, $"first decoded frame differs from m_ValueArrayDelta by {worst}");
-        Console.WriteLine($"Endfield ACL real-sample check: {clips} clips, {curves} curves, worst first-frame error {worst:G3}.");
+        Console.WriteLine($"Endfield ACL real-sample check: {clips} clips ({mismatched} with unequal blob lengths), {curves} curves, worst first-frame error {worst:G3}.");
     }
 
     private static void ExpectInvalid(Action action, string name)
