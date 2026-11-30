@@ -32,7 +32,7 @@ namespace AnimeStudio.CLI
         {
             try
             {
-                if (o.FallbackCabMap != null &&
+                if (o.FallbackCabMap is { Length: > 0 } &&
                     (!o.MapOp.HasFlag(MapOpType.CABMap) || !o.MapOp.HasFlag(MapOpType.Load)))
                     throw new ArgumentException("--fallback_cab_map requires --map_op CABMap,Load.");
                 var game = GameManager.GetGame(o.GameName);
@@ -434,8 +434,11 @@ namespace AnimeStudio.CLI
                 {
                     if (!AssetsHelper.LoadCABMapInternal(o.MapName))
                         throw new InvalidDataException($"Primary CABMap {o.MapName} could not be loaded.");
-                    if (o.FallbackCabMap != null && !AssetsHelper.LoadCABMapFallback(o.FallbackCabMap.FullName))
-                        throw new InvalidDataException($"Fallback CABMap {o.FallbackCabMap.FullName} could not be loaded.");
+                    foreach (var fallback in o.FallbackCabMap ?? [])
+                    {
+                        if (!AssetsHelper.LoadCABMapFallback(fallback.FullName))
+                            throw new InvalidDataException($"Fallback CABMap {fallback.FullName} could not be loaded.");
+                    }
                     assetsManager.ResolveDependencies = true;
                 }
                 else

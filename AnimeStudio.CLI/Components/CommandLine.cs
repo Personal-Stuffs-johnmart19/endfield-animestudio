@@ -106,7 +106,7 @@ namespace AnimeStudio.CLI
         public DirectoryInfo DocumentStoreRoot { get; set; }
         public FileInfo SpriteImages { get; set; }
         public DirectoryInfo CabMapDir { get; set; }
-        public FileInfo FallbackCabMap { get; set; }
+        public FileInfo[] FallbackCabMap { get; set; }
         public FileInfo[] DependencyFiles { get; set; }
         public FileInfo SkipSourcesFile { get; set; }
         public bool AllowPartialJson { get; set; }
@@ -148,7 +148,7 @@ namespace AnimeStudio.CLI
         public readonly Option<DirectoryInfo> DocumentStoreRoot;
         public readonly Option<FileInfo> SpriteImages;
         public readonly Option<DirectoryInfo> CabMapDir;
-        public readonly Option<FileInfo> FallbackCabMap;
+        public readonly Option<FileInfo[]> FallbackCabMap;
         public readonly Option<FileInfo[]> DependencyFiles;
         public readonly Option<FileInfo> SkipSourcesFile;
         public readonly Option<bool> AllowPartialJson;
@@ -278,9 +278,10 @@ namespace AnimeStudio.CLI
             {
                 Description = "Folder that holds CABMap *.bin files. Defaults to ./Maps under the working directory.",
             };
-            FallbackCabMap = new Option<FileInfo>("--fallback_cab_map")
+            FallbackCabMap = new Option<FileInfo[]>("--fallback_cab_map")
             {
-                Description = "CABMap used only for CAB names absent from the primary map; retains each map's source root.",
+                AllowMultipleArgumentsPerToken = true,
+                Description = "CABMaps used only for CAB names absent from the primary map and earlier fallbacks, in order; each keeps its source root. Repeatable, e.g. InitBundle and Persistent maps for Endfield.",
             };
             DependencyFiles = new Option<FileInfo[]>("--dependency_files")
             {
