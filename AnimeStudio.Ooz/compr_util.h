@@ -56,7 +56,7 @@ struct Bitwriter32 {
   void Push32() {
     if (bitpos >= 32) {
       if (Direction > 0)
-        *(uint32*)ptr = bits, ptr += 4;
+        *(uint32*)ptr = static_cast<uint32>(bits), ptr += 4;  // flush the low 32 bits of the accumulator
       else
         *(uint32*)(ptr -= 4) = _byteswap_ulong((uint32)bits);
       bits >>= 32, bitpos -= 32;

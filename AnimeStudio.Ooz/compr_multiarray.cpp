@@ -36,7 +36,7 @@ static void SubtractHisto(HistoU8 *dst, const HistoU8 &a, const HistoU8 &b) {
 static void MakeHistoBitProfile(const HistoU8 &h, int histo_sum, BitProfile *histo_bits) {
   int factor = 0x40000000u / histo_sum;
   for (size_t i = 0; i != 256; i++)
-    histo_bits->bits[i] = std::min(kMaxBitLength * 256u, kLog2LookupTable[factor * h.count[i] >> 17] >> 5);
+    histo_bits->bits[i] = static_cast<uint16>(std::min(kMaxBitLength * 256u, kLog2LookupTable[factor * h.count[i] >> 17] >> 5));
 }
 
 static uint GetApproxHistoBitsFrac(const HistoU8 &h, int histo_sum) {
@@ -157,8 +157,8 @@ static void EncodeAdvMultiArray_BuildTable(uint64 *break_mask, uint8 *best_index
                                 uint16 *interval_scores, const uint16 *bits_for_sym,
                                 int /*num_intervals_unused*/, int num_u16,
                                 int prev_score_int, int cost_plus_4096_in) {
-  simde__m128i cost_plus_4096 = simde_mm_set1_epi16(cost_plus_4096_in);
-  simde__m128i prev_score = simde_mm_set1_epi16(prev_score_int), best_score;
+  simde__m128i cost_plus_4096 = simde_mm_set1_epi16(static_cast<int16_t>(cost_plus_4096_in));
+  simde__m128i prev_score = simde_mm_set1_epi16(static_cast<int16_t>(prev_score_int)), best_score;
 
   if (num_u16 > 8) {
     while (ptr_cur < ptr_end) {
@@ -183,7 +183,7 @@ static void EncodeAdvMultiArray_BuildTable(uint64 *break_mask, uint8 *best_index
       for (i = 0; (mask = simde_mm_movemask_epi8(simde_mm_cmpeq_epi16(LOAD__m128i(&interval_scores[i]), best_score))) == 0; i += 8) {}
       int best_index = (int)i + (BSF(mask) >> 1);
       *break_mask++ = bits;
-      *best_index_ptr++ = best_index;
+      *best_index_ptr++ = static_cast<uint8>(best_index);
       prev_score = best_score;
     }
   } else {
@@ -199,7 +199,7 @@ static void EncodeAdvMultiArray_BuildTable(uint64 *break_mask, uint8 *best_index
       best_score = simde_mm_min_epi16(best_score, simde_mm_shufflelo_epi16(simde_mm_shufflehi_epi16(best_score, 0xb1), 0xb1));
       int best_index = BSF(simde_mm_movemask_epi8(simde_mm_cmpeq_epi16(scores, best_score))) >> 1;
       *break_mask++ = bits;
-      *best_index_ptr++ = best_index;
+      *best_index_ptr++ = static_cast<uint8>(best_index);
       prev_score = best_score;
     }
   }
@@ -461,7 +461,7 @@ static int EncodeAdvMultiArray(uint8 *dst_in, uint8 *dst_end_in,
         interval_scores[j] = 14 * 256;
 
       *break_mask = 0;
-      *arr_best_index_ptr = best_index;
+      *arr_best_index_ptr = static_cast<uint8>(best_index);
 
       EncodeAdvMultiArray_BuildTable(break_mask + 1, arr_best_index_ptr + 1, range_ptr + 1,
                                  range_ptr_end,
@@ -619,12 +619,12 @@ static int EncodeAdvMultiArray(uint8 *dst_in, uint8 *dst_end_in,
   for (int arri = 0; arri != array_count; arri++) {
     for (const auto &pr : picked_ranges[arri]) {
       int interval_index = ranks[pr.best_histo] + 1;
-      arr_interval_indexes.push_back(interval_index);
+      arr_interval_indexes.push_back(static_cast<uint8>(interval_index));  // histogram index < 64
       int interval_lenlog2 = BSR(pr.char_count);
-      arr_interval_lenlog2.push_back(interval_lenlog2);
+      arr_interval_lenlog2.push_back(static_cast<uint8>(interval_lenlog2));  // log2 of an int count
       total_lenlog2_bits += interval_lenlog2;
       max_interval_lenlog2 = std::max(max_interval_lenlog2, interval_lenlog2);
-      array_indexes_combined.push_back(interval_index + interval_lenlog2 * 16);
+      array_indexes_combined.push_back(static_cast<uint8>(interval_index + interval_lenlog2 * 16));
     }
     arr_interval_indexes.push_back(0);
     array_indexes_combined.push_back(0);
@@ -702,7 +702,7 @@ static int EncodeAdvMultiArray(uint8 *dst_in, uint8 *dst_end_in,
     return -1;
 
   size_t rv = dst - temp_output.data() + all_bytes;
-  if (rv > dst_end_in - dst_in)
+  if (rv > static_cast<size_t>(dst_end_in - dst_in))
     return -1;
 
   *cost_ptr = cost_total;
@@ -729,7 +729,7 @@ static int EncodeSimpleMultiArray(uint8 *dst, uint8 *dst_end,
     cost += tmp_cost;
   }
   *cost_ptr = cost;
-  return dst - dst_org;
+  return CheckedI32(dst - dst_org);
 }
 
 int EncodeMultiArray(uint8 *dst, uint8 *dst_end, const uint8 **array_data, int *array_lens, int array_count, int opts, float speed_tradeoff, int platforms, float *cost_ptr, int level) {
@@ -809,7 +809,7 @@ static int EncodeMultiArray_Short(uint8 *dst, uint8 *dst_end, const uint8 *src, 
   int finetune_size = 64;
   uint size_l = best_split, size_r = src_size - best_split;
   do {
-    while (size_r >= 2 * finetune_size) {
+    while (size_r >= static_cast<uint>(2 * finetune_size)) {
       const uint8 *p = &src[size_l];
       if (GetBetterHisto(p, finetune_size, best_histo[0], size_l, best_histo[1], size_r) > 0)
         break;
@@ -817,7 +817,7 @@ static int EncodeMultiArray_Short(uint8 *dst, uint8 *dst_end, const uint8 *src, 
       MoveBytesBetweenHistos(p, finetune_size, &best_histo[1], &best_histo[0]);
     }
 
-    while (size_l >= 2 * finetune_size) {
+    while (size_l >= static_cast<uint>(2 * finetune_size)) {
       const uint8 *p = &src[size_l - finetune_size];
       if (GetBetterHisto(p, finetune_size, best_histo[1], size_r, best_histo[0], size_l) > 0)
         break;
@@ -845,7 +845,7 @@ static int EncodeMultiArray_Short(uint8 *dst, uint8 *dst_end, const uint8 *src, 
     int n2 = EncodeArrayU8CompactHeader(tmp_dst, &temp[src_size], src + sizes[0], sizes[1], opts, speed_tradeoff, platforms, &cost2, level, 0);
     if (n2 >= 0) {
       float cost = cost1 + cost2 + 6;
-      int total_bytes = tmp_dst + n2 - temp;
+      int total_bytes = CheckedI32(tmp_dst + n2 - temp);
       if (cost < max_allowed_cost && total_bytes <= dst_end - dst) {
         result = total_bytes;
         *cost_ptr = cost;
@@ -1110,7 +1110,7 @@ static int EncodeMultiArray_Long(uint8 *dst, uint8 *dst_end, const uint8 *src, i
     uint8 *tmp_end = tmp_start + src_size;
     uint8 *tmp = tmp_start;
 
-    *tmp++ = j;
+    *tmp++ = static_cast<uint8>(j);
     float cost = 6;
     for (int i = 0; i < num_blks; i++) {
       if (chunk_size[i]) {
@@ -1124,7 +1124,7 @@ static int EncodeMultiArray_Long(uint8 *dst, uint8 *dst_end, const uint8 *src, i
     }
     if (cost < max_allowed_cost && tmp - tmp_start <= dst_end - dst) {
       *cost_ptr = cost;
-      retval = tmp - tmp_start;
+      retval = CheckedI32(tmp - tmp_start);
       memcpy(dst, tmp_start, retval);
     }
 getout:

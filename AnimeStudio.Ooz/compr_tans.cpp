@@ -89,7 +89,7 @@ static void Tans_EncodeTable(BitWriter64<1> *bits_in, int L_bits, uint *lookup, 
       }
     }
 
-    int num_symrange = EncodeSymRange(sr_rice, sr_bits, sr_bitcount, used_syms, ranges, range_cur - ranges);
+    int num_symrange = EncodeSymRange(sr_rice, sr_bits, sr_bitcount, used_syms, ranges, CheckedI32(range_cur - ranges));
     bits.WriteNoFlush((used_syms - 1) + (Q << 8), 11);
 
     BitWriter64<1> bitst = bits;
@@ -98,7 +98,7 @@ static void Tans_EncodeTable(BitWriter64<1> *bits_in, int L_bits, uint *lookup, 
     for (int i = 0; i < arr_x_count; i++) {
       uint x = arr_x[i] + (1 << Q);
       int nb = BSR(x >> Q);
-      arr_w[i] = nb;
+      arr_w[i] = static_cast<uint8>(nb);
       arr_x[i] = x & ((1 << (Q + nb)) - 1);
     }
 
@@ -276,22 +276,22 @@ static void Tans_InitTable(TansEntry *te, uint16 *te_data, uint *weights, int we
     uint w = weights[i];
     if (w) {
       if (w == 1) {
-        te->bits = L_bits;
-        te->thres = 2 * L;
+        te->bits = static_cast<uint8>(L_bits);
+        te->thres = static_cast<uint16>(2 * L);
         te->next_state = ones_ptr - 1;
-        *ones_ptr = L + (ones_ptr - te_data);
+        *ones_ptr = static_cast<uint16>(L + (ones_ptr - te_data));
         ones_ptr++;
       } else {
         int nb = BSR(w - 1) + 1;
-        te->bits = L_bits - nb;
-        te->thres = 2 * w << (L_bits - nb);
+        te->bits = static_cast<uint8>(L_bits - nb);
+        te->thres = static_cast<uint16>(2 * w << (L_bits - nb));
         uint16 *other_ptr = te_data + weights_sum;
         te->next_state = other_ptr - w;
         for (int j = 0; j < 4; j++) {
           int p = pointers[j];
           int Y = (w + ((weights_sum - j - 1) & 3)) >> 2;
           while (Y--)
-            *other_ptr++ = p++ + L;
+            *other_ptr++ = static_cast<uint16>(p++ + L);
           pointers[j] = p;
         }
         weights_sum += w;
@@ -465,7 +465,7 @@ int EncodeArrayU8_tANS(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_siz
 
   float cost = GetTime_tANS(platforms, src_size - 5, used_symbols, 1 << L_bits) * speed_tradeoff + 5;
 
-  int cost_left = (*cost_ptr - cost);
+  int cost_left = static_cast<int>(*cost_ptr - cost);
   if (cost_left < 4)
     return -1;
   memset(&weights[weights_size], 0, sizeof(uint) * (256 - weights_size));
@@ -474,7 +474,7 @@ int EncodeArrayU8_tANS(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_siz
   BitWriter64<1> bits(table);
   bits.WriteNoFlush(L_bits - 8, 3);
   Tans_EncodeTable(&bits, L_bits, weights, weights_size, used_symbols);
-  int table_size = bits.GetFinalPtr() - table;
+  int table_size = CheckedI32(bits.GetFinalPtr() - table);
 
   // Perform an inexact computation of the optimal value we may achieve to
   // see if we can fit within the limit.
@@ -506,5 +506,5 @@ int EncodeArrayU8_tANS(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_siz
   *cost_ptr = cost + total_size;
 
   memcpy(dst, table, table_size);
-  return Tans_EncodeBytes(dst + table_size, dst_end, te, src, src_size, L_bits, forward_bits, backward_bits) - dst;
+  return CheckedI32(Tans_EncodeBytes(dst + table_size, dst_end, te, src, src_size, L_bits, forward_bits, backward_bits) - dst);
 }

@@ -301,7 +301,7 @@ static uint32 __forceinline LznaRead1Bit(LznaBitReader *tab, LznaBitModel *model
     return 1;
   } else {
     tab->bits_a = (tab->bits_a & (magn - 1)) + q;
-    *model = *model + ((magn - *model) >> shift);
+    *model = static_cast<LznaBitModel>(*model + ((magn - *model) >> shift));
     LznaRenormalize(tab);
     return 0;
   }
@@ -468,7 +468,7 @@ int LZNA_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
                        LznaState *lut) {
   LznaBitReader tab;
   uint32 x;
-  uint32 dst_offs = dst - dst_start;
+  uint32 dst_offs = CheckedU32(dst - dst_start);
   uint32 match_val;
   uint32 state;
   uint32 length;
@@ -489,7 +489,7 @@ int LZNA_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
       x = LznaReadNibble(&tab, &model->upper[0]);
       x = (x << 4) + LznaReadNibble(&tab, (x != 0) ? &model->nomatch[x] : &model->lower[0]);
     }
-    *dst++ = x;
+    *dst++ = static_cast<byte>(x);
     dst_offs += 1;
   }
   while (dst < dst_end) {
@@ -499,7 +499,7 @@ int LZNA_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
       x = LznaReadNibble(&tab, &lut->type[(dst_offs & 7) + 8 * state]);
       if (x == 0) {
         // Copy 1 byte from most recent distance
-        *dst++ = match_val;
+        *dst++ = static_cast<byte>(match_val);
         dst_offs += 1;
         state = (state >= 7) ? 11 : 9;
       } else if (x < 4) {
@@ -584,7 +584,7 @@ int LZNA_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
       LznaLiteralModel *model = &lut->literal[dst_offs & 3];
       x = LznaReadNibble(&tab, &model->upper[match_val >> 4]);
       x = (x << 4) + LznaReadNibble(&tab, ((match_val >> 4) != x) ? &model->nomatch[x] : &model->lower[match_val & 0xF]);
-      *dst++ = x;
+      *dst++ = static_cast<byte>(x);
       dst_offs += 1;
       state = next_state_lit[state];
     }
@@ -595,5 +595,5 @@ int LZNA_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
 
   *(uint64*)dst = (uint32)tab.bits_a | (tab.bits_b << 32);
 
-  return (byte*)tab.src - src_in;
+  return CheckedI32((byte*)tab.src - src_in);
 }

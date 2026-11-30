@@ -357,9 +357,9 @@ static int Kraken_EncodeLzArrays(float *cost_ptr, int *chunk_type_ptr, Krak::Sta
   int extra_size = 0;
   assert((lzcoder->encode_flags & 1) == 0);
 
-  int num_lits = kl->lits - kl->lits_start;
+  int num_lits = CheckedI32(kl->lits - kl->lits_start);
   float lit_cost = kInvalidCost;
-  float memcpy_cost = num_lits + 3;
+  float memcpy_cost = static_cast<float>(num_lits + 3);
   if (num_lits < 32 || level <= -4) {
     *chunk_type_ptr = 1;
     int n = EncodeArrayU8_Memcpy(dst, dst_end, kl->lits_start, num_lits);
@@ -384,7 +384,7 @@ static int Kraken_EncodeLzArrays(float *cost_ptr, int *chunk_type_ptr, Krak::Sta
     int lit_n = -1;
     bool skip_normal_lit = false;
     if (has_litsub) {
-      float litsub_extra_cost = CombineCostComponents1(lzcoder->platforms, num_lits,
+      float litsub_extra_cost = CombineCostComponents1(lzcoder->platforms, static_cast<float>(num_lits),
                                                        0.14399999f, 0.292f, 0.322f, 0.129f) * lzcoder->speed_tradeoff;
       bool skip_litsub = (level < 6) && (GetHistoCostApprox(lits_histo, num_lits) * 0.125f <= 
                                          GetHistoCostApprox(litsub_histo, num_lits) * 0.125f + litsub_extra_cost);
@@ -417,7 +417,7 @@ static int Kraken_EncodeLzArrays(float *cost_ptr, int *chunk_type_ptr, Krak::Sta
   }
 
   float token_cost = kInvalidCost;
-  int n = EncodeArrayU8(dst, dst_end, kl->tokens_start, kl->tokens - kl->tokens_start,
+  int n = EncodeArrayU8(dst, dst_end, kl->tokens_start, CheckedI32(kl->tokens - kl->tokens_start),
                         lzcoder->entropy_opts, lzcoder->speed_tradeoff, lzcoder->platforms,
                         &token_cost, level, stats ? &stats->token : NULL);
   if (n < 0)
@@ -426,7 +426,7 @@ static int Kraken_EncodeLzArrays(float *cost_ptr, int *chunk_type_ptr, Krak::Sta
 
   int offs_encode_type = 0;
   float offs_cost = kInvalidCost;
-  n = EncodeLzOffsets(dst, dst_end, kl->u8_offs_start, kl->u32_offs_start, kl->u8_offs - kl->u8_offs_start,
+  n = EncodeLzOffsets(dst, dst_end, kl->u8_offs_start, kl->u32_offs_start, CheckedI32(kl->u8_offs - kl->u8_offs_start),
                                 lzcoder->entropy_opts, lzcoder->speed_tradeoff, lzcoder->platforms,
                                 &offs_cost, 8, (lzcoder->encode_flags & 4), &offs_encode_type, level,
                                 stats ? &stats->offs : NULL, stats ? &stats->offs_lo : NULL);
@@ -438,16 +438,16 @@ static int Kraken_EncodeLzArrays(float *cost_ptr, int *chunk_type_ptr, Krak::Sta
 
 
   float lrl8_cost = kInvalidCost;
-  n = EncodeArrayU8(dst, dst_end, kl->lrl8_start, kl->lrl8 - kl->lrl8_start,
+  n = EncodeArrayU8(dst, dst_end, kl->lrl8_start, CheckedI32(kl->lrl8 - kl->lrl8_start),
                     lzcoder->entropy_opts, lzcoder->speed_tradeoff, lzcoder->platforms,
                     &lrl8_cost, level, stats ? &stats->matchlen : NULL);
   if (n < 0)
     return src_len;
   dst += n;
 
-  int lrl_num = kl->lrl8 - kl->lrl8_start;
-  int offs_num = kl->u8_offs - kl->u8_offs_start;
-  int tok_num = kl->tokens - kl->tokens_start;
+  int lrl_num = CheckedI32(kl->lrl8 - kl->lrl8_start);
+  int offs_num = CheckedI32(kl->u8_offs - kl->u8_offs_start);
+  int tok_num = CheckedI32(kl->tokens - kl->tokens_start);
   int required = std::max(lrl_num, offs_num) + lrl_num + num_lits + 4 * lrl_num + 6 * offs_num + tok_num + 16;
   required = std::max(std::max(required, 2 * num_lits), num_lits + 2 * tok_num) + 0xd000;
   int scratch_available = std::min(3 * src_len + 32 + 0xd000, 0x6C000);
@@ -457,7 +457,7 @@ static int Kraken_EncodeLzArrays(float *cost_ptr, int *chunk_type_ptr, Krak::Sta
   }
 
   n = WriteLzOffsetBits(dst, dst_end, kl->u8_offs_start, kl->u32_offs_start, offs_num, offs_encode_type,
-                                   kl->len32_start, kl->len32 - kl->len32_start,
+                                   kl->len32_start, CheckedI32(kl->len32 - kl->len32_start),
                                    flag_ignore_u32_length, extra_size);
   if (n < 0)
     return src_len;
@@ -469,9 +469,9 @@ static int Kraken_EncodeLzArrays(float *cost_ptr, int *chunk_type_ptr, Krak::Sta
   float bits_cost = GetTime_KrakenWriteBits(lzcoder->platforms, src_len, tok_num, lrl_num) * 
       lzcoder->speed_tradeoff + (initial_bytes + flag_ignore_u32_length + n);
   float cost = token_cost + lit_cost + offs_cost + lrl8_cost + bits_cost;
-  *cost_ptr = GetTime_KrakenLengths(lzcoder->platforms, lrl_num, kl->len32 - kl->len32_start) * 
-      lzcoder->speed_tradeoff + cost;
-  return dst - dst_org;
+  *cost_ptr = static_cast<float>(GetTime_KrakenLengths(lzcoder->platforms, lrl_num, CheckedI32(kl->len32 - kl->len32_start)) * 
+      lzcoder->speed_tradeoff + cost);
+  return CheckedI32(dst - dst_org);
 }
 
 static void KrakEncLz_Init(KrakEncLz *kl, LzTemp *lztemp, int src_len, const uint8 *src_base, int encode_flags) {
@@ -508,7 +508,7 @@ static inline int KrakEnk_WriteMatchLen(KrakEncLz &kl, int ml) {
       *kl.lrl8++ = 255;
       *kl.len32++ = ml - 255 - 17;
     } else {
-      *kl.lrl8++ = ml - 17;
+      *kl.lrl8++ = static_cast<uint8>(ml - 17);
     }
   }
   return ml_token << 2;
@@ -565,13 +565,13 @@ static inline int KrakEnc_WriteLits(KrakEncLz &kl, const uint8 *p, size_t len) {
 
 static inline void KrakEnc_WriteFarOffs(KrakEncLz &kl, uint32 offs) {
   int bsr = BSR(offs - 8322816);
-  *kl.u8_offs++ = bsr | 0xf0;
+  *kl.u8_offs++ = static_cast<uint8>(bsr | 0xf0);
   *kl.u32_offs++ = offs;
 }
 
 static inline void KrakEnc_WriteNearOffs(KrakEncLz &kl, uint32 offs) {
   int bsr = BSR(offs + 248);
-  *kl.u8_offs++ = ((offs - 8) & 0xF) | 16 * (bsr - 8);
+  *kl.u8_offs++ = static_cast<uint8>(((offs - 8) & 0xF) | 16 * (bsr - 8));
   *kl.u32_offs++ = offs;
 }
 
@@ -607,7 +607,7 @@ static inline void KrakEnc_AddToken(KrakEncLz &kl, KrakenRecentOffs &recent, con
       kl.recent0 = v;
     }
   }
-  *kl.tokens++ = token;
+  *kl.tokens++ = static_cast<uint8>(token);
 }
 
 template<bool DoSubtract>
@@ -673,7 +673,8 @@ int KrakenCompressVeryfast(LzCoder *coder, LzTemp *lztemp, MatchLenStorage * /*m
     uint32 u32_at_cur = *(uint32*)src_cur;
 
     uint32 hashval = *hash;
-    *hash = src_cur - src_base;
+    // Hash slots keep the low bits of the position (16-bit tables wrap by design).
+    *hash = static_cast<typename Hasher::ElemType>(src_cur - src_base);
     
     int offs, offs_or_recent;
     const uint8 *matchstart;
@@ -693,7 +694,7 @@ int KrakenCompressVeryfast(LzCoder *coder, LzTemp *lztemp, MatchLenStorage * /*m
       offs = last_offs;
       offs_or_recent = 0;
       matchstart = src_cur;
-      hash_ptr[(size_t)(*(uint64*)src_cur * hashmult >> hashshift)] = src_cur - src_base;
+      hash_ptr[(size_t)(*(uint64*)src_cur * hashmult >> hashshift)] = static_cast<typename Hasher::ElemType>(src_cur - src_base);
       src_cur += 3;
     } else {
       offs_or_recent = (typename Hasher::ElemType)(src_cur - src_base - hashval);
@@ -709,7 +710,7 @@ no_match:
         if (Level >= -2)
           skip++;
         else
-          skip = std::min<int>(skip + ((src_cur - litstart) >> 1), 296);
+          skip = std::min<int>(CheckedI32(skip + ((src_cur - litstart) >> 1)), 296);
         src_cur = src_cur_next;
         continue;
       }
@@ -734,7 +735,7 @@ no_match:
 
     assert(matchstart >= litstart);
 
-    int ml = src_cur - matchstart;
+    int ml = CheckedI32(src_cur - matchstart);
 
     KrakEnc_AddToken<DoRecent, DoSubtract>(kl, recent, litstart, matchstart - litstart, ml, offs_or_recent);
 
@@ -746,7 +747,7 @@ no_match:
 
     if (Level >= 0) {
       for (int i = 1; i < ml; i *= 2)
-        hash_ptr[(size_t)(*(uint64*)(i + matchstart) * hashmult >> hashshift)] = i + matchstart - src_base;
+        hash_ptr[(size_t)(*(uint64*)(i + matchstart) * hashmult >> hashshift)] = static_cast<typename Hasher::ElemType>(i + matchstart - src_base);
     }
     skip = 1 << SkipFactor;
   }
@@ -932,13 +933,13 @@ static LengthAndOffset KrakenGetLzMatch(const LengthAndOffset *matches, KrakenRe
     uint best_m_ml = 0, best_m_offs = 0;
     for (size_t i = 0; i != 4; i++) {
       uint cand_ml = matches[i].length;
-      if (cand_ml < min_match_len)
+      if (cand_ml < static_cast<uint>(min_match_len))
         break;
-      if (cand_ml > src_end - src && (cand_ml = src_end - src) < min_match_len)
+      if (cand_ml > src_end - src && (cand_ml = CheckedU32(src_end - src)) < static_cast<uint>(min_match_len))
         break;
 
       uint offs = matches[i].offset;
-      if (offs >= max_match_offset)
+      if (offs >= static_cast<uint>(max_match_offset))
         continue;
       // Since decoder copies in 64-bit chunks we cannot support copies
       // that are longer than the offset, if offset is less than 8.
@@ -950,7 +951,7 @@ static LengthAndOffset KrakenGetLzMatch(const LengthAndOffset *matches, KrakenRe
         if (offs > src - window_base)
           continue;
         cand_ml = GetMatchlengthQMin3(src, offs, src_end, m32);
-        if (cand_ml < min_match_len)
+        if (cand_ml < static_cast<uint>(min_match_len))
           continue;
       }
       if (KrakIsMatchLongEnough(cand_ml, offs) && IsMatchBetter(cand_ml, offs, best_m_ml, best_m_offs)) {
@@ -1127,7 +1128,7 @@ int KrakenOptimal(LzCoder *lzcoder, LzTemp *lztemp,
   LengthAndOffset *lao = (LengthAndOffset *)lztemp->allmatch_scratch.Allocate(sizeof(LengthAndOffset) * 4 * src_size);
 
   const uint8 *window_base = mls->window_base;
-  ExtractLaoFromMls(mls, src_ptr - window_base, src_size, lao, 4);
+  ExtractLaoFromMls(mls, CheckedI32(src_ptr - window_base), src_size, lao, 4);
 
   Krak::TokenArray lz_token_array;
   lz_token_array.capacity = src_size / 2 + 8;
@@ -1279,7 +1280,7 @@ int KrakenOptimal(LzCoder *lzcoder, LzTemp *lztemp,
             int curbits = S[pos].best_bit_count;
             if (curbits != INT_MAX) {
               int prevbits = S[prev_offset].best_bit_count + lit_bits_since_prev;
-              if (curbits < prevbits + Krak::BitsForLitlen(cost_model, pos - prev_offset)) {
+              if (static_cast<uint>(curbits) < prevbits + Krak::BitsForLitlen(cost_model, pos - prev_offset)) {
                 prev_offset = pos;
                 lit_bits_since_prev = 0;
                 if (pos >= max_offset) {
@@ -1322,10 +1323,10 @@ int KrakenOptimal(LzCoder *lzcoder, LzTemp *lztemp,
         for (int lao_index = 0; lao_index < 4; lao_index++) {
           uint lao_ml = lao[4 * pos + lao_index].length;
           uint lao_offs = lao[4 * pos + lao_index].offset;
-          if (lao_ml < min_match_length)
+          if (lao_ml < static_cast<uint>(min_match_length))
             break;
-          lao_ml = std::min<uint>(lao_ml, src_end_safe - src_cur);
-          if (lao_offs >= dict_size)
+          lao_ml = std::min<uint>(lao_ml, CheckedU32(src_end_safe - src_cur));
+          if (lao_offs >= static_cast<uint>(dict_size))
             continue;
           if ((uint)lao_offs < 8) {
             // Expand the offset to at least 8 bytes long
@@ -1335,7 +1336,7 @@ int KrakenOptimal(LzCoder *lzcoder, LzTemp *lztemp,
             if (lao_offs > src_cur - window_base)
               continue;
             lao_ml = GetMatchlengthQMin4(src_cur, lao_offs, src_end_safe, u32_at_cur);
-            if (lao_ml < min_match_length)
+            if (lao_ml < static_cast<uint>(min_match_length))
               continue;
           }
           if (Krak::CheckMatchValidLength(lao_ml, lao_offs)) {

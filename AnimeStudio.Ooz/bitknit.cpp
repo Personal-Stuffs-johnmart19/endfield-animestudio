@@ -133,7 +133,7 @@ void BitknitLiteral_Adaptive(BitknitLiteral *model, uint32 sym) {
   for (i = 0; i < 300; i++) {
     sum += model->freq[i];
     model->freq[i] = 1;
-    model->a[i + 1] = model->a[i + 1] + ((sum - model->a[i + 1]) >> 1);
+    model->a[i + 1] = static_cast<uint16>(model->a[i + 1] + ((sum - model->a[i + 1]) >> 1));
   }
 
   for (i = 0, p = model->lookup; i < 300; i++) {
@@ -171,7 +171,7 @@ void BitknitDistanceLsb_Adaptive(BitknitDistanceLsb *model, uint32 sym) {
   for (i = 0; i < 40; i++) {
     sum += model->freq[i];
     model->freq[i] = 1;
-    model->a[i + 1] = model->a[i + 1] + ((sum - model->a[i + 1]) >> 1);
+    model->a[i + 1] = static_cast<uint16>(model->a[i + 1] + ((sum - model->a[i + 1]) >> 1));
   }
 
   for (i = 0, p = model->lookup; i < 40; i++) {
@@ -210,7 +210,7 @@ void BitknitDistanceBits_Adaptive(BitknitDistanceBits *model, uint32 sym) {
   for (i = 0; i < 21; i++) {
     sum += model->freq[i];
     model->freq[i] = 1;
-    model->a[i + 1] = model->a[i + 1] + ((sum - model->a[i + 1]) >> 1);
+    model->a[i + 1] = static_cast<uint16>(model->a[i + 1] + ((sum - model->a[i + 1]) >> 1));
   }
 
   for (i = 0, p = model->lookup; i < 21; i++) {
@@ -333,7 +333,7 @@ size_t Bitknit_Decode(const byte *src, const byte * /*src_end*/, byte *dst, byte
   bits2 = (1 << (n + 16)) | (a & ((1 << (n + 16)) - 1));
   
   if (dst == dst_start) {
-    *dst++ = bits;
+    *dst++ = static_cast<byte>(bits);
     bits >>= 8;
     RENORMALIZE();
   }
@@ -343,7 +343,7 @@ size_t Bitknit_Decode(const byte *src, const byte * /*src_end*/, byte *dst, byte
     RENORMALIZE();
 
     if (sym < 256) {
-      *dst = sym + dst[last_match_negative];
+      *dst = static_cast<byte>(sym + dst[last_match_negative]);
       dst++;
 
       if (dst + 4 >= dst_end)
@@ -353,7 +353,7 @@ size_t Bitknit_Decode(const byte *src, const byte * /*src_end*/, byte *dst, byte
       RENORMALIZE();
 
       if (sym < 256) {
-        *dst = sym + dst[last_match_negative];
+        *dst = static_cast<byte>(sym + dst[last_match_negative]);
         dst++;
         continue;
       }
@@ -404,7 +404,7 @@ size_t Bitknit_Decode(const byte *src, const byte * /*src_end*/, byte *dst, byte
   }
   *(uint32*)dst = (uint16)bits | bits2 << 16;
 
-  bk->last_match_dist = -last_match_negative;
+  bk->last_match_dist = CheckedU32(-last_match_negative);
   bk->recent_dist_mask = recent_dist_mask;
   return src - src_in;
 }

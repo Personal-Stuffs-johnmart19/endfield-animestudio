@@ -53,7 +53,7 @@ static uint8 *VarLenWriteSpill(uint8 *dst, unsigned int value, int A) {
   unsigned thres = 256 - shifted;
   while (value >= thres) {
     value -= thres;
-    *dst++ = value & (shifted - 1);
+    *dst++ = static_cast<uint8>(value & (shifted - 1));
     value >>= A;
   }
   *dst++ = (uint8)(value + shifted);
@@ -121,7 +121,7 @@ void MatchLenStorage_InsertMatches(MatchLenStorage *mls, int at_offset, LengthAn
   }
   cur_ptr = VarLenWriteLength(cur_ptr, 0, 1, 3);
 
-  mls->byte_buffer_use = cur_ptr - mls->byte_buffer.data();
+  mls->byte_buffer_use = CheckedI32(cur_ptr - mls->byte_buffer.data());
   /*  if (at_offset >= old_offs) {
       printf("Literal: %.*s\n", at_offset - old_offs, text + old_offs);
       old_offs = at_offset;
@@ -220,7 +220,7 @@ bool TrieFindOrInsert(TrieNodeBig **node_ptr, int cur_offs, uint8 symbol, int **
       return true;
     }
     if (children < 48) {
-      cur->symbol[symbol] = children + 1;
+      cur->symbol[symbol] = static_cast<uint8>(children + 1);
       cur->next[children] = -cur_offs;
       cur->hdr.num_children++;
       return false;
@@ -356,7 +356,7 @@ COPY_STUFF_X:
         }
 FINAL_STUFF:;
         src_ptr_match = (lut_value >= 0) ? src_in + nodes_arr[lut_value]->src_offs - 1 : src_in - lut_value - 1;
-        int final_offset = src_ptr_cur - src_ptr_match;
+        int final_offset = CheckedI32(src_ptr_cur - src_ptr_match);
         for (; cur_offs < src_size + 1; cur_offs += 1, src_ptr_cur += 1) {
           if (cur_offs >= src_offset_start + 1 && src_size - (cur_offs - 1) >= 2) {
             lao_arr->length = src_size - (cur_offs - 1);
@@ -424,7 +424,7 @@ AFTER_NODE_INSERTED:;
         num_lao++;
       }
 
-      lao_arr[num_lao].offset = src_ptr_cur - src_ptr_match;
+      lao_arr[num_lao].offset = CheckedI32(src_ptr_cur - src_ptr_match);
       lao_arr[num_lao].length = last_matchlen;
       num_lao++;
 
@@ -520,7 +520,7 @@ void FindMatchesHashBased(uint8 *src_base, int src_size, MatchLenStorage *mls, i
     uint32 *hashcur = cur1;
     simde__m128i hash_high = simde_mm_set1_epi32(cur_high);
     simde__m128i max_pos = simde_mm_set1_epi32(cur_pos - 1);
-    simde__m128i max_offset = simde_mm_set1_epi32(std::min<int>(src - src_base, 0x40000000));
+    simde__m128i max_offset = simde_mm_set1_epi32(std::min<int>(CheckedI32(src - src_base), 0x40000000));
     simde__m128i v, u, m0, m1, m2, m3;
 
     for (;;) {
@@ -649,9 +649,9 @@ void LRM_FillMerge(LRMEnt *dst, LRMEnt *src_a, LRMEnt *src_b, int lrm_hash_looku
   dst->hash_length = src_a->hash_length;
   dst->cur_hashmult = src_a->cur_hashmult;
   dst->lrm_base_ptr = dst->buf = src_a->buf;
-  dst->buf_size = src_b->buf - src_a->buf + src_b->buf_size;
+  dst->buf_size = CheckedI32(src_b->buf - src_a->buf + src_b->buf_size);
 
-  int position_increment = src_b->buf - src_a->buf;
+  int position_increment = CheckedI32(src_b->buf - src_a->buf);
 
   HashPos *a_data = src_a->arrhashpos.data(), *a_end = a_data + src_a->arrhashpos.size() - 1;
   HashPos *b_data = src_b->arrhashpos.data(), *b_end = b_data + src_b->arrhashpos.size() - 1;
@@ -790,7 +790,7 @@ void LRM_FreeCascade(LRMCascade *lrm) {
 }
 
 void LRM_CascadeGetSet(LRMCascade *lrm, LRMTable *result, uint8 *src_ptr) {
-  int nbytes = src_ptr - lrm->src_ptr;
+  int nbytes = CheckedI32(src_ptr - lrm->src_ptr);
   if (nbytes <= 0)
     return;
   nbytes = std::min(nbytes, lrm->src_size);
@@ -808,7 +808,7 @@ void LRM_CascadeGetSet(LRMCascade *lrm, LRMTable *result, uint8 *src_ptr) {
 }
 
 void LRM_GetRanges(LRMCascade *lrm, LRMTable *result, uint8 *src_cur, uint8 *src_end) {
-  int n = src_cur - lrm->src_ptr;
+  int n = CheckedI32(src_cur - lrm->src_ptr);
   if (n <= 0)
     return;
 
@@ -855,12 +855,12 @@ int CountMatchingCharacters(uint8 *src, uint8 *src_end, uint8 *match) {
   match += 8;
   while (src_end - src >= 4) {
     if (*(uint32*)src != *(uint32*)match)
-      return (src - src_org) + (BSF(*(uint32*)src ^ *(uint32*)match) >> 3);
+      return CheckedI32((src - src_org) + (BSF(*(uint32*)src ^ *(uint32*)match) >> 3));
     src += 4, match += 4;
   }
   while (src != src_end && *src == *match)
     src++, match++;
-  return src - src_org;
+  return CheckedI32(src - src_org);
 }
 
 int LRMTable_Lookup(LRMTable *lrmtable, uint32 hash, uint8 *src_ptr_start, uint8 *src_ptr_end, int *found_off_ptr, int intmax) {
@@ -882,7 +882,7 @@ int LRMTable_Lookup(LRMTable *lrmtable, uint32 hash, uint8 *src_ptr_start, uint8
           // oodle bug? why compare with offset here, it means we will ignore longer matches.
           if (cur_length >= length && src_ptr_start - match_ptr < offset) {
             length = cur_length;
-            offset = src_ptr_start - match_ptr;
+            offset = CheckedI32(src_ptr_start - match_ptr);
             assert(offset != 0);
             if (length >= 256)
               break;
@@ -906,7 +906,7 @@ int LRMScanner_ScanOnePos(LRMScanner *lrm, uint8 *src_ptr, uint8 *src_ptr_end, i
   if (src_ptr > lrm->src_ptr_end)
     return 0;
   if (src_ptr + 256 <= lrm->curr_match_end) {
-    match_length = lrm->curr_match_end - src_ptr;
+    match_length = CheckedI32(lrm->curr_match_end - src_ptr);
     *found_off_ptr = lrm->curr_match_off;
     assert(*found_off_ptr);
   } else {

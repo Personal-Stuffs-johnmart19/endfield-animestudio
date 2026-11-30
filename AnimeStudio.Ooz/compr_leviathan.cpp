@@ -489,9 +489,9 @@ static float GetCost_LeviathanOffsets(uint offs_encode_type, const uint32 *u32_o
     high_histo.count[u]++;
     low_histo[olo]++;
   }
-  float cost = BITSUP(GetHistoCostApprox(high_histo, offs_count)) + BITSUP(bits_for_data);
+  float cost = static_cast<float>(BITSUP(GetHistoCostApprox(high_histo, offs_count)) + BITSUP(bits_for_data));
   if (offs_encode_type > 1) {
-    cost += CombineCostComponents1A(platforms, offs_count, 0.595f, 1.05f, 1.179f, 0.567f,
+    cost += CombineCostComponents1A(platforms, static_cast<float>(offs_count), 0.595f, 1.05f, 1.179f, 0.567f,
                                     28.0f, 53.0f, 62.0f, 33.0f) * speed_tradeoff;
     cost += BITSUP(GetHistoCostApprox(low_histo, 128, offs_count));
     cost += GetTime_SingleHuffman(platforms, offs_count, 128) * speed_tradeoff;
@@ -553,7 +553,7 @@ static void EncodeNewOffsets(uint32 *u32_offs, int offs_count, uint8 *u8_offs_hi
       bits_type0 += (u8_offs[i] >= 0xf0) ? u8_offs[i] - 0xe0 : (u8_offs[i] >> 4) + 4;
       uint32 hi = u32_offs[i];
       int v = BSR(hi + 8) - 3;
-      u8_offs_hi[i] = 8 * v | (((hi + 8) >> v) ^ 8);
+      u8_offs_hi[i] = static_cast<uint8>(8 * v | (((hi + 8) >> v) ^ 8));
       bits_type1 += v;
     }
   } else {
@@ -563,8 +563,8 @@ static void EncodeNewOffsets(uint32 *u32_offs, int offs_count, uint8 *u8_offs_hi
       uint32 lo = offs % offs_encode_type;
       uint32 hi = offs / offs_encode_type;
       int v = BSR(hi + 8) - 3;
-      u8_offs_hi[i] = 8 * v | (((hi + 8) >> v) ^ 8);
-      u8_offs_lo[i] = lo;
+      u8_offs_hi[i] = static_cast<uint8>(8 * v | (((hi + 8) >> v) ^ 8));
+      u8_offs_lo[i] = static_cast<uint8>(lo);
       bits_type1 += v;
     }
   }
@@ -574,13 +574,13 @@ static void EncodeNewOffsets(uint32 *u32_offs, int offs_count, uint8 *u8_offs_hi
 
 static float GetTime_LeviathanOffset(int platforms, int offs_count, int offs_encode_type) {
   if (offs_encode_type == 0) {
-    return CombineCostComponents1A(platforms, offs_count, 7.186f, 8.891f, 12.846f, 7.566f,
+    return CombineCostComponents1A(platforms, static_cast<float>(offs_count), 7.186f, 8.891f, 12.846f, 7.566f,
                                    62.07f, 43.106f, 135.580f, 62.485f);
   } else {
-    float r = CombineCostComponents1A(platforms, offs_count, 8.183f, 6.598f, 14.464f, 8.403f,
+    float r = CombineCostComponents1A(platforms, static_cast<float>(offs_count), 8.183f, 6.598f, 14.464f, 8.403f,
                                       75.901f, 80.014f, 152.175f, 74.069f);
     if (offs_encode_type > 1)
-      r += CombineCostComponents1A(platforms, offs_count, 0.595f, 1.05f, 1.179f, 0.567f,
+      r += CombineCostComponents1A(platforms, static_cast<float>(offs_count), 0.595f, 1.05f, 1.179f, 0.567f,
                                    28.0f, 53.0f, 62.0f, 33.0f);
     return r;
   }
@@ -599,7 +599,7 @@ int EncodeLzOffsets(uint8 *dst, uint8 *dst_end, uint8 *u8_offs, uint32 *u32_offs
     if (n < 0)
       return -1;
 
-    *cost_ptr += CombineCostComponents1A(platforms, offs_count, 7.186f, 8.891f, 12.846f, 7.566f,
+    *cost_ptr += CombineCostComponents1A(platforms, static_cast<float>(offs_count), 7.186f, 8.891f, 12.846f, 7.566f,
                                          62.070f, 43.106f, 135.580f, 62.485f) * speed_tradeoff;
   }
 
@@ -624,7 +624,7 @@ int EncodeLzOffsets(uint8 *dst, uint8 *dst_end, uint8 *u8_offs, uint32 *u32_offs
     EncodeNewOffsets(u32_offs, offs_count, u8_offs_hi, u8_offs_lo, &bits_type1, offs_encode_type, u8_offs, &bits_type0);
 
     uint8 *tmp_dst = tmp_dst_start;
-    *tmp_dst++ = offs_encode_type + 127;
+    *tmp_dst++ = static_cast<uint8>(offs_encode_type + 127);
 
     if (histo_ptr)
       memset(&histobuf, 0, sizeof(histobuf));
@@ -649,7 +649,7 @@ int EncodeLzOffsets(uint8 *dst, uint8 *dst_end, uint8 *u8_offs, uint32 *u32_offs
       offs_encode_type = 0;
     } else {
       *cost_ptr = cost;
-      n = tmp_dst - tmp_dst_start;
+      n = CheckedI32(tmp_dst - tmp_dst_start);
       memcpy(dst, tmp_dst_start, n);
       memcpy(u8_offs, u8_offs_hi, offs_count);
       if (histo_ptr)
@@ -833,14 +833,14 @@ int WriteLzOffsetBits(uint8 *dst, uint8 *dst_end, uint8 *u8_offs, uint32 *u32_of
   if (bp - fp <= 8)
     return -1;
   memmove(fp, bp, dst_end - bp);
-  return dst_end - bp + fp - dst;
+  return CheckedI32(dst_end - bp + fp - dst);
 }
 
 static inline uint8 PackOffset(unsigned int offs) {
   if (offs >= 8388360) {
-    return BSR(offs - 8322816) | 0xF0;
+    return static_cast<uint8>(BSR(offs - 8322816) | 0xF0);
   } else {
-    return ((offs - 8) & 0xF) | 16 * (BSR(offs + 248) - 8);
+    return static_cast<uint8>(((offs - 8) & 0xF) | 16 * (BSR(offs + 248) - 8));
   }
 }
 
@@ -889,19 +889,19 @@ static int Leviathan_EncodeLzArrays(LzTemp *lz_temp, float *cost_ptr, Levi::LitS
     int lrl = tokens->data[i].litlen - 3;
     int ml = tokens->data[i].matchlen - 9;
     if (lrl >= 0) {
-      *u8_lrl_cur++ = std::min(lrl, 255);
+      *u8_lrl_cur++ = static_cast<uint8>(std::min(lrl, 255));
       if (lrl >= 255)
         *u32_lrl_cur++ = lrl - 255;
     }
     if (ml >= 0) {
-      *--u8_ml_cur = std::min(ml, 255);
+      *--u8_ml_cur = static_cast<uint8>(std::min(ml, 255));
       if (ml >= 255)
         *--u32_ml_cur = ml - 255;
     }
   }
 
-  int u8_lrl_total = u8_lrl_cur - u8_lrl, u8_ml_total = u8_ml - u8_ml_cur;
-  int u32_len_total = (u32_ml - u32_ml_cur) + (u32_lrl_cur - u32_lrl);
+  int u8_lrl_total = CheckedI32(u8_lrl_cur - u8_lrl), u8_ml_total = CheckedI32(u8_ml - u8_ml_cur);
+  int u32_len_total = CheckedI32((u32_ml - u32_ml_cur) + (u32_lrl_cur - u32_lrl));
   int u8_len_total = u8_lrl_total + u8_ml_total;
 
   memcpy(u8_lrl_cur, u8_ml_cur, u8_ml_total);
@@ -991,11 +991,11 @@ static int Leviathan_EncodeLzArrays(LzTemp *lz_temp, float *cost_ptr, Levi::LitS
       o1_bytes += (GetHistoCostApprox(litstats->o1_histo[i], GetHistoSum(litstats->o1_histo[i])) + 7) >> 3;
     float o1_cost = o1_bytes + multi_cost * 16;
 
-    float litsub_time_cost = CombineCostComponents1(platforms, litlen_total, 0.131f, 0.184f, 0.186f, 0.105f) * speed_tradeoff;
-    float lamsub_time_cost = CombineCostComponents1(platforms, litlen_total, 0.554f, 0.874f, 1.149f, 0.606f) * speed_tradeoff;
-    float litsub3_time_cost = CombineCostComponents1(platforms, litlen_total, 1.568f, 2.388f, 2.626f, 1.629f) * speed_tradeoff;
-    float litsubf_time_cost = CombineCostComponents1(platforms, litlen_total, 3.946f, 5.858f, 6.167f, 3.795f) * speed_tradeoff;
-    float o1_time_cost = CombineCostComponents1(platforms, litlen_total, 8.869f, 10.141f, 11.111f, 8.053f) * speed_tradeoff;
+    float litsub_time_cost = CombineCostComponents1(platforms, static_cast<float>(litlen_total), 0.131f, 0.184f, 0.186f, 0.105f) * speed_tradeoff;
+    float lamsub_time_cost = CombineCostComponents1(platforms, static_cast<float>(litlen_total), 0.554f, 0.874f, 1.149f, 0.606f) * speed_tradeoff;
+    float litsub3_time_cost = CombineCostComponents1(platforms, static_cast<float>(litlen_total), 1.568f, 2.388f, 2.626f, 1.629f) * speed_tradeoff;
+    float litsubf_time_cost = CombineCostComponents1(platforms, static_cast<float>(litlen_total), 3.946f, 5.858f, 6.167f, 3.795f) * speed_tradeoff;
+    float o1_time_cost = CombineCostComponents1(platforms, static_cast<float>(litlen_total), 8.869f, 10.141f, 11.111f, 8.053f) * speed_tradeoff;
 
     litsub_cost += litsub_time_cost;
     lamsub_cost += lamsub_time_cost;
@@ -1085,7 +1085,7 @@ static int Leviathan_EncodeLzArrays(LzTemp *lz_temp, float *cost_ptr, Levi::LitS
       }
     }
 
-    float memcpy_cost = litlen_total + 3;
+    float memcpy_cost = static_cast<float>(litlen_total + 3);
     if ((adv_nbytes >= litlen_total || adv_cost >= memcpy_cost) && !(*chunk_type_ptr == 1 && adv_cost == memcpy_cost && adv_nbytes == litlen_total + 3)) {
       adv_cost = memcpy_cost;
       *chunk_type_ptr = 1;
@@ -1115,13 +1115,13 @@ static int Leviathan_EncodeLzArrays(LzTemp *lz_temp, float *cost_ptr, Levi::LitS
 
   for (int i = 0; i < num_tokens; i++) {
     const Levi::Token *t = &tokens->data[i];
-    uint8 token_val = std::min(t->matchlen - 2, 7) + (std::min(t->litlen, 3) << 3) + ((t->offset <= 0 ? -t->offset : 7) << 5);
+    uint8 token_val = static_cast<uint8>(std::min(t->matchlen - 2, 7) + (std::min(t->litlen, 3) << 3) + ((t->offset <= 0 ? -t->offset : 7) << 5));
     *cmd_ptr_one++ = token_val;
     *cmd_ptr[t->litoffs & 7]++ = token_val;
   }
   int cmd_sizes[8];
   for (size_t i = 0; i != 8; i++) {
-    cmd_sizes[i] = cmd_ptr[i] - cmd_ptr_org[i];
+    cmd_sizes[i] = CheckedI32(cmd_ptr[i] - cmd_ptr_org[i]);
     if (arrhisto)
       CountBytesHistoU8(cmd_ptr_org[i], cmd_ptr[i] - cmd_ptr_org[i], &arrhisto->multi_token_histo[i]);
   }
@@ -1131,7 +1131,7 @@ static int Leviathan_EncodeLzArrays(LzTemp *lz_temp, float *cost_ptr, Levi::LitS
   int n1 = EncodeMultiArray(dst + 1, dst_end, cmd_ptr_org, cmd_sizes, 8, opts, speed_tradeoff, platforms, &token_cost, level);
   if (n1 >= 0) {
     n1++; // include 0x83 byte
-    token_cost += CombineCostComponents1(platforms, num_tokens, 3.988f, 2.820f, 2.291f, 4.958f) * speed_tradeoff + 1.0f;
+    token_cost += CombineCostComponents1(platforms, static_cast<float>(num_tokens), 3.988f, 2.820f, 2.291f, 4.958f) * speed_tradeoff + 1.0f;
   }
   int n2 = EncodeArrayU8(dst, dst_end, scratchx, num_tokens, opts, speed_tradeoff, platforms, &token_cost, level, 0);
   if (arrhisto) {
@@ -1149,7 +1149,7 @@ static int Leviathan_EncodeLzArrays(LzTemp *lz_temp, float *cost_ptr, Levi::LitS
     return -1;
   dst += n;
 
-  int nbytes = dst - dst_org;
+  int nbytes = CheckedI32(dst - dst_org);
   if (nbytes < src_len) {
     *cost_ptr = GetTime_Leviathan(platforms, src_len, num_tokens, u8_len_total) * speed_tradeoff +
       token_cost + adv_cost + cost_offsets + cost_u8_len + (n + initial_bytes);
@@ -1186,20 +1186,20 @@ static LengthAndOffset LeviathanGetLzMatch(const LengthAndOffset *matches, Levia
 
     for (size_t i = 0; i != 4; i++) {
       uint cand_ml = matches[i].length;
-      if (cand_ml < min_match_len)
+      if (cand_ml < static_cast<uint>(min_match_len))
         break;
-      if (cand_ml > src_end - src && (cand_ml = src_end - src) < min_match_len)
+      if (cand_ml > src_end - src && (cand_ml = CheckedU32(src_end - src)) < static_cast<uint>(min_match_len))
         break;
 
       uint offs = matches[i].offset;
-      if (offs >= max_match_offset)
+      if (offs >= static_cast<uint>(max_match_offset))
         continue;
       // Since decoder copies in 64-bit chunks we cannot support copies
       // that are longer than the offset, if offset is less than 8.
       if (offs < 8) {
         if (min_match_offset == 1) {
           cand_ml = std::min(cand_ml, offs);
-          if (cand_ml >= min_match_len && IsMatchBetter(cand_ml, offs, best_m_ml, best_m_offs)) {
+          if (cand_ml >= static_cast<uint>(min_match_len) && IsMatchBetter(cand_ml, offs, best_m_ml, best_m_offs)) {
             best_m_offs = offs;
             best_m_ml = cand_ml;
           }
@@ -1211,7 +1211,7 @@ static LengthAndOffset LeviathanGetLzMatch(const LengthAndOffset *matches, Levia
         if (offs > src - window_base)
           continue;
         cand_ml = GetMatchlengthQMin3(src, offs, src_end, m32);
-        if (cand_ml < min_match_len)
+        if (cand_ml < static_cast<uint>(min_match_len))
           continue;
       }
       if (IsMatchLongEnough2(cand_ml, offs) && IsMatchBetter(cand_ml, offs, best_m_ml, best_m_offs)) {
@@ -1384,7 +1384,7 @@ int LeviathanOptimal(LzCoder *lzcoder, LzTemp *lztemp,
   LengthAndOffset *allmatches = (LengthAndOffset *)lztemp->allmatch_scratch.Allocate(sizeof(LengthAndOffset) * 4 * src_size);
 
   const uint8 *window_base = mls->window_base;
-  ExtractLaoFromMls(mls, src_ptr - window_base, src_size, allmatches, 4);
+  ExtractLaoFromMls(mls, CheckedI32(src_ptr - window_base), src_size, allmatches, 4);
 
   Levi::TokenArray lz_token_array;
   lz_token_array.capacity = src_size / 2 + 8;
@@ -1539,7 +1539,7 @@ int LeviathanOptimal(LzCoder *lzcoder, LzTemp *lztemp,
             int curbits = S[pos].best_bit_count;
             if (curbits != INT_MAX) {
               int prevbits = S[prev_offset].best_bit_count + lit_bits_since_prev;
-              if (curbits < prevbits + Levi::BitsForLitlen(cost_model, pos - prev_offset)) {
+              if (static_cast<uint>(curbits) < prevbits + Levi::BitsForLitlen(cost_model, pos - prev_offset)) {
                 prev_offset = pos;
                 lit_bits_since_prev = 0;
                 if (pos >= max_offset) {
@@ -1582,10 +1582,10 @@ int LeviathanOptimal(LzCoder *lzcoder, LzTemp *lztemp,
         for (int lao_index = 0; lao_index < 4; lao_index++) {
           uint lao_length = allmatches[4 * pos + lao_index].length;
           uint lao_offset = allmatches[4 * pos + lao_index].offset;
-          if (lao_length < min_match_length)
+          if (lao_length < static_cast<uint>(min_match_length))
             break;
-          lao_length = std::min<uint>(lao_length, src_end_safe - src_ptr_cur);
-          if (lao_offset >= offset_limit)
+          lao_length = std::min<uint>(lao_length, CheckedU32(src_end_safe - src_ptr_cur));
+          if (lao_offset >= static_cast<uint>(offset_limit))
             continue;
           // Since decoder copies in 64-bit chunks we cannot support copies
           // that are longer than the offset, if offset is less than 8.
@@ -1605,7 +1605,7 @@ int LeviathanOptimal(LzCoder *lzcoder, LzTemp *lztemp,
             if (lao_offset > src_ptr_cur - window_base)
               continue;
             lao_length = GetMatchlengthQMin4(src_ptr_cur, lao_offset, src_end_safe, u32_at_cur);
-            if (lao_length < min_match_length)
+            if (lao_length < static_cast<uint>(min_match_length))
               continue;
           }
           if (Levi::CheckMatchValidLength(lao_length, lao_offset)) {
@@ -1906,7 +1906,7 @@ template<typename Hasher>
 static inline LengthAndOffset LeviathanFast_GetMatch(const uint8 *cur_ptr, const uint8 *src_end_safe,
                                                      LeviathanRecentOffs &recent, Hasher *hasher,
                                                      int increment, int dict_size, int min_match_length) {
-  uint32 hash_pos = cur_ptr - hasher->src_base_;
+  uint32 hash_pos = CheckedU32(cur_ptr - hasher->src_base_);
   uint32 u32_at_src = *(uint32*)cur_ptr;
   uint32 *hash_ptr = hasher->hashentry_ptr_next_;
   uint32 *hash2_ptr = hasher->hashentry2_ptr_next_;

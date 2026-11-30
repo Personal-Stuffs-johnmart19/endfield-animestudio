@@ -48,7 +48,7 @@ public:
     src_base_ = src_base;
     if (src_base == src_start)
       return;
-    int preload_len = src_start - src_base;
+    int preload_len = CheckedI32(src_start - src_base);
     const uint8 *src = src_base;
     assert(preload_len > 0);
     if (preload_len > max_preload_len) {
@@ -65,7 +65,7 @@ public:
           break;
         step >>= 1;
         assert(step >= 1);
-        rounds_until_next_step = (src_start - src) / step;
+        rounds_until_next_step = CheckedI32((src_start - src) / step);
         if (step > 1)
           rounds_until_next_step >>= 1;
       }
@@ -124,7 +124,7 @@ public:
     hashtable_high_bits_ = hash1;
     hashentry_ptr_next_ = &hash_ptr_[hash1 & hash_mask_];
     if (DualHash) {
-      uint32 hash2 = (0xCF1BBCDCB7A56463ull * at_src) >> (64 - hash_bits_);
+      uint32 hash2 = CheckedU32((0xCF1BBCDCB7A56463ull * at_src) >> (64 - hash_bits_));
       hashentry2_ptr_next_ = &hash_ptr_[hash2 & ~(NumHash - 1)];
     }
   }
@@ -145,10 +145,10 @@ public:
     if (src_cur_ < p + len) {
 
       const uint8 *src_base = src_base_;
-      Insert(hashentry_ptr_next_, hashentry2_ptr_next_, MakeHashValue(hashtable_high_bits_, src_cur_ - src_base));
-      for (int i = src_cur_ - p + 1; i < len; i *= 2) {
+      Insert(hashentry_ptr_next_, hashentry2_ptr_next_, MakeHashValue(hashtable_high_bits_, CheckedU32(src_cur_ - src_base)));
+      for (int i = CheckedI32(src_cur_ - p + 1); i < len; i *= 2) {
         uint32 hash = Rol32((uint32)((hashmult_ * *(uint64*)(p + i)) >> 32), hash_bits_);
-        InsertOne(&hash_ptr_[hash & hash_mask_], MakeHashValue(hash, p + i - src_base));
+        InsertOne(&hash_ptr_[hash & hash_mask_], MakeHashValue(hash, CheckedU32(p + i - src_base)));
       }
       SetHashPos(p + len);
     } else if (src_cur_ != p + len) {
@@ -181,8 +181,8 @@ public:
   void AllocateHash(int bits, int /*min_match_len*/) {
     int a_bits = bits, b_bits = bits, c_bits = 16;
 
-    firsthash_bits_ = a_bits = std::min(a_bits, 19);
-    longhash_bits_ = b_bits = std::min(b_bits, 19);
+    firsthash_bits_ = static_cast<uint8>(a_bits = std::min(a_bits, 19));
+    longhash_bits_ = static_cast<uint8>(b_bits = std::min(b_bits, 19));
 
     firsthash_mask_ = (1 << a_bits) - 1;
     longhash_mask_ = (1 << b_bits) - 1;
@@ -221,7 +221,7 @@ public:
     src_base_ = src_base;
     if (src_base == src_start)
       return;
-    int preload_len = src_start - src_base;
+    int preload_len = CheckedI32(src_start - src_base);
     const uint8 *src = src_base;
     assert(preload_len > 0);
     if (preload_len > max_preload_len) {
@@ -238,7 +238,7 @@ public:
           break;
         step >>= 1;
         assert(step >= 1);
-        rounds_until_next_step = (src_start - src) / step;
+        rounds_until_next_step = CheckedI32((src_start - src) / step);
         if (step > 1)
           rounds_until_next_step >>= 1;
       }
@@ -255,7 +255,7 @@ public:
   }
 
   inline void Insert(const HashPos &hp) {
-    nexthash_[hp.pos & nexthash_mask_] = firsthash_[hp.hash_a];
+    nexthash_[hp.pos & nexthash_mask_] = static_cast<uint16>(firsthash_[hp.hash_a]);  // 16-bit chain keeps the low position bits
     firsthash_[hp.hash_a] = hp.pos;
     src_cur_ = hp.next_p;
   }
@@ -273,14 +273,14 @@ public:
   void InsertRange(const uint8 *p, size_t len) {
     for (int i = 0; i < len; i = 2 * i + 1) {
       uint32 hash_b = (uint32)((0xCF1BBCDCB7A56463ull * *(uint64*)(p + i)) >> 32);
-      longhash_[hash_b >> (32 - longhash_bits_)] = (hash_b & 0x3F) | ((p + i - src_base_) << 6);
+      longhash_[hash_b >> (32 - longhash_bits_)] = static_cast<uint32>((hash_b & 0x3F) | ((p + i - src_base_) << 6))  /* packed tag: high position bits fall off by design */;
     }
     const uint8 *p_end = p + len;
     while (src_cur_ < p_end) {
       uint32 hash_a = (uint32)((0xB7A5646300000000ull * *(uint64*)src_cur_) >> 32) >> (32 - firsthash_bits_);
-      uint32 pos = src_cur_ - src_base_;
+      uint32 pos = CheckedU32(src_cur_ - src_base_);
 
-      nexthash_[pos & nexthash_mask_] = firsthash_[hash_a];
+      nexthash_[pos & nexthash_mask_] = static_cast<uint16>(firsthash_[hash_a]);  // 16-bit chain keeps the low position bits
       firsthash_[hash_a] = pos;
       src_cur_++;
     }
@@ -328,7 +328,7 @@ public:
     if (src_base == src_start)
       return;
     const uint8 *src = src_base;
-    int preload_len = src_start - src_base;
+    int preload_len = CheckedI32(src_start - src_base);
     assert(preload_len > 0);
     if (preload_len > max_preload_len) {
       preload_len = max_preload_len;
@@ -346,11 +346,11 @@ public:
           break;
         step >>= 1;
         assert(step >= 1);
-        rounds_until_next_step = (src_start - src) / step;
+        rounds_until_next_step = CheckedI32((src_start - src) / step);
         if (step > 1)
           rounds_until_next_step >>= 1;
       }
-      hash_ptr[(size_t)(*(uint64*)src * hashmult >> hashshift)] = src - src_base;
+      hash_ptr[(size_t)(*(uint64*)src * hashmult >> hashshift)] = static_cast<T>(src - src_base);
       src += step;
     }
   }

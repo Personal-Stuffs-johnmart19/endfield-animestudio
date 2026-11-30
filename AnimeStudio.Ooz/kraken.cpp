@@ -824,7 +824,7 @@ int Huff_ReadCodeLengthsOld(BitReader *bits, uint8 *syms, uint32 *code_prefix) {
           return -1;
         avg_bits_x4 = codelen + ((3 * avg_bits_x4 + 2) >> 2);
         BitReader_Refill(bits);
-        syms[code_prefix[codelen]++] = sym++;
+        syms[code_prefix[codelen]++] = static_cast<uint8>(sym++);
       } while (--n);
     } while (sym != 256);
     return (sym == 256) && (num_symbols >= 2) ? num_symbols : -1;
@@ -834,7 +834,7 @@ int Huff_ReadCodeLengthsOld(BitReader *bits, uint8 *syms, uint32 *code_prefix) {
     if (num_symbols == 0)
       return -1;
     if (num_symbols == 1) {
-      syms[0] = BitReader_ReadBitsNoRefill(bits, 8);
+      syms[0] = static_cast<uint8>(BitReader_ReadBitsNoRefill(bits, 8));
     } else {
       int codelen_bits = BitReader_ReadBitsNoRefill(bits, 3);
       if (codelen_bits > 4)
@@ -845,7 +845,7 @@ int Huff_ReadCodeLengthsOld(BitReader *bits, uint8 *syms, uint32 *code_prefix) {
         int codelen = BitReader_ReadBitsNoRefillZero(bits, codelen_bits) + 1;
         if (codelen > 11)
           return -1;
-        syms[code_prefix[codelen]++] = sym;
+        syms[code_prefix[codelen]++] = static_cast<uint8>(sym);
       }
     }
     return num_symbols;
@@ -959,7 +959,7 @@ bool DecodeGolombRiceLengths(uint8 *dst, size_t size, BitReader2 *br) {
   }
   // went too far, step back
   if (dst > dst_end) {
-    int n = dst - dst_end;
+    int n = CheckedI32(dst - dst_end);
     do v &= (v - 1); while (--n);
   }
   // step back if byte not finished
@@ -1065,8 +1065,8 @@ int Huff_ConvertToRanges(HuffRange *range, int num_symbols, int P, const uint8 *
     if (v >= 8)
       return -1;
     int space = BitReader_ReadBitsNoRefill(bits, v + 1) + (1 << (v + 1)) - 1;
-    range[i].symbol = sym_idx;
-    range[i].num = num;
+    range[i].symbol = static_cast<uint16>(sym_idx);
+    range[i].num = static_cast<uint16>(num);
     syms_used += num;
     sym_idx += num + space;
     symlen += 2;
@@ -1075,8 +1075,8 @@ int Huff_ConvertToRanges(HuffRange *range, int num_symbols, int P, const uint8 *
   if (sym_idx >= 256 || syms_used >= num_symbols || sym_idx + num_symbols - syms_used > 256)
     return -1;
 
-  range[num_ranges].symbol = sym_idx;
-  range[num_ranges].num = num_symbols - syms_used;
+  range[num_ranges].symbol = static_cast<uint16>(sym_idx);
+  range[num_ranges].num = static_cast<uint16>(num_symbols - syms_used);
 
   return num_ranges + 1;
 }
@@ -1113,7 +1113,7 @@ int Huff_ReadCodeLengthsNew(BitReader *bits, uint8 *syms, uint32 *code_prefix) {
     for (int i = 0; i < num_symbols; i++) {
       int v = code_len[i];
       v = -(int)(v & 1) ^ (v >> 1);
-      code_len[i] = v + (running_sum >> 2) + 1;
+      code_len[i] = static_cast<uint8>(v + (running_sum >> 2) + 1);
       if (code_len[i] < 1 || code_len[i] > 11)
         return -1;
       running_sum += v;
@@ -1128,7 +1128,7 @@ int Huff_ReadCodeLengthsNew(BitReader *bits, uint8 *syms, uint32 *code_prefix) {
     simde__m128i avg = simde_mm_set1_epi8(0x1e);
     simde__m128i ones = simde_mm_set1_epi8(1);
     simde__m128i max_codeword_len = simde_mm_set1_epi8(10);
-    for (uint i = 0; i < num_symbols; i += 16) {
+    for (uint i = 0; i < static_cast<uint>(num_symbols); i += 16) {
       simde__m128i v = simde_mm_loadu_si128((simde__m128i*)&code_len[i]), t;
       // avg[0..15] = avg[15]
       avg = simde_mm_unpackhi_epi8(avg, avg);
@@ -1168,7 +1168,7 @@ int Huff_ReadCodeLengthsNew(BitReader *bits, uint8 *syms, uint32 *code_prefix) {
     int sym = range[i].symbol;
     int n = range[i].num;
     do {
-      syms[code_prefix[*cp++]++] = sym++;
+      syms[code_prefix[*cp++]++] = static_cast<uint8>(sym++);
     } while (--n);
   }
 
@@ -1197,7 +1197,7 @@ bool Huff_MakeLut(const uint32 *prefix_org, const uint32 *prefix_cur, NewHuffLut
       uint32 num_to_set = count << (11 - i);
       if (currslot + num_to_set > 2048)
         return false;
-      FillByteOverflow16(&hufflut->bits2len[currslot], i, num_to_set);
+      FillByteOverflow16(&hufflut->bits2len[currslot], static_cast<uint8>(i), num_to_set);
 
       uint8 *p = &hufflut->bits2sym[currslot];
       for (uint32 j = 0; j != count; j++, p += stepsize)
@@ -1250,7 +1250,7 @@ int Kraken_DecodeBytes_Type12(const byte *src, size_t src_size, byte *output, in
 
    if (num_syms == 1) {
     memset(output, syms[0], output_size);
-    return src - src_end;
+    return CheckedI32(src - src_end);
   }
   
   if (!Huff_MakeLut(code_prefix_org, code_prefix, &huff_lut, syms))
@@ -1369,7 +1369,7 @@ int Kraken_DecodeMultiArray(const uint8 *src, const uint8 *src_end,
       total_size += decoded_size;
     }
     *total_size_out = total_size;
-    return src - src_org; // not supported yet
+    return CheckedI32(src - src_org); // not supported yet
   }
 
   uint8 *entropy_array_data[63];
@@ -1426,7 +1426,7 @@ int Kraken_DecodeMultiArray(const uint8 *src, const uint8 *src_end,
 
     for (int i = 0; i < num_indexes; i++) {
       int t = interval_indexes[i];
-      interval_lenlog2[i] = t >> 4;
+      interval_lenlog2[i] = static_cast<uint8>(t >> 4);
       interval_indexes[i] = t & 0xF;
     }
 
@@ -1537,7 +1537,7 @@ int Kraken_DecodeMultiArray(const uint8 *src, const uint8 *src_end,
       memcpy(dstx, blksrc, cur_len);
     }
     leni += increment_leni;
-    array_lens[arri] = dst - array_data[arri];
+    array_lens[arri] = CheckedI32(dst - array_data[arri]);
   }
 
   if (indi != num_indexes || leni != num_lens)
@@ -1547,7 +1547,7 @@ int Kraken_DecodeMultiArray(const uint8 *src, const uint8 *src_end,
     if (entropy_array_size[ai])
       return -1;
   }
-  return src_end_actual - src_org;
+  return CheckedI32(src_end_actual - src_org);
 }
 
 int Krak_DecodeRecursive(const byte *src, size_t src_size, byte *output, int output_size, uint8 *scratch, uint8 *scratch_end) {
@@ -1577,7 +1577,7 @@ int Krak_DecodeRecursive(const byte *src, size_t src_size, byte *output, int out
     } while (--n);
     if (output != output_end)
       return -1;
-    return src - src_org;
+    return CheckedI32(src - src_org);
   } else {
     uint8 *array_data;
     int array_len, decoded_size;
@@ -1754,7 +1754,7 @@ bool Tans_DecodeTable(BitReader *bits, int L_bits, TansData *tans_data) {
           limit = v;  
         v += 1;
         average += limit - average_div4;
-        *tanstable_A = symbol;
+        *tanstable_A = static_cast<uint8>(symbol);
         *tanstable_B = (symbol << 16) + v;
         tanstable_A += (v == 1);
         tanstable_B += v >= 2;
@@ -1762,8 +1762,8 @@ bool Tans_DecodeTable(BitReader *bits, int L_bits, TansData *tans_data) {
         symbol += 1;
       } while (--num);
     }
-    tans_data->A_used = tanstable_A - tans_data->A;
-    tans_data->B_used = tanstable_B - tans_data->B;
+    tans_data->A_used = CheckedU32(tanstable_A - tans_data->A);
+    tans_data->B_used = CheckedU32(tanstable_B - tans_data->B);
     if (somesum != static_cast<int>(L))  // L = 1 << L_bits fits an int
       return false;
 
@@ -1803,7 +1803,7 @@ bool Tans_DecodeTable(BitReader *bits, int L_bits, TansData *tans_data) {
 
       seen[sym] = true;
       if (weight == 1) {
-        *tanstable_A++ = sym;
+        *tanstable_A++ = static_cast<uint8>(sym);
       } else {
         *tanstable_B++ = (sym << 16) + weight;
       }
@@ -1817,13 +1817,13 @@ bool Tans_DecodeTable(BitReader *bits, int L_bits, TansData *tans_data) {
     if (seen[sym])
       return false;
 
-    if (L - total_weights < weight || L - total_weights <= 1)
+    if (L - total_weights < static_cast<uint>(weight) || L - total_weights <= 1)
       return false;
 
     *tanstable_B++ = (sym << 16) + (L - total_weights);
 
-    tans_data->A_used = tanstable_A - tans_data->A;
-    tans_data->B_used = tanstable_B - tans_data->B;
+    tans_data->A_used = CheckedU32(tanstable_A - tans_data->A);
+    tans_data->B_used = CheckedU32(tanstable_B - tans_data->B);
 
     SimpleSort(tans_data->A, tanstable_A);
     SimpleSort(tans_data->B, tanstable_B);
@@ -1859,7 +1859,7 @@ void Tans_InitLut(TansData *tans_data, int L_bits, TansLutEnt *lut) {
   {
     TansLutEnt *lut_singles = lut + slots_left_to_alloc, le;
     le.w = 0;
-    le.bits_x = L_bits;
+    le.bits_x = static_cast<uint8>(L_bits);
     le.x = (1 << L_bits) - 1;
     for (int i = 0; i < a_used; i++) {
       lut_singles[i] = le;
@@ -1869,17 +1869,17 @@ void Tans_InitLut(TansData *tans_data, int L_bits, TansLutEnt *lut) {
 
   // Setup the entrys with weight >= 2
   int weights_sum = 0;
-  for (int i = 0; i < tans_data->B_used; i++) {
+  for (int i = 0; static_cast<uint32>(i) < tans_data->B_used; i++) {
     int weight = tans_data->B[i] & 0xffff;
     int symbol = tans_data->B[i] >> 16;
     if (weight > 4) {
       uint32 sym_bits = BSR(weight);
       int Z = L_bits - sym_bits;
       TansLutEnt le;
-      le.symbol = symbol;
-      le.bits_x = Z;
+      le.symbol = static_cast<uint8>(symbol);
+      le.bits_x = static_cast<uint8>(Z);
       le.x = (1 << Z) - 1;
-      le.w = (L - 1) & (weight << Z);
+      le.w = static_cast<uint16>((L - 1) & (weight << Z));
       int what_to_add = 1 << Z;
       int X = (1 << (sym_bits + 1)) - weight;
 
@@ -1890,23 +1890,23 @@ void Tans_InitLut(TansData *tans_data, int L_bits, TansLutEnt *lut) {
         if (X >= Y) {
           for(int n = Y; n; n--) {
             *dst++ = le;
-            le.w += what_to_add;
+            le.w = static_cast<uint16>(le.w + what_to_add);
           }
           X -= Y;
         } else {
           for (int n = X; n; n--) {
             *dst++ = le;
-            le.w += what_to_add;
+            le.w = static_cast<uint16>(le.w + what_to_add);
           }
           Z--;
 
           what_to_add >>= 1;
-          le.bits_x = Z;
+          le.bits_x = static_cast<uint8>(Z);
           le.w = 0;
           le.x >>= 1;
           for (int n = Y - X; n; n--) {
             *dst++ = le;
-            le.w += what_to_add;
+            le.w = static_cast<uint16>(le.w + what_to_add);
           }
           X = weight;
         }
@@ -1921,11 +1921,11 @@ void Tans_InitLut(TansData *tans_data, int L_bits, TansLutEnt *lut) {
         uint32 idx = BSF(bits);
         bits &= bits - 1;
         TansLutEnt *dst = pointers[idx]++;
-        dst->symbol = symbol;
+        dst->symbol = static_cast<uint8>(symbol);
         uint32 weight_bits = BSR(ww);
-        dst->bits_x = L_bits - weight_bits;
+        dst->bits_x = static_cast<uint8>(L_bits - weight_bits);
         dst->x = (1 << (L_bits - weight_bits)) - 1;
-        dst->w = (L - 1) & (ww++ << (L_bits - weight_bits));
+        dst->w = static_cast<uint16>((L - 1) & (ww++ << (L_bits - weight_bits)));
       } while (--n);
     }
     weights_sum += weight;
@@ -2126,7 +2126,7 @@ int Kraken_GetBlockSize(const uint8 *src, const uint8 *src_end, int *dest_size, 
     if (src_size > dest_capacity || src_end - src < src_size)
       return -1;
     *dest_size = src_size;
-    return src + src_size - src_org;
+    return CheckedI32(src + src_size - src_org);
   }
 
   if (chunk_type >= 6)
@@ -2189,7 +2189,7 @@ int Kraken_DecodeBytes(byte **output, const byte *src, const byte *src_end, int 
       memmove(*output, src, src_size);
     else
       *output = (byte*)src;
-    return src + src_size - src_org;
+    return CheckedI32(src + src_size - src_org);
   }
 
   // In all the other modes, the initial bytes encode
@@ -2245,7 +2245,7 @@ int Kraken_DecodeBytes(byte **output, const byte *src, const byte *src_end, int 
   if (src_used != src_size)
     return -1;
   *decoded_size = dst_size;
-  return src + src_size - src_org;
+  return CheckedI32(src + src_size - src_org);
 }
 
 void CombineScaledOffsetArrays(int *offs_stream, size_t offs_stream_size, int scale, const uint8 *low_bits) {
@@ -2571,7 +2571,7 @@ bool Kraken_ProcessLzRuns_Type0(KrakenLzTable *lzt, byte *dst, byte *dst_end, by
   if (offs_stream != offs_stream_end || len_stream != len_stream_end)
     return false;
 
-  final_len = dst_end - dst;
+  final_len = CheckedU32(dst_end - dst);
   if (final_len != lit_stream_end - lit_stream)
     return false;
 
@@ -2678,7 +2678,7 @@ bool Kraken_ProcessLzRuns_Type1(KrakenLzTable *lzt, byte *dst, byte *dst_end, by
   if (offs_stream != offs_stream_end || len_stream != len_stream_end)
     return false;
 
-  final_len = dst_end - dst;
+  final_len = CheckedU32(dst_end - dst);
   if (final_len != lit_stream_end - lit_stream)
     return false;
 
@@ -2724,7 +2724,7 @@ int Kraken_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
   int mode, chunkhdr, dst_count, src_used, written_bytes;
 
   while (dst_end - dst != 0) {
-    dst_count = dst_end - dst;
+    dst_count = CheckedI32(dst_end - dst);
     if (dst_count > 0x20000) dst_count = 0x20000;
     if (src_end - src < 4)
       return -1;
@@ -2748,11 +2748,11 @@ int Kraken_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
         if (!Kraken_ReadLzTable(mode,
                                src, src + src_used,
                                dst, dst_count,
-                               dst - dst_start,
+                               CheckedI32(dst - dst_start),
                                scratch + sizeof(KrakenLzTable), scratch + scratch_usage,
                                (KrakenLzTable*)scratch))
           return -1;
-        if (!Kraken_ProcessLzRuns(mode, dst, dst_count, dst - dst_start, (KrakenLzTable*)scratch))
+        if (!Kraken_ProcessLzRuns(mode, dst, dst_count, CheckedI32(dst - dst_start), (KrakenLzTable*)scratch))
           return -1;
       } else if (src_used > dst_count || mode != 0) {
         return -1;
@@ -2763,7 +2763,7 @@ int Kraken_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
     src += src_used;
     dst += dst_count;
   }
-  return src - src_in;
+  return CheckedI32(src - src_in);
 }
 
 struct LeviathanLzTable {
@@ -3193,18 +3193,18 @@ struct LeviathanModeO1 {
       uint context = dst[-1];
       do {
         size_t slot = context >> 4;
-        *dst++ = (context = next_lit[slot]);
+        *dst++ = (static_cast<uint8>(context = next_lit[slot]));
         next_lit[slot] = *lit_streams[slot]++;
       } while (--litlen);
     } else if (lit_cmd) {
       // either 1 or 2
       uint context = dst[-1];
       size_t slot = context >> 4;
-      *dst++ = (context = next_lit[slot]);
+      *dst++ = (static_cast<uint8>(context = next_lit[slot]));
       next_lit[slot] = *lit_streams[slot]++;
       if (lit_cmd == 0x10) {
         slot = context >> 4;
-        *dst++ = (context = next_lit[slot]);
+        *dst++ = (static_cast<uint8>(context = next_lit[slot]));
         next_lit[slot] = *lit_streams[slot]++;
       }
     }
@@ -3215,7 +3215,7 @@ struct LeviathanModeO1 {
     uint context = dst[-1];
     while (final_len) {
       size_t slot = context >> 4;
-      *dst++ = (context = next_lit[slot]);
+      *dst++ = (static_cast<uint8>(context = next_lit[slot]));
       next_lit[slot] = *lit_streams[slot]++;
       final_len--;
     }
@@ -3324,7 +3324,7 @@ bool Leviathan_ProcessLz(LeviathanLzTable *lzt, uint8 *dst,
 
   // copy final literals
   if (dst < dst_end) {
-    mode.CopyFinalLiterals(dst_end - dst, dst, offset);
+    mode.CopyFinalLiterals(CheckedU32(dst_end - dst), dst, offset);
   } else if (dst != dst_end) {
     return false;
   }
@@ -3384,7 +3384,7 @@ int Leviathan_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
   int mode, chunkhdr, dst_count, src_used, written_bytes;
 
   while (dst_end - dst != 0) {
-    dst_count = dst_end - dst;
+    dst_count = CheckedI32(dst_end - dst);
     if (dst_count > 0x20000) dst_count = 0x20000;
     if (src_end - src < 4)
       return -1;
@@ -3408,11 +3408,11 @@ int Leviathan_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
         if (!Leviathan_ReadLzTable(mode,
             src, src + src_used,
             dst, dst_count,
-            dst - dst_start,
+            CheckedI32(dst - dst_start),
             scratch + sizeof(LeviathanLzTable), scratch + scratch_usage,
             (LeviathanLzTable*)scratch))
           return -1;
-        if (!Leviathan_ProcessLzRuns(mode, dst, dst_count, dst - dst_start, (LeviathanLzTable*)scratch))
+        if (!Leviathan_ProcessLzRuns(mode, dst, dst_count, CheckedI32(dst - dst_start), (LeviathanLzTable*)scratch))
           return -1;
       } else if (src_used > dst_count || mode != 0) {
         return -1;
@@ -3423,7 +3423,7 @@ int Leviathan_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
     src += src_used;
     dst += dst_count;
   }
-  return src - src_in;
+  return CheckedI32(src - src_in);
 }
 
 
@@ -3443,7 +3443,7 @@ int Mermaid_DecodeFarOffsets(const byte *src, const byte *src_end, uint32 *outpu
       if (off > offset)
         return -1;
     }
-    return src_cur - src;
+    return CheckedI32(src_cur - src);
   }
 
   for (i = 0; i != output_size; i++) {
@@ -3461,7 +3461,7 @@ int Mermaid_DecodeFarOffsets(const byte *src, const byte *src_end, uint32 *outpu
     if (off > offset)
       return -1;
   }
-  return src_cur - src;
+  return CheckedI32(src_cur - src);
 }
 
 void Mermaid_CombineOffs16(uint16 *dst, size_t size, const uint8 *lo, const uint8 *hi) {
@@ -3992,7 +3992,7 @@ int Mermaid_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
   int mode, chunkhdr, dst_count, src_used, written_bytes;
 
   while (dst_end - dst != 0) {
-    dst_count = dst_end - dst;
+    dst_count = CheckedI32(dst_end - dst);
     if (dst_count > 0x20000) dst_count = 0x20000;
     if (src_end - src < 4)
       return -1;
@@ -4034,7 +4034,7 @@ int Mermaid_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
     src += src_used;
     dst += dst_count;
   }
-  return src - src_in;
+  return CheckedI32(src - src_in);
 }
 
 int LZNA_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
@@ -4083,7 +4083,7 @@ bool Kraken_DecodeStep(struct KrakenDecoder *dec,
       return true;
     }
     memmove(dst_start + offset, src, dst_bytes_left);
-    dec->src_used = (src - src_in) + dst_bytes_left;
+    dec->src_used = CheckedI32((src - src_in) + dst_bytes_left);
     dec->dst_used = dst_bytes_left;
     return true;
   }
@@ -4114,7 +4114,7 @@ bool Kraken_DecodeStep(struct KrakenDecoder *dec,
     } else {
       memset(dst_start + offset, qhdr.checksum, dst_bytes_left);
     }
-    dec->src_used = (src - src_in);
+    dec->src_used = (CheckedI32(src - src_in));
     dec->dst_used = dst_bytes_left;
     return true;
   }
@@ -4125,7 +4125,7 @@ bool Kraken_DecodeStep(struct KrakenDecoder *dec,
 
   if (qhdr.compressed_size == (uint32)dst_bytes_left) {  // dst_bytes_left >= 0, checked above
     memmove(dst_start + offset, src, dst_bytes_left);
-    dec->src_used = (src - src_in) + dst_bytes_left;
+    dec->src_used = CheckedI32((src - src_in) + dst_bytes_left);
     dec->dst_used = dst_bytes_left;
     return true;
   }
@@ -4164,7 +4164,7 @@ bool Kraken_DecodeStep(struct KrakenDecoder *dec,
   if (n < 0 || (uint32)n != qhdr.compressed_size)
     return false;
 
-  dec->src_used = (src - src_in) + n;
+  dec->src_used = CheckedI32((src - src_in) + n);
   dec->dst_used = dst_bytes_left;
   return true;
 }

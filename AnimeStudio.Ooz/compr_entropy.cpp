@@ -6,7 +6,6 @@
 #include <vector>
 #include "qsort.h"
 
-#pragma warning (disable: 4018)
 
 float CombineCostComponents(int platforms, float a, float b, float c, float d) {
   if ((platforms & 0xf) == 0)
@@ -48,13 +47,13 @@ float GetTime_DoubleHuffman(int platforms, int count, int numsyms) {
 }
 
 float GetTime_AdvRLE(int platforms, int src_size) {
-  return CombineCostComponents1A(platforms, src_size,
+  return CombineCostComponents1A(platforms, static_cast<float>(src_size),
                                  0.172f, 0.282f, 0.377f, 0.161f,
                                  284.970f, 326.121f, 388.669f, 274.267f);
 }
 
 float GetTime_Memset(int platforms, int src_size) {
-  return CombineCostComponents1A(platforms, src_size,
+  return CombineCostComponents1A(platforms, static_cast<float>(src_size),
                                  0.125f, 0.171f, 0.256f, 0.083f,
                                  28.0f, 53.0f, 58.0f, 29.0f);
 }
@@ -147,7 +146,7 @@ uint GetHistoCostApprox(const HistoU8 &h, int histo_sum) {
 float GetCost_SingleHuffman(const HistoU8 &histo, int histo_sum, float speed_tradeoff, int platforms) {
   double a = GetTime_SingleHuffman(platforms, histo_sum, 128);
   uint b = GetHistoCostApprox(histo, histo_sum);
-  return a * speed_tradeoff + b * 0.125f;
+  return static_cast<float>(a * speed_tradeoff + b * 0.125f);
 }
 
 
@@ -188,7 +187,7 @@ int EncodeArrayU8(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_size, in
       *histo_ptr = histo;
     return EncodeArrayU8WithHisto(dst, dst_end, src, src_size, histo, encode_opts, speed_tradeoff, platforms, cost_ptr, level);
   } else {
-    *cost_ptr = src_size + 3;
+    *cost_ptr = static_cast<float>(src_size + 3);
     return EncodeArrayU8_Memcpy(dst, dst_end, src, src_size);
   }
 }
@@ -203,7 +202,7 @@ int MakeCompactChunkHdr(uint8 *src, int size, float *cost) {
   if (chunk_type == 0) {
     if (size > 4095)
       return size_org;
-    src[0] = 0x80 | (size >> 8);
+    src[0] = static_cast<uint8>(0x80 | (size >> 8));
     src[1] = (uint8)size;
     memmove(src + 2, src + 3, size);
     *cost -= 1;
@@ -228,7 +227,7 @@ int EncodeArrayU8CompactHeader(uint8 *dst, uint8 *dst_end, const uint8 *src, int
 }
 
 uint8 *WriteChunkHeader(uint8 *dst, int mode, int dsize, int csize) {
-  dst[0] = (mode << 4) + ((dsize - 1) >> 14);
+  dst[0] = static_cast<uint8>((mode << 4) + ((dsize - 1) >> 14));
   *(uint32*)(dst + 1) = _byteswap_ulong(((dsize - 1) << 18) + csize);
   return dst + 5 + csize;
 }
@@ -264,10 +263,10 @@ int EncodeArrayU8_MaybeConcat(uint8 *dst, uint8 *dst_end, const uint8 *src, int 
 
 int EncodeArrayU8_Memset(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_size, int opts, float speed_tradeoff, int platforms, float *cost_ptr) {
   if (src_size < 6) {
-    *cost_ptr = src_size + 3;
+    *cost_ptr = static_cast<float>(src_size + 3);
     return EncodeArrayU8_Memcpy(dst, dst_end, src, src_size);
   }
-  int dst_size = dst_end - dst;
+  int dst_size = CheckedI32(dst_end - dst);
   if (opts & kEntropyOpt_SupportsShortMemset) {
     if (dst_size < 6)
       return -1;
@@ -275,7 +274,7 @@ int EncodeArrayU8_Memset(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_s
     if (cost < *cost_ptr) {
       *cost_ptr = cost;
       dst[5] = *src;
-      return WriteChunkHeader(dst, 3, src_size, 1) - dst;
+      return CheckedI32(WriteChunkHeader(dst, 3, src_size, 1) - dst);
     }
   } else {
     if (dst_size < 8)
@@ -287,7 +286,7 @@ int EncodeArrayU8_Memset(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_s
       dst[5] = 0;
       dst[6] = 0x40 | (v >> 2);
       dst[7] = v << 6;
-      return WriteChunkHeader(dst, 2, src_size, 3) - dst;
+      return CheckedI32(WriteChunkHeader(dst, 2, src_size, 3) - dst);
     }
   }
   return -1;
@@ -342,12 +341,12 @@ static inline void CopyBytesFastOverflow(uint8 *dst, const uint8 *src, size_t n)
 static inline uint8 *WriteShortLrlRle(uint8 *dst_b_ptr, uint lrl, uint rlel) {
   if (lrl > 15) {
     *--dst_b_ptr = 0, lrl -= 15;
-    *--dst_b_ptr = 16 * rlel | (15 - lrl);
+    *--dst_b_ptr = static_cast<uint8>(16 * rlel | (15 - lrl));
   } else if (rlel > 15) {
-    *--dst_b_ptr = 16 * (rlel >> 1) | (15 - lrl);
-    *--dst_b_ptr = 16 * (rlel - (rlel >> 1)) | 0xF;
+    *--dst_b_ptr = static_cast<uint8>(16 * (rlel >> 1) | (15 - lrl));
+    *--dst_b_ptr = static_cast<uint8>(16 * (rlel - (rlel >> 1)) | 0xF);
   } else {
-    *--dst_b_ptr = 16 * rlel | (15 - lrl);
+    *--dst_b_ptr = static_cast<uint8>(16 * rlel | (15 - lrl));
   }
   return dst_b_ptr;
 }
@@ -369,8 +368,8 @@ int EncodeArray_AdvRLE(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_siz
 
     src = GetRLELength(first_rle, src_end, safe_end);
 
-    uint lrl = first_rle - start;
-    uint rlel = src - first_rle;
+    uint lrl = CheckedU32(first_rle - start);
+    uint rlel = CheckedU32(src - first_rle);
 
     if (dst_b_ptr - dst_f_ptr < lrl + 18)
       return -1;
@@ -426,7 +425,7 @@ int EncodeArray_AdvRLE(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_siz
     }
   }
 
-  uint lrl = src_end - start;
+  uint lrl = CheckedU32(src_end - start);
   if (lrl) {
     if (dst_b_ptr - dst_f_ptr < lrl + 16)
       return -1;
@@ -452,8 +451,8 @@ int EncodeArray_AdvRLE(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_siz
     }
   }
 
-  uint size_f = dst_f_ptr - (dst + 1);
-  uint size_b = dst_end - dst_b_ptr;
+  uint size_f = CheckedU32(dst_f_ptr - (dst + 1));
+  uint size_b = CheckedU32(dst_end - dst_b_ptr);
   int mode = 0;
   float cost = kInvalidCost;
   int outbytes = 0;
@@ -471,10 +470,10 @@ int EncodeArray_AdvRLE(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_siz
         mode = 3;
         outbytes = 1;
       } else {
-        float huff_cost = size_f + 1;
+        float huff_cost = static_cast<float>(size_f + 1);
         int huff_mode = 0;
         int n = EncodeArray_Huff(temp, temp + size_f, dst + 1, size_f, histo, speed_tradeoff, platforms, &huff_cost, &huff_mode, opts, level);
-        if (n >= 0 && n < size_f) {
+        if (n >= 0 && static_cast<uint>(n) < size_f) {
           mode = huff_mode;
           outbytes = n;
           cost = huff_cost;
@@ -493,7 +492,7 @@ int EncodeArray_AdvRLE(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_siz
   } else {
     memmove(dst_f_ptr, dst_b_ptr, size_b);
     outbytes = size_f + size_b + 1;
-    cost = outbytes;
+    cost = static_cast<float>(outbytes);
   }
   *cost_ptr = cost + GetTime_AdvRLE(platforms, src_size) * speed_tradeoff + 5;
   delete temp;
@@ -629,7 +628,7 @@ void HuffBuilder::BuildCodeLens(const HistoU8 &histo_in, int src_size, int limit
       e++;
     }
   }
-  uint n = e - ents;
+  uint n = CheckedU32(e - ents);
 
   num_symbols_ = n;
   highest_sym_ = n ? e[-1].sym : 0;
@@ -651,7 +650,7 @@ void HuffBuilder::BuildCodeLens(const HistoU8 &histo_in, int src_size, int limit
     int sum;
     if (s >= n || ents[r].count < ents[s].count) {
       sum = ents[r].count;
-      ents[r].count = t;
+      ents[r].count = static_cast<uint16>(t);
       r++;
     } else {
       sum = ents[s].count;
@@ -659,13 +658,13 @@ void HuffBuilder::BuildCodeLens(const HistoU8 &histo_in, int src_size, int limit
     }
     if (s >= n || (r < t && ents[r].count < ents[s].count)) {
       sum += ents[r].count;
-      ents[r].count = t;
+      ents[r].count = static_cast<uint16>(t);
       r++;
     } else {
       sum += ents[s].count;
       s++;
     }
-    ents[t].count = sum;
+    ents[t].count = static_cast<uint16>(sum);
   }
 
   ents[(size_t)n - 2].count = 0;
@@ -678,7 +677,7 @@ void HuffBuilder::BuildCodeLens(const HistoU8 &histo_in, int src_size, int limit
     while ((int)t >= 0 && ents[t].count == d)
       u += 1, t -= 1;
     for (; (int)a > (int)u; a--, x--)
-      ents[x].count = d;
+      ents[x].count = static_cast<uint16>(d);
     a = 2 * u, d++, u = 0;
   } while (a > 0);
 
@@ -690,7 +689,7 @@ void HuffBuilder::BuildCodeLens(const HistoU8 &histo_in, int src_size, int limit
     // common case when it fits inside of limit
     for (size_t i = 0; i != n; i++) {
       unsigned len = ents[i].count;
-      sym2len_[ents[i].sym] = len;
+      sym2len_[ents[i].sym] = static_cast<uint8>(len);
       numsyms_of_len_[len]++;
     }
     max_code_len_ = max_code_len;
@@ -715,7 +714,7 @@ void HuffBuilder::LimitCodeLensPackageMerge(Entry *ents, const HistoU8 &histo, i
     }
   }
 
-  int num_symbols = e - ents;
+  int num_symbols = CheckedI32(e - ents);
   num_symbols_ = num_symbols;
   e->count = 0xFFFF;
 
@@ -742,12 +741,12 @@ void HuffBuilder::LimitCodeLensPackageMerge(Entry *ents, const HistoU8 &histo, i
       if (x + 1 >= numsyms[i - 1] || (countsum = huffents[i - 1][x].count + huffents[i - 1][x + 1].count) > num) {
         if (num == 0xFFFF)
           break;
-        huffents[i][k].count = num;
+        huffents[i][k].count = static_cast<uint16>(num);
         huffents[i][k].sym = leaf->sym;
         leaf++;
       } else {
-        huffents[i][k].count = countsum;
-        huffents[i][k].sym = x | 0x8000;
+        huffents[i][k].count = static_cast<uint16>(countsum);
+        huffents[i][k].sym = static_cast<uint16>(x | 0x8000);
         x += 2;
       }
     }
@@ -842,7 +841,7 @@ void HuffBuilder::LimitCodeLensHeuristic(Entry *ents, const HistoU8 &histo, int 
   for (int i = 0; i < num_symbols; i++) {
     int codelen = he[i].count;
     if (codelen > limit)
-      he[i].count = codelen = limit;
+      he[i].count = static_cast<uint16>(codelen = limit);
     kraft_sum += shifts[codelen];
     while (q > codelen)
       B[--q] = i;
@@ -884,7 +883,7 @@ void HuffBuilder::LimitCodeLensHeuristic(Entry *ents, const HistoU8 &histo, int 
   uint min_code_len = ents[num_symbols - 1].count;
   for (size_t i = 0; i != num_symbols; i++) {
     unsigned len = ents[i].count;
-    sym2len_[ents[i].sym] = len;
+    sym2len_[ents[i].sym] = static_cast<uint8>(len);
     numsyms_of_len_[len]++;
   }
   max_code_len_ = max_code_len;
@@ -911,7 +910,7 @@ int EncodeSymRange(uint8 *rice, uint8 *bits, uint8 *bitcount, int used_syms, int
     int ebit = ~which++ & 1;
     v += (1 << ebit) - 1;
     int nb = BSR(v >> ebit);
-    rice[i] = nb;
+    rice[i] = static_cast<uint8>(nb);
     nb += ebit;
     bits[i] = v & ((1 << nb) - 1);
     bitcount[i] = (uint8)nb;
@@ -949,7 +948,7 @@ void SplitRiceLowBits(uint8 *rest, uint8 *forced_bits, const uint8 *input, size_
   for (size_t i = 0; i != num; i++) {
     uint v = input[i];
     forced_bits[i] = v & mask;
-    rest[i] = v >> k;
+    rest[i] = static_cast<uint8>(v >> k);
   }
 }
 
@@ -993,7 +992,7 @@ void HuffBuilder::WriteTableNew(BitWriter64<1> *bits) {
       int t = len - ((avg_4x + 2) >> 2);
       avg_4x += t;
       uint32 x = EncodeZigZag32(t);
-      enc_symlen[symlen_count] = x;
+      enc_symlen[symlen_count] = static_cast<uint8>(x);
       lencount[x]++;
       symlen_count++;
     }
@@ -1017,7 +1016,7 @@ void HuffBuilder::WriteTableNew(BitWriter64<1> *bits) {
 
   uint8 sr_rice[256], sr_bits[256], sr_bitcount[256];
 
-  int symrange_count = EncodeSymRange(sr_rice, sr_bits, sr_bitcount, symlen_count, range, range_cur - range);
+  int symrange_count = EncodeSymRange(sr_rice, sr_bits, sr_bitcount, symlen_count, range, CheckedI32(range_cur - range));
   bits->Write(symlen_count - 1, 8);
   WriteNumSymRange(bits, symrange_count, symlen_count);
 
@@ -1219,7 +1218,7 @@ int EncodeArray_Huff(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_size,
     bits.WriteNoFlush(0, 1); // 0
     huff.WriteTableOld(&bits);
   }
-  int tablesizebytes = bits.GetFinalPtr() - temp;
+  int tablesizebytes = CheckedI32(bits.GetFinalPtr() - temp);
 
   int totalbytes = datasizebytes + tablesizebytes;
   if (cost + totalbytes >= *cost_ptr ||
@@ -1254,7 +1253,7 @@ int EncodeArray_Huff(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_size,
   }
 
   *cost_ptr = cost + (dst_cur - dst);
-  return dst_cur - dst;
+  return CheckedI32(dst_cur - dst);
 }
 
 int EncodeArrayU8WithHisto(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_size, const HistoU8 &histo, int opts, float speed_tradeoff, int platforms, float *cost_ptr, int level) {
@@ -1266,7 +1265,7 @@ int EncodeArrayU8WithHisto(uint8 *dst, uint8 *dst_end, const uint8 *src, int src
   if (src_size != 0 && histo_max_value == src_size)
     return EncodeArrayU8_Memset(dst, dst_end, src, src_size, opts, speed_tradeoff, platforms, cost_ptr);
 
-  float cost_thres = std::min<float>(*cost_ptr, src_size + 3);
+  float cost_thres = std::min<float>(*cost_ptr, static_cast<float>(src_size + 3));
   int comp_size = src_size;
   int mode = 0;
 
@@ -1275,7 +1274,7 @@ int EncodeArrayU8WithHisto(uint8 *dst, uint8 *dst_end, const uint8 *src, int src
   if (level >= 3 || histo_max_value >= (src_size >> 7)) {
     if (opts & kEntropyOpt_RLE) {
       float costx = GetTime_AdvRLE(platforms, src_size) * speed_tradeoff + 5;
-      int rle_size = std::min<int>(cost_thres - costx, dst_end - dst - 5);
+      int rle_size = std::min<int>(static_cast<int>(cost_thres - costx), CheckedI32(dst_end - dst - 5));
       if (rle_size > 0) {
         uint8 *temp = new uint8[rle_size];
 
@@ -1341,8 +1340,8 @@ int EncodeArrayU8WithHisto(uint8 *dst, uint8 *dst_end, const uint8 *src, int src
     dst[0] = (uint8)(src_size >> 16);
     memcpy(dst + 3, src, src_size);
     dst += 3 + src_size;
-    *cost_ptr = src_size + 3;
+    *cost_ptr = static_cast<float>(src_size + 3);
   }
 
-  return dst - dst_org;
+  return CheckedI32(dst - dst_org);
 }

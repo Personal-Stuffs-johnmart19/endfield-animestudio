@@ -5,7 +5,6 @@
 
 #pragma once
 
-#define _CRT_SECURE_NO_WARNINGS 1
 
 
 #include <stdio.h>
@@ -44,12 +43,6 @@ static inline uint32_t _rotl(uint32_t x, int n) {
 #endif
 
 
-// Legacy suppressions inherited from upstream ooz. Removing them surfaces about 390 C4244 and
-// 50 C4018 sites across the compressors and the decoder; they are tracked for a separate pass.
-#pragma warning (disable: 4244)
-#pragma warning (disable: 4530) // c++ exception handler used without unwind semantics
-#pragma warning (disable: 4018) // signed/unsigned mismatch
-
 // TODO: reference additional headers your program requires here
 typedef uint8_t byte;
 typedef uint8_t uint8;
@@ -66,4 +59,26 @@ typedef unsigned int uint;
 static inline int CheckedInt(size_t v) {
   if (v > (size_t)INT_MAX) abort();
   return (int)v;
+}
+
+// Narrowing for 64-bit pointer differences and sizes. The codecs work on int-sized buffers, so
+// these values always fit; a value outside the range means corrupt state, so stop rather than
+// truncate it.
+static inline int CheckedI32(int64_t v) {
+  if (v < INT_MIN || v > INT_MAX) abort();
+  return (int)v;
+}
+static inline int CheckedI32(uint64_t v) {
+  if (v > (uint64_t)INT_MAX) abort();
+  return (int)v;
+}
+// Unsigned 32-bit targets: accepts the uint32 range and, as the code did before, small negative
+// values that are meant to wrap (two's complement), but nothing wider.
+static inline uint32_t CheckedU32(int64_t v) {
+  if (v < INT_MIN || v > (int64_t)UINT32_MAX) abort();
+  return (uint32_t)v;
+}
+static inline uint32_t CheckedU32(uint64_t v) {
+  if (v > UINT32_MAX) abort();
+  return (uint32_t)v;
 }

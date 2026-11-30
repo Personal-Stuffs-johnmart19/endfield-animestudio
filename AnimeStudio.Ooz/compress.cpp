@@ -116,7 +116,7 @@ bool IsProbablyText(const uint8 *p, size_t size) {
 
 uint8 *WriteBlockHdr(uint8 *dst, int compr_id, bool crc, bool keyframe, bool uncompressed) {
   dst[0] = 12 + uncompressed * 0x40 + keyframe * 0x80;
-  dst[1] = compr_id + crc * 0x80;
+  dst[1] = static_cast<uint8>(compr_id + crc * 0x80);
   return dst + 2;
 }
 
@@ -177,7 +177,7 @@ int CompressQuantum(LzCoder *coder, LzTemp *lztemp, MatchLenStorage *mls,
   float total_cost = 0;
 
   while (src < src_end) {
-    int round_bytes = std::min<int>(src_end - src, coder->quantum_blocksize);
+    int round_bytes = std::min<int>(CheckedI32(src_end - src), coder->quantum_blocksize);
 
     float memset_cost = GetTime_Memset(coder->platforms, round_bytes) * coder->speed_tradeoff + round_bytes + 3;
 
@@ -192,11 +192,11 @@ int CompressQuantum(LzCoder *coder, LzTemp *lztemp, MatchLenStorage *mls,
         float lzcost = kInvalidCost;
         int chunk_type = -1, n;
         if (coder->codec_id == kCompressorLeviathan) {
-          n = LeviathanDoCompress(coder, lztemp, mls, src, round_bytes, dst + 3, dst_end, offset + src - src_org, &chunk_type, &lzcost);
+          n = LeviathanDoCompress(coder, lztemp, mls, src, round_bytes, dst + 3, dst_end, CheckedI32(offset + src - src_org), &chunk_type, &lzcost);
         } else if (coder->codec_id == kCompressorKraken) {
-          n = KrakenDoCompress(coder, lztemp, mls, src, round_bytes, dst + 3, dst_end, offset + src - src_org, &chunk_type, &lzcost);
+          n = KrakenDoCompress(coder, lztemp, mls, src, round_bytes, dst + 3, dst_end, CheckedI32(offset + src - src_org), &chunk_type, &lzcost);
         } else if (coder->codec_id == kCompressorMermaid || coder->codec_id == kCompressorSelkie) {
-          n = MermaidDoCompress(coder, lztemp, mls, src, round_bytes, dst + 3, dst_end, offset + src - src_org, &chunk_type, &lzcost);
+          n = MermaidDoCompress(coder, lztemp, mls, src, round_bytes, dst + 3, dst_end, CheckedI32(offset + src - src_org), &chunk_type, &lzcost);
         } else {
           return -1;
         }
@@ -242,7 +242,7 @@ int CompressQuantum(LzCoder *coder, LzTemp *lztemp, MatchLenStorage *mls,
     src += round_bytes;
   }
   *cost_ptr = total_cost;
-  return dst - dst_org;
+  return CheckedI32(dst - dst_org);
 }
 
 int CompressBlocks(LzCoder *coder, LzTemp *lzcomp,
@@ -253,7 +253,7 @@ int CompressBlocks(LzCoder *coder, LzTemp *lzcomp,
   uint8 *src_end = src + src_size;
 
   while (src < src_end) {
-    int round_bytes = std::min<int>(src_end - src, 0x40000);
+    int round_bytes = std::min<int>(CheckedI32(src_end - src), 0x40000);
     int bufsize_needed = GetCompressedBufferSizeNeeded(round_bytes);
 
     bool keyframe = (src == dict_base);
@@ -265,7 +265,7 @@ int CompressBlocks(LzCoder *coder, LzTemp *lzcomp,
     } else {
       uint8 *dst_qh = WriteBE24(dst_blk, round_bytes - 1);
       float cost = kInvalidCost;
-      int qn = CompressQuantum(coder, lzcomp, mls, src, round_bytes, dst_qh, dst + bufsize_needed, src - window_base, &cost);
+      int qn = CompressQuantum(coder, lzcomp, mls, src, round_bytes, dst_qh, dst + bufsize_needed, CheckedI32(src - window_base), &cost);
 
       float memset_cost = GetTime_Memset(coder->platforms, round_bytes) * coder->speed_tradeoff + round_bytes + 3;
       if (qn < 0 || qn >= round_bytes || cost > memset_cost) {
@@ -280,7 +280,7 @@ int CompressBlocks(LzCoder *coder, LzTemp *lzcomp,
 
     src += round_bytes;
   }
-  return dst - dst_org;
+  return CheckedI32(dst - dst_org);
 }
 
 static const int lrm_step_size = 6;
@@ -296,7 +296,7 @@ int Compress(LzCoder *coder, uint8 *src_in, uint8 *dst, int src_size, uint8 *src
     src_window_base = src_in;
 
   if (coder->compression_level >= 5) {
-    int total_window = src_in + src_size - src_window_base;
+    int total_window = CheckedI32(src_in + src_size - src_window_base);
     int src_size_left = src_size;
 
     int local_dictsize = coder->opts->maxLocalDictionarySize;
@@ -325,7 +325,7 @@ int Compress(LzCoder *coder, uint8 *src_in, uint8 *dst, int src_size, uint8 *src
         round_bytes = src_size_left;
       int dictsize = 0;
       if (round_bytes < local_dictsize)
-        dictsize = std::min<int>(std::min<int>(bytes_per_round, src_cur - src_window_base), local_dictsize - round_bytes);
+        dictsize = std::min<int>(std::min<int>(bytes_per_round, CheckedI32(src_cur - src_window_base)), local_dictsize - round_bytes);
       if (coder->opts->dictionarySize > 0)
         dictsize = std::min(dictsize, coder->opts->dictionarySize);
 
@@ -340,9 +340,9 @@ int Compress(LzCoder *coder, uint8 *src_in, uint8 *dst, int src_size, uint8 *src
       mls->window_base = src_cur;
 
       if (coder->compression_level >= 6) {
-        FindMatchesSuffixTrie(dict_base, src_cur - dict_base + round_bytes, mls, 4, src_cur - dict_base, lrm_table);
+        FindMatchesSuffixTrie(dict_base, CheckedI32(src_cur - dict_base + round_bytes), mls, 4, CheckedI32(src_cur - dict_base), lrm_table);
       } else {
-        FindMatchesHashBased(dict_base, src_cur - dict_base + round_bytes, mls, 4, src_cur - dict_base, lrm_table);
+        FindMatchesHashBased(dict_base, CheckedI32(src_cur - dict_base + round_bytes), mls, 4, CheckedI32(src_cur - dict_base), lrm_table);
       }
 
       int n = CompressBlocks(coder, &lztemp, src_cur, dst, round_bytes, dict_base, cur_window_base, lrm_table, mls);
@@ -360,7 +360,7 @@ int Compress(LzCoder *coder, uint8 *src_in, uint8 *dst, int src_size, uint8 *src
     int n = CompressBlocks(coder, &lztemp, src_in, dst, src_size, src_window_base, src_window_base, NULL, NULL);
     dst += n;
   }
-  return dst - dst_org;
+  return CheckedI32(dst - dst_org);
 }
 
 const CompressOptions *GetDefaultCompressOpts(int level) {

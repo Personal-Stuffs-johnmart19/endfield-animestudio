@@ -117,7 +117,7 @@ void CreateLzHasher(LzCoder *coder, const uint8 *src_base, const uint8 *src_star
     hasher->SetBaseWithoutPreload(src_start);
   } else {
     const CompressOptions *copts = coder->opts;
-    int preload_len = src_start - src_base;
+    int preload_len = CheckedI32(src_start - src_base);
 
     if (coder->compression_level >= 5 && copts->makeLongRangeMatcher)
       preload_len = std::min(preload_len, copts->maxLocalDictionarySize);
@@ -126,7 +126,7 @@ void CreateLzHasher(LzCoder *coder, const uint8 *src_base, const uint8 *src_star
       preload_len = std::min(preload_len, copts->dictionarySize);
     preload_len = std::min(preload_len, MaxPreload);
 
-    int pos = src_start - src_base;
+    int pos = CheckedI32(src_start - src_base);
     if (!copts->seekChunkReset || ((pos & 0x3FFFF || pos & (copts->seekChunkLen - 1)) && pos <= copts->seekChunkLen)) {
       hasher->SetBaseAndPreload(src_base, src_start, preload_len);
     } else {

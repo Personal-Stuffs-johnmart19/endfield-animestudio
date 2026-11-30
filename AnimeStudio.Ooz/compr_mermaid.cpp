@@ -98,10 +98,10 @@ static inline void Mermaid_WriteLenValue(MermaidWriter &mw, uint t) {
   uint8 *len_ptr = mw.length_cur;
   if (t > 251) {
     *len_ptr = (t & 3) - 4;
-    *(uint16*)(len_ptr + 1) = (t - ((t & 3) + 252)) >> 2;
+    *(uint16*)(len_ptr + 1) = static_cast<uint16>((t - ((t & 3) + 252)) >> 2);
     len_ptr += 3;
   } else {
-    *len_ptr++ = t;
+    *len_ptr++ = static_cast<uint8>(t);
   }
   mw.length_cur = len_ptr;
 }
@@ -110,15 +110,15 @@ static inline void Mermaid_WriteOff32(MermaidWriter &mw, uint off) {
   uint8 *p = mw.off32_cur;
   if (off >= 0xC00000) {
     uint t = (off & 0x3FFFFF) | 0xC00000;
-    p[0] = t;
-    p[1] = t >> 8;
-    p[2] = t >> 16;
-    p[3] = (off - t) >> 22;
+    p[0] = static_cast<uint8>(t);
+    p[1] = static_cast<uint8>(t >> 8);
+    p[2] = static_cast<uint8>(t >> 16);
+    p[3] = static_cast<uint8>((off - t) >> 22);
     p += 4;
   } else {
-    p[0] = off;
-    p[1] = off >> 8;
-    p[2] = off >> 16;
+    p[0] = static_cast<uint8>(off);
+    p[1] = static_cast<uint8>(off >> 8);
+    p[2] = static_cast<uint8>(off >> 16);
     p += 3;
   }
   mw.off32_cur = p;
@@ -148,24 +148,24 @@ static inline void Mermaid_WriteComplexOffs(MermaidWriter &mw, uint ml, uint lrl
 
   if (offs <= 0xffff && ml < 91) {
     uint ml_cur = std::min(ml, 15u);
-    uint8 token = lrl + 8 * ml_cur;
+    uint8 token = static_cast<uint8>(lrl + 8 * ml_cur);
     if (offs == 0) {
       token += 0x80;
     } else {
-      *mw.off16_cur++ = offs;
+      *mw.off16_cur++ = static_cast<uint16>(offs);
     }
     ml -= ml_cur;
     *mw.token_cur++ = token;
 
     while (ml) {
       uint ml_step = std::min(ml, 15u);
-      *mw.token_cur++ = 0x80 + 8 * ml_step;
+      *mw.token_cur++ = static_cast<uint8>(0x80 + 8 * ml_step);
       ml -= ml_step;
     }
   } else {
     mw.complex_token_count++;
     if (lrl)
-      *mw.token_cur++ = 0x80 + lrl;
+      *mw.token_cur++ = static_cast<uint8>(0x80 + lrl);
 
     if (offs == 0)
       offs = -(int)last_offs;
@@ -175,7 +175,7 @@ static inline void Mermaid_WriteComplexOffs(MermaidWriter &mw, uint ml, uint lrl
 
     if (offs > 0xffff) {
       if (ml - 5 <= 23) {
-        tok = ml - 5;
+        tok = static_cast<uint8>(ml - 5);
         lenval = -1;
       } else {
         tok = 2;
@@ -190,9 +190,9 @@ static inline void Mermaid_WriteComplexOffs(MermaidWriter &mw, uint ml, uint lrl
       Mermaid_WriteLenValue(mw, lenval);
       
     if (offs > 0xffff) {
-      Mermaid_WriteOff32(mw, offs + mw.src_ptr + mw.cur_block_start_2 - lit_end);
+      Mermaid_WriteOff32(mw, CheckedU32(offs + mw.src_ptr + mw.cur_block_start_2 - lit_end));
     } else {
-      *mw.off16_cur++ = offs;
+      *mw.off16_cur++ = static_cast<uint16>(offs);
     }
   }
 }
@@ -207,9 +207,9 @@ static inline void Mermaid_WriteOffs(MermaidWriter &mw, int ml, int lrl, int off
                                               simde_mm_loadl_epi64((const simde__m128i *)&lit_start[last_offs])));
       mw.litsub_cur += lrl;
     }
-    *mw.token_cur++ = ((offs == 0) << 7) + lrl + 8 * ml;
+    *mw.token_cur++ = static_cast<uint8>(((offs == 0) << 7) + lrl + 8 * ml);
     if (offs != 0)
-      *mw.off16_cur++ = offs;
+      *mw.off16_cur++ = static_cast<uint16>(offs);
   } else {
     Mermaid_WriteComplexOffs(mw, ml, lrl, offs, last_offs, lit_start);
   }
@@ -276,7 +276,7 @@ struct MermaidHistos {
 };
 
 static float GetTime_MermaidOff16(int platforms, int num) {
-  return CombineCostComponents1A(platforms, num, 0.270f, 0.428f, 0.550f, 0.213f,
+  return CombineCostComponents1A(platforms, static_cast<float>(num), 0.270f, 0.428f, 0.550f, 0.213f,
                                                  24.0f, 53.0f, 62.0f, 33.0f);
 }
 
@@ -297,7 +297,7 @@ static float GetTime_Selkie(int platforms, int len, int toks, int ctoks, int lit
 }
 
 static float GetTime_MermaidSelkieOff32(int platforms, int num) {
-  return CombineCostComponents1A(platforms, num, 1.285f, 3.369f, 2.446f, 1.032f,
+  return CombineCostComponents1A(platforms, static_cast<float>(num), 1.285f, 3.369f, 2.446f, 1.032f,
                                                  56.010f, 33.347f, 133.394f, 67.640f);
 }
 
@@ -305,7 +305,7 @@ int Mermaid_WriteLzTable(float *cost_ptr, int *chunk_type_ptr, MermaidHistos *mh
   bool is_mermaid = coder->codec_id == kCompressorMermaid;
   const uint8 *src = mw->src_ptr;
   int src_len = mw->src_len;
-  int token_count = mw->token_cur - mw->token_start;
+  int token_count = CheckedI32(mw->token_cur - mw->token_start);
   uint8 *dst_org = dst;
   if (token_count == 0 && (!is_mermaid || mw->litsub_start == NULL))
     return src_len;
@@ -322,14 +322,14 @@ int Mermaid_WriteLzTable(float *cost_ptr, int *chunk_type_ptr, MermaidHistos *mh
     initial_bytes = 8;
   }
 
-  int lit_count = mw->lit_cur - mw->lit_start;
-  int litsub_count = mw->litsub_cur - mw->litsub_start;
+  int lit_count = CheckedI32(mw->lit_cur - mw->lit_start);
+  int litsub_count = CheckedI32(mw->litsub_cur - mw->litsub_start);
 
   HistoU8 litsub_histo;
   HistoU8 lit_histo;
 
   float lit_cost = kInvalidCost;
-  float raw_lit_cost = lit_count + 3;
+  float raw_lit_cost = static_cast<float>(lit_count + 3);
   
   if (lit_count == 0 && litsub_count > 0) {
     *chunk_type_ptr = 0;
@@ -346,7 +346,7 @@ int Mermaid_WriteLzTable(float *cost_ptr, int *chunk_type_ptr, MermaidHistos *mh
     int n, n_lits = -1;
     if (mw->litsub_start) {
       CountBytesHistoU8(mw->litsub_start, lit_count, &litsub_histo);
-      float litsub_cost = CombineCostComponents1(platforms, lit_count, 0.324f, 0.433f, 0.550f, 0.289f) * speed_tradeoff;
+      float litsub_cost = CombineCostComponents1(platforms, static_cast<float>(lit_count), 0.324f, 0.433f, 0.550f, 0.289f) * speed_tradeoff;
       if (level >= 6 || GetHistoCostApprox(lit_histo, lit_count) * 0.125f > GetHistoCostApprox(litsub_histo, lit_count) * 0.125f + litsub_cost) {
         *chunk_type_ptr = 0;
         n_lits = EncodeArrayU8WithHisto(dst, dst_end, mw->litsub_start, lit_count, litsub_histo, eopts, speed_tradeoff, platforms, &lit_cost, level);
@@ -377,9 +377,9 @@ int Mermaid_WriteLzTable(float *cost_ptr, int *chunk_type_ptr, MermaidHistos *mh
       EncodeArrayU8_Memcpy(dst, dst_end, mw->lit_start, lit_count);
     } else {
       // selkie always writes lits directly to the stream
-      dst[0] = lit_count >> 16;
-      dst[1] = lit_count >> 8;
-      dst[2] = lit_count;
+      dst[0] = static_cast<uint8>(lit_count >> 16);
+      dst[1] = static_cast<uint8>(lit_count >> 8);
+      dst[2] = static_cast<uint8>(lit_count);
     }
     dst += n_lits;
   }
@@ -390,7 +390,7 @@ int Mermaid_WriteLzTable(float *cost_ptr, int *chunk_type_ptr, MermaidHistos *mh
   if (is_mermaid) {
     n_token = EncodeArrayU8(dst, dst_end, mw->token_start, token_count, eopts, speed_tradeoff, platforms, &tok_cost, level, mh ? &mh->tok : NULL);
   } else {
-    tok_cost = token_count + 3;
+    tok_cost = static_cast<float>(token_count + 3);
     n_token = EncodeArrayU8_Memcpy(dst, dst_end, mw->token_start, token_count);
   }
   if (n_token < 0)
@@ -403,10 +403,10 @@ int Mermaid_WriteLzTable(float *cost_ptr, int *chunk_type_ptr, MermaidHistos *mh
     return src_len;
 
   if (src_len > 0x10000)
-    *(uint16*)postadd(dst,2) = mw->tok_stream_2_offs;
+    *(uint16*)postadd(dst,2) = static_cast<uint16>(mw->tok_stream_2_offs);
 
-  int off16_count = mw->off16_cur - mw->off16_start;
-  float off16_cost = off16_count * 2;
+  int off16_count = CheckedI32(mw->off16_cur - mw->off16_start);
+  float off16_cost = static_cast<float>(off16_count * 2);
   uint off16_bytes;
 
   if (is_mermaid && off16_count >= 32) {
@@ -434,10 +434,10 @@ int Mermaid_WriteLzTable(float *cost_ptr, int *chunk_type_ptr, MermaidHistos *mh
     memcpy(postadd(dst, off16_bytes), off16_dst, off16_bytes);
   } else {
 encode_off16_memcpy:
-    off16_bytes = (uintptr_t)mw->off16_cur - (uintptr_t)mw->off16_start;
+    off16_bytes = CheckedU32((uintptr_t)mw->off16_cur - (uintptr_t)mw->off16_start);
     if (off16_bytes + 2 >= dst_end - dst)
       return src_len;
-    *(uint16*)postadd(dst,2) = off16_count;
+    *(uint16*)postadd(dst,2) = static_cast<uint16>(off16_count);
     memcpy(postadd(dst, off16_bytes), mw->off16_start, off16_bytes);
   }
   int off32_count = mw->off32_count_1 + mw->off32_count_2;
@@ -455,16 +455,16 @@ encode_off16_memcpy:
   *(uint32*)postadd(dst, 3) = v;
 
   if (mw->off32_count_1 >= 4095)
-    *(uint16*)postadd(dst, 2) = mw->off32_count_1;
+    *(uint16*)postadd(dst, 2) = static_cast<uint16>(mw->off32_count_1);
   if (mw->off32_count_2 >= 4095)
-    *(uint16*)postadd(dst, 2) = mw->off32_count_2;
+    *(uint16*)postadd(dst, 2) = static_cast<uint16>(mw->off32_count_2);
 
-  uint off32_byte_count = mw->off32_cur - mw->off32_start;
+  uint off32_byte_count = CheckedU32(mw->off32_cur - mw->off32_start);
   if (off32_byte_count >= dst_end - dst)
     return src_len;
   memcpy(postadd(dst, off32_byte_count), mw->off32_start, off32_byte_count);
 
-  uint len_count = mw->length_cur - mw->length_start;
+  uint len_count = CheckedU32(mw->length_cur - mw->length_start);
   if (len_count >= dst_end - dst)
     return src_len;
   memcpy(postadd(dst, len_count), mw->length_start, len_count);
@@ -476,9 +476,9 @@ encode_off16_memcpy:
                               GetTime_Selkie(platforms, src_len, token_count, mw->complex_token_count, lit_count);
   
   float off32_time = GetTime_MermaidSelkieOff32(platforms, off32_count) * speed_tradeoff;
-  int extra = dst - dst_after_tokens - off16_bytes;
+  int extra = CheckedI32(dst - dst_after_tokens - off16_bytes);
   *cost_ptr = off32_time + (tok_cost + lit_cost + time * speed_tradeoff + extra + off16_cost + initial_bytes);
-  return dst - dst_org;
+  return CheckedI32(dst - dst_org);
 }
 
 static __forceinline bool MermaidIsBetterThanRecent(int rml, int ml, int offs) {
@@ -524,7 +524,7 @@ __forceinline LengthAndOffset MermaidFast_GetMatch(const uint8 *src_cur, const u
     for (size_t hashidx = 0; hashidx != Hasher::NumHash; hashidx++) {
       if ((cur_hash_ptr[hashidx] & 0xfc000000) == (hp.hi & 0xfc000000)) {
         uint32 cur_offs = (hp.pos - cur_hash_ptr[hashidx]) & 0x3ffffff;
-        if (cur_offs > 8 && cur_offs < dict_size && *(uint32*)(src_cur - cur_offs) == u32_at_src) {
+        if (cur_offs > 8 && cur_offs < static_cast<uint>(dict_size) && *(uint32*)(src_cur - cur_offs) == u32_at_src) {
           uint32 cur_ml = 4 + CountMatchingBytes(src_cur + 4, src_end_safe, cur_offs);
           if (cur_ml > best_ml && cur_ml >= minlen[31 - BSR(cur_offs)] &&
               MermaidIsMatchBetter(cur_ml, cur_offs, best_ml, best_offs)) {
@@ -540,7 +540,7 @@ __forceinline LengthAndOffset MermaidFast_GetMatch(const uint8 *src_cur, const u
 
   if (*(uint32*)(src_cur - 8) == u32_at_src) {
     uint32 cur_ml = 4 + CountMatchingBytes(src_cur + 4, src_end_safe, 8);
-    if (cur_ml >= best_ml && cur_ml >= min_match_length)
+    if (cur_ml >= best_ml && cur_ml >= static_cast<uint>(min_match_length))
       best_ml = cur_ml, best_offs = 8;
   }
   hasher->Insert(hp);
@@ -577,11 +577,11 @@ __forceinline LengthAndOffset MermaidFast_GetMatch(const uint8 *src_cur, const u
   if (offs <= 0xffff) {
     if (offs) {
       int max_loops = 8;
-      while (offs < dict_size) {
+      while (offs < static_cast<uint>(dict_size)) {
         if (offs > 8) {
           if (*(uint32*)(src_cur - offs) == u32_at_src && (best_ml < 4 || (src_cur + best_ml < src_end_safe && *(src_cur + best_ml) == *(src_cur - offs + best_ml)) )) {
             uint32 ml = 4 + CountMatchingBytes(src_cur + 4, src_end_safe, offs);
-            if (ml > best_ml && ml >= min_match_length)
+            if (ml > best_ml && ml >= static_cast<uint>(min_match_length))
               best_ml = ml, best_offs = offs;
           }
           if (!--max_loops)
@@ -594,16 +594,16 @@ __forceinline LengthAndOffset MermaidFast_GetMatch(const uint8 *src_cur, const u
           break;
       }
     }
-  } else if (offs < dict_size && *(uint32*)(src_cur - offs) == u32_at_src) {
+  } else if (offs < static_cast<uint>(dict_size) && *(uint32*)(src_cur - offs) == u32_at_src) {
     uint32 ml = 4 + CountMatchingBytes(src_cur + 4, src_end_safe, offs);
-    if (ml > min_match_length && ml >= minlen[31 - BSR(offs)])
+    if (ml > static_cast<uint>(min_match_length) && ml >= minlen[31 - BSR(offs)])
       best_ml = ml, best_offs = offs;
   }
   // Look in the long table
   hashval = hasher->longhash_[hp.hash_b];
   if (((hp.hash_b_hi ^ hashval) & 0x3F) == 0) {
     offs = hp.pos - (hashval >> 6);
-    if (offs >= 8 && offs < dict_size && *(uint32*)(src_cur - offs) == u32_at_src) {
+    if (offs >= 8 && offs < static_cast<uint>(dict_size) && *(uint32*)(src_cur - offs) == u32_at_src) {
       uint32 ml = 4 + CountMatchingBytes(src_cur + 4, src_end_safe, offs);
       if (ml >= minlen[31 - BSR(offs)] && MermaidIsMatchBetter(ml, offs, best_ml, best_offs))
         best_ml = ml, best_offs = offs;
@@ -612,7 +612,7 @@ __forceinline LengthAndOffset MermaidFast_GetMatch(const uint8 *src_cur, const u
   // Look at offs -8
   if (*(uint32*)(src_cur - 8) == u32_at_src) {
     uint32 ml = 4 + CountMatchingBytes(src_cur + 4, src_end_safe, 8);
-    if (ml >= best_ml && ml >= min_match_length)
+    if (ml >= best_ml && ml >= static_cast<uint>(min_match_length))
       best_ml = ml, best_offs = 8;
   }
   hasher->Insert(hp);
@@ -666,7 +666,7 @@ struct MermaidCompressFast {
         while (src_cur > lit_start && src_cur - hasher->src_base_ > actual_offs && src_cur[-1] == src_cur[-actual_offs - 1])
           src_cur--, m.length++;
 
-        Mermaid_WriteOffsWithLit1(mw, m.length, src_cur - lit_start, m.offset, last_offs, lit_start);
+        Mermaid_WriteOffsWithLit1(mw, m.length, CheckedI32(src_cur - lit_start), m.offset, last_offs, lit_start);
 
         last_offs = -actual_offs;
         src_cur += m.length;
@@ -709,14 +709,15 @@ struct MermaidCompressVeryfast {
         uint32 u32_at_cur = *(uint32*)src_cur;
         hash = &hash_ptr[(size_t)(*(uint64*)src_cur * hashmult >> hashshift)];
         uint32 hashval = *hash;
-        *hash = src_cur - src_base;
+        // Hash slots keep the low bits of the position (16-bit tables wrap by design).
+        *hash = static_cast<typename Hasher::ElemType>(src_cur - src_base);
 
         uint32 xor_val = u32_at_cur ^ *(uint32*)(src_cur + last_offs);
         if ((xor_val & 0xffffff00) == 0) {
           // 1 byte literal and at least 3 recent match
           src_cur += 1;
           offs_or_recent = 0;
-          hash_ptr[(size_t)(*(uint64*)src_cur * hashmult >> hashshift)] = src_cur - src_base;
+          hash_ptr[(size_t)(*(uint64*)src_cur * hashmult >> hashshift)] = static_cast<typename Hasher::ElemType>(src_cur - src_base);
           cur_offs = last_offs;
           match_end = MermaidMatchLength(src_cur + 3, src_end_safe, cur_offs);
         } else {
@@ -748,7 +749,7 @@ no_match:
               if (Level >= -2)
                 skip++;
               else
-                skip = std::min<int>(skip + ((src_cur - lit_start) >> 1), 296);
+                skip = std::min<int>(CheckedI32(skip + ((src_cur - lit_start) >> 1)), 296);
 
               src_cur = src_cur_next;
               continue;
@@ -760,9 +761,9 @@ no_match:
                src_cur[-1] == src_cur[cur_offs - 1])
           src_cur--;
 
-        int ml = match_end - src_cur;
+        int ml = CheckedI32(match_end - src_cur);
         Mermaid_WriteOffs(mw, ml,
-                          src_cur - lit_start, offs_or_recent, last_offs, lit_start);
+                          CheckedI32(src_cur - lit_start), offs_or_recent, last_offs, lit_start);
 
         lit_start = src_cur = match_end;
         skip = 1 << SkipFactor;
@@ -772,7 +773,7 @@ no_match:
         if (Level >= 2) {
           const uint8 *matchstart = src_cur - ml;
           for (int i = 1; i < ml; i *= 2)
-            hash_ptr[(size_t)(*(uint64*)(i + matchstart) * hashmult >> hashshift)] = i + matchstart - src_base;
+            hash_ptr[(size_t)(*(uint64*)(i + matchstart) * hashmult >> hashshift)] = static_cast<typename Hasher::ElemType>(i + matchstart - src_base);
         }
       }
     }
@@ -831,7 +832,7 @@ static int MermaidCompressLoop(LzCoder *coder, LzTemp *lztemp, MatchLenStorage *
       block_end = src + mw.block1_size;
       mw.cur_block_start_2 = 0; 
     } else {
-      mw.tok_stream_2_offs = mw.token_cur - mw.token_start;
+      mw.tok_stream_2_offs = CheckedI32(mw.token_cur - mw.token_start);
       if (!mw.block2_size)
         break;
       src_cur = src + mw.block1_size;
@@ -876,7 +877,7 @@ static LengthAndOffset Mermaid_GetLzMatch(const LengthAndOffset *lao, int recent
     if (ml < min_match_len)
       break;
     if (ml > src_end - src_cur) {
-      ml = src_end - src_cur;
+      ml = CheckedI32(src_end - src_cur);
       if (ml < min_match_len)
         break;
     }
@@ -894,7 +895,7 @@ static LengthAndOffset Mermaid_GetLzMatch(const LengthAndOffset *lao, int recent
       if (ml < min_match_len)
         continue;
     }
-    if (ml >= min_match_lens[31 - BSR(offs)] && MermaidIsMatchBetter(ml, offs, best_ml, best_offs))
+    if (static_cast<uint>(ml) >= min_match_lens[31 - BSR(offs)] && MermaidIsMatchBetter(ml, offs, best_ml, best_offs))
       best_ml = ml, best_offs = offs;
   }
   if (!MermaidIsBetterThanRecent(recent_ml, best_ml, best_offs))
@@ -929,7 +930,7 @@ static int MermaidCollectStats(float *cost_ptr, int *chunk_type_ptr, MermaidHist
       pos_end = mw.block1_size;
       mw.cur_block_start_2 = 0;
     } else {
-      mw.tok_stream_2_offs = mw.token_cur - mw.token_start;
+      mw.tok_stream_2_offs = CheckedI32(mw.token_cur - mw.token_start);
       if (!mw.block2_size)
         break;
       pos = mw.block1_size;
@@ -939,7 +940,7 @@ static int MermaidCollectStats(float *cost_ptr, int *chunk_type_ptr, MermaidHist
     mw.off32_count = 0;
 
     const uint8 *src_end = src + std::min(src_len - 16, pos_end);
-    int bytes_minus5 = src_end - src - 5;
+    int bytes_minus5 = CheckedI32(src_end - src - 5);
 
     int lit_start = pos;
     while (pos < bytes_minus5) {
@@ -1036,7 +1037,7 @@ static int Mermaid_WriteTokens(float *cost_ptr, int *chunk_type_ptr, MermaidHist
       tok = 0;
       tok_end = middle_token_count;
     } else {
-      mw.tok_stream_2_offs = mw.token_cur - mw.token_start;
+      mw.tok_stream_2_offs = CheckedI32(mw.token_cur - mw.token_start);
       if (!mw.block2_size)
         break;
       pos = mw.block1_size;
@@ -1131,7 +1132,7 @@ static __forceinline void CheckQuickMatchAfter(MermaidState *S, int cur_pos, int
                                  const uint8 *src, const uint8 *src_end) {
   uint lit_bytes;
   if (GetNumLitsBeforeMatch(&src[ml], offs, &lit_bytes)) {
-    if (cur_pos + ml + lit_bytes < end_pos) {
+    if (cur_pos + ml + lit_bytes < static_cast<uint>(end_pos)) {
       int n = CountMatchingBytes(&src[ml + lit_bytes], src_end, offs);
       if (n)  {
         int bits = bits_base + 0x110 + (lit_bytes << 8);
@@ -1249,9 +1250,9 @@ static void Selkie_DoOptimal(MermaidState *S, int *offs_ptr, int *final_pos_ptr,
       for (size_t lao_index = 0; lao_index < 4; lao_index++) {
         uint lao_ml = lao_cur[lao_index].length;
         uint lao_offs = lao_cur[lao_index].offset;
-        if (lao_ml < min_match_len)
+        if (lao_ml < static_cast<uint>(min_match_len))
           break;
-        lao_ml = std::min<uint>(lao_ml, src_end_safe - src_cur);
+        lao_ml = std::min<uint>(lao_ml, CheckedU32(src_end_safe - src_cur));
         if (lao_offs >= dict_size)
           continue;
         if (lao_offs < 8) {
@@ -1262,7 +1263,7 @@ static void Selkie_DoOptimal(MermaidState *S, int *offs_ptr, int *final_pos_ptr,
           if (lao_offs > src_cur - window_base)
             continue;
           lao_ml = GetMatchlengthQMin4(src_cur, lao_offs, src_end_safe, u32_at_cur);
-          if (lao_ml < min_match_len)
+          if (lao_ml < static_cast<uint>(min_match_len))
             continue;
         }
         if (lao_ml >= min_match_lens[31-BSR(lao_offs)]) {
@@ -1284,7 +1285,7 @@ static void Selkie_DoOptimal(MermaidState *S, int *offs_ptr, int *final_pos_ptr,
       if (ml8 >= min_match_len) {
         match[num_match].length = ml8;
         match[num_match++].offset = 8;
-        if (ml8 > best_ml) {
+        if (static_cast<uint>(ml8) > best_ml) {
           best_ml = ml8;
           best_offs = 8;
           if (ml8 >= 91)
@@ -1312,7 +1313,7 @@ static void Selkie_DoOptimal(MermaidState *S, int *offs_ptr, int *final_pos_ptr,
             uint offs = match[midx].offset;
             if (offs <= 0xffff || offs == org_offs)
               continue;
-            if (ml < minmatch_long)
+            if (ml < static_cast<uint>(minmatch_long))
               break;
 
             int tbits = bits + ((round_start + offs - pos < 0xc00000) ? 0x450 : 0x550);
@@ -1325,7 +1326,7 @@ static void Selkie_DoOptimal(MermaidState *S, int *offs_ptr, int *final_pos_ptr,
               tbits += ((ml > 251 + 29 ? 3 : 1) * 256) + 24;
             CheckBetter(cur_st + ml, pos + ml, tbits, lrl, ml, offs, &max_offset);
             CheckQuickMatchAfter(S, pos, end_pos, ml, lrl, offs, tbits, src_cur, src_end_safe);
-            if (ml > minmatch_long)
+            if (ml > static_cast<uint>(minmatch_long))
               CheckBetter(cur_st + ml - 1, pos + ml - 1, tbits, lrl, ml - 1, offs, &max_offset);
           }
         }
@@ -1340,9 +1341,9 @@ static void Selkie_DoOptimal(MermaidState *S, int *offs_ptr, int *final_pos_ptr,
           if (ml <= 15) {
             CheckBetter(cur_st + ml, pos + ml, tbits, best_lrl, ml, offs, &max_offset);
             CheckQuickMatchAfter(S, pos, end_pos, ml, best_lrl, offs, tbits, src_cur, src_end_safe);
-            if (ml > min_match_len) {
+            if (ml > static_cast<uint>(min_match_len)) {
               CheckBetter(cur_st + ml - 1, pos + ml - 1, tbits, best_lrl, ml - 1, offs, &max_offset);
-              if (ml > min_match_len + 1)
+              if (ml > static_cast<uint>(min_match_len) + 1)
                 CheckBetter(cur_st + ml - 2, pos + ml - 2, tbits, best_lrl, ml - 2, offs, &max_offset);
             }
           } else {
@@ -1449,7 +1450,7 @@ static inline void CheckQuickMatchAfterMermaid(MermaidState *S, int cur_pos, int
                                  const uint8 *src_cur, const uint8 *src_end, Mermaid::CostModel &cm, uint8 chunk_type_mask, int *chunk_max) {
   uint lit_bytes;
   if (GetNumLitsBeforeMatch(&src_cur[ml], offs, &lit_bytes)) {
-    if (cur_pos + ml + lit_bytes < end_pos) {
+    if (cur_pos + ml + lit_bytes < static_cast<uint>(end_pos)) {
       int n = CountMatchingBytes(&src_cur[ml + lit_bytes], src_end, offs);
       if (n) {
         n = std::min(n, 15);
@@ -1569,7 +1570,7 @@ next_outer_loop:
             int bits = lit_bits + S[lit_start].bits + cm.tok[0] + (lrl_cur > 251 + 64 ? 3 : 1) * 256;
             CheckBetter(cur_st, pos, bits, lrl_cur, 0, S[lit_start].offs, NULL);
           }
-          if (cur_st->ml > 1 && S[lit_start].bits + lit_bits + Mermaid::BitsForLitlen(cm, lrl_cur) >= cur_st->bits) {
+          if (cur_st->ml > 1 && S[lit_start].bits + lit_bits + Mermaid::BitsForLitlen(cm, lrl_cur) >= static_cast<uint>(cur_st->bits)) {
             lit_start = pos;
             lit_bits = 0;
           }
@@ -1618,9 +1619,9 @@ next_outer_loop:
       for (size_t lao_index = 0; lao_index < 4; lao_index++) {
         uint lao_ml = lao_cur[lao_index].length;
         uint lao_offs = lao_cur[lao_index].offset;
-        if (lao_ml < min_match_len)
+        if (lao_ml < static_cast<uint>(min_match_len))
           break;
-        lao_ml = std::min<uint>(lao_ml, src_end_safe - src_cur);
+        lao_ml = std::min<uint>(lao_ml, CheckedU32(src_end_safe - src_cur));
         if (lao_offs >= dict_size)
           continue;
         if (lao_offs < 8) {
@@ -1631,7 +1632,7 @@ next_outer_loop:
           if (lao_offs > src_cur - window_base)
             continue;
           lao_ml = GetMatchlengthQMin4(src_cur, lao_offs, src_end_safe, u32_at_cur);
-          if (lao_ml < min_match_len)
+          if (lao_ml < static_cast<uint>(min_match_len))
             continue;
         }
         if (lao_ml >= min_match_lens[31 - BSR(lao_offs)]) {
@@ -1652,7 +1653,7 @@ next_outer_loop:
       if (ml8 >= min_match_len) {
         match[num_match].length = ml8;
         match[num_match++].offset = 8;
-        if (ml8 > best_ml) {
+        if (static_cast<uint>(ml8) > best_ml) {
           best_ml = ml8;
           best_offs = 8;
           if (ml8 >= 91)
@@ -1690,7 +1691,7 @@ next_outer_loop:
           uint offs = match[midx].offset;
           if (offs <= 0xffff || offs == org_offs)
             continue;
-          if (ml < minmatch_long)
+          if (ml < static_cast<uint>(minmatch_long))
             break;
 
           uint tbits = best_bits + cm.tok[ml <= 28 ? ml - 5 : 2] + ((pos_start + offs - pos < 0xc00000) ? 3 * 256 : 4 * 256) + 0x80;
@@ -1731,7 +1732,7 @@ next_outer_loop:
             uint ubits = tbits + cm.tok[0x80 + tlrl + ml * 8];
             CheckBetter(cur_st + ml, pos + ml, ubits, tlrl, ml, offs, &chunk_max);
             CheckQuickMatchAfterMermaid(S, pos, src_len_minus5, ml, tlrl, offs, ubits, src_cur, src_end_safe, cm, chunk_type_mask, &chunk_max);
-            for(uint i = 2; i < ml; i++)
+            for(uint i = 2; i < static_cast<uint>(ml); i++)
               CheckBetter(cur_st + i, pos + i, tbits + cm.tok[0x80 + i * 8 + tlrl], tlrl, i, offs, &chunk_max);
           } else {
             int ubits = tbits + cm.tok[0xf8 + tlrl];
@@ -1829,7 +1830,7 @@ int MermaidOptimal(LzCoder *coder, LzTemp *lztemp, MatchLenStorage *mls, const u
   LengthAndOffset *lao = (LengthAndOffset *)lztemp->allmatch_scratch.Allocate(sizeof(LengthAndOffset) * 4 * src_len);
 
   const uint8 *window_base = mls->window_base;
-  ExtractLaoFromMls(mls, src - window_base, src_len, lao, 4);
+  ExtractLaoFromMls(mls, CheckedI32(src - window_base), src_len, lao, 4);
 
   MermaidTokArray lz_token_array;
   lz_token_array.capacity = src_len >> 1;
@@ -1903,7 +1904,7 @@ int MermaidOptimal(LzCoder *coder, LzTemp *lztemp, MatchLenStorage *mls, const u
     S[pos].extracopy = 0;
 
     const uint8 *src_end_safe = std::min(src + src_len - 16, src + round_start + round_bytes);
-    int src_len_minus5 = src_end_safe - src - 5;
+    int src_len_minus5 = CheckedI32(src_end_safe - src - 5);
 
     if (is_mermaid) {
       Mermaid_DoOptimal(&lz_token_array, S, &recent0,
