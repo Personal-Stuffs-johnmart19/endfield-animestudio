@@ -5,18 +5,22 @@ param(
     # Copy the verified DLLs into AnimeStudio.Libraries and rewrite NATIVE-MANIFEST.json.
     [switch]$Install,
     # MSVC compiler version (folder under VC\Tools\MSVC). Defaults to the toolset's default version.
-    [string]$VCToolsVersion
+    [string]$VCToolsVersion,
+    # Autodesk FBX SDK root for AnimeStudio.FBXNative. Defaults to FBX_SDK_DIR, then the 2020.3.11
+    # install path. When the SDK is absent FBXNative is skipped and stays as committed.
+    [string]$FbxSdkDir
 )
 
 # Builds the native libraries the managed build and the portable package consume:
-# HLSLDecompiler, Ooz and every AnimeStudio.ACL.* variant. FBXNative (Autodesk FBX SDK licence)
-# and FMOD (vendor binary) are not built here and stay as committed.
+# HLSLDecompiler, Ooz, every AnimeStudio.ACL.* variant and, when the Autodesk FBX SDK is installed,
+# FBXNative (statically linked against the SDK's -mt libraries). FMOD is a vendor binary and stays
+# as committed.
 
 $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
 $sourceCommit = git -C $repo rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $sourceCommit -cnotmatch '^[0-9a-f]{40}$') { throw 'Cannot identify the source commit.' }
-$nativeSources = @('AnimeStudio.HLSLDecompiler', 'AnimeStudio.Ooz', 'AnimeStudio.ACL')
+$nativeSources = @('AnimeStudio.HLSLDecompiler', 'AnimeStudio.Ooz', 'AnimeStudio.ACL', 'AnimeStudio.FBXNative')
 git -C $repo diff --quiet HEAD -- @nativeSources
 if ($LASTEXITCODE -ne 0) { throw 'Native sources differ from HEAD; commit them first so the manifest names their commit.' }
 
@@ -53,10 +57,19 @@ $projects = @(
     (Join-Path $repo 'AnimeStudio.HLSLDecompiler/AnimeStudio.HLSLDecompiler.vcxproj'),
     (Join-Path $repo 'AnimeStudio.Ooz/AnimeStudio.Ooz.vcxproj')
 ) + @(Get-ChildItem (Join-Path $repo 'AnimeStudio.ACL/*/*.vcxproj') | Sort-Object Name | ForEach-Object { $_.FullName })
+if (-not $FbxSdkDir) { $FbxSdkDir = $env:FBX_SDK_DIR }
+if (-not $FbxSdkDir) { $FbxSdkDir = 'C:\Program Files\Autodesk\FBX\FBX SDK\2020.3.11' }
+$fbxSdkVersion = $null
+if (Test-Path -LiteralPath (Join-Path $FbxSdkDir 'lib\x64\release\libfbxsdk-mt.lib')) {
+    $fbxSdkVersion = Split-Path -Leaf $FbxSdkDir
+    $projects += Join-Path $repo 'AnimeStudio.FBXNative/AnimeStudio.FBXNative.vcxproj'
+} else {
+    Write-Warning "FBX SDK not found at $FbxSdkDir; AnimeStudio.FBXNative.dll stays as committed."
+}
 foreach ($project in $projects) {
     $name = [IO.Path]::GetFileNameWithoutExtension($project)
     & $msbuild $project /p:Configuration=Release /p:Platform=x64 "/p:OutDir=$out" "/p:IntDir=$obj\$name\" `
-        "/p:VCToolsVersion=$VCToolsVersion" /m /nologo /v:m
+        "/p:VCToolsVersion=$VCToolsVersion" "/p:FbxSdkDir=$FbxSdkDir" /m /nologo /v:m
     if ($LASTEXITCODE -ne 0) { throw "$name build failed ($LASTEXITCODE)." }
 }
 
@@ -85,10 +98,8 @@ $manifest = [ordered]@{
     windowsSdk = $sdk
     configuration = 'Release|x64'
     libraries = $entries
-    notBuiltHere = [ordered]@{
-        'AnimeStudio.FBXNative.dll' = 'needs the Autodesk FBX SDK 2020.3.7 (Autodesk licence); kept as committed'
-        'AnimeStudio.FMOD.dll' = 'FMOD vendor binary; kept as committed'
-    }
+    fbxSdk = $fbxSdkVersion
+    notBuiltHere = [ordered]@{ 'AnimeStudio.FMOD.dll' = 'FMOD Engine vendor binary; kept as committed' }
 }
 $manifestJson = ($manifest | ConvertTo-Json -Depth 4) -replace "`r`n", "`n"
 [IO.File]::WriteAllText((Join-Path $output 'NATIVE-MANIFEST.json'), $manifestJson + "`n", [Text.UTF8Encoding]::new($false))
