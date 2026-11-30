@@ -34,13 +34,13 @@ struct BitknitState {
 };
 
 void BitknitLiteral_Init(BitknitLiteral *model) {
-  size_t i;
+  uint16 i;  // model tables have at most 301 entries
   uint16 *p, *p_end;
 
   for (i = 0; i < 264; i++)
-    model->a[i] = (0x8000 - 300 + 264) * i / 264;
+    model->a[i] = static_cast<uint16>((0x8000 - 300 + 264) * i / 264);  // < 0x8000
   for (; i <= 300; i++)
-    model->a[i] = (0x8000 - 300) + i;
+    model->a[i] = static_cast<uint16>((0x8000 - 300) + i);  // <= 0x8000
 
   model->adapt_interval = 1024;
   for (i = 0; i < 300; i++)
@@ -57,11 +57,11 @@ void BitknitLiteral_Init(BitknitLiteral *model) {
 }
 
 void BitknitDistanceLsb_Init(BitknitDistanceLsb *model) {
-  size_t i;
+  uint16 i;  // model tables have at most 301 entries
   uint16 *p, *p_end;
 
   for (i = 0; i <= 40; i++)
-    model->a[i] = 0x8000 * i / 40;
+    model->a[i] = static_cast<uint16>(0x8000 * i / 40);  // <= 0x8000
 
   model->adapt_interval = 1024;
   for (i = 0; i < 40; i++)
@@ -78,11 +78,11 @@ void BitknitDistanceLsb_Init(BitknitDistanceLsb *model) {
 }
 
 void BitknitDistanceBits_Init(BitknitDistanceBits *model) {
-  size_t i;
+  uint16 i;  // model tables have at most 301 entries
   uint16 *p, *p_end;
 
   for (i = 0; i <= 21; i++)
-    model->a[i] = 0x8000 * i / 21;
+    model->a[i] = static_cast<uint16>(0x8000 * i / 21);  // <= 0x8000
 
   model->adapt_interval = 1024;
   for (i = 0; i < 21; i++)
@@ -122,7 +122,7 @@ void BitknitState_Init(BitknitState *bk) {
 }
 
 void BitknitLiteral_Adaptive(BitknitLiteral *model, uint32 sym) {
-  size_t i;
+  uint16 i;  // model tables have at most 301 entries
   uint32 sum;
   uint16 *p, *p_end;
 
@@ -148,7 +148,7 @@ void BitknitLiteral_Adaptive(BitknitLiteral *model, uint32 sym) {
 
 uint32 BitknitLiteral_Lookup(BitknitLiteral *model, uint32 *bits) {
   uint32 masked = *bits & 0x7FFF;
-  size_t sym = model->lookup[masked >> 6];
+  uint32 sym = model->lookup[masked >> 6];
   sym += masked > model->a[sym + 1];
   while (masked >= model->a[sym + 1])
     sym += 1;
@@ -160,7 +160,7 @@ uint32 BitknitLiteral_Lookup(BitknitLiteral *model, uint32 *bits) {
 }
 
 void BitknitDistanceLsb_Adaptive(BitknitDistanceLsb *model, uint32 sym) {
-  size_t i;
+  uint16 i;  // model tables have at most 301 entries
   uint32 sum;
   uint16 *p, *p_end;
 
@@ -186,7 +186,7 @@ void BitknitDistanceLsb_Adaptive(BitknitDistanceLsb *model, uint32 sym) {
 
 uint32 BitknitDistanceLsb_Lookup(BitknitDistanceLsb *model, uint32 *bits) {
   uint32 masked = *bits & 0x7FFF;
-  size_t sym = model->lookup[masked >> 9];
+  uint32 sym = model->lookup[masked >> 9];
   sym += masked > model->a[sym + 1];
   while (masked >= model->a[sym + 1])
     sym += 1;
@@ -199,7 +199,7 @@ uint32 BitknitDistanceLsb_Lookup(BitknitDistanceLsb *model, uint32 *bits) {
 
 
 void BitknitDistanceBits_Adaptive(BitknitDistanceBits *model, uint32 sym) {
-  size_t i;
+  uint16 i;  // model tables have at most 301 entries
   uint32 sum;
   uint16 *p, *p_end;
 
@@ -225,7 +225,7 @@ void BitknitDistanceBits_Adaptive(BitknitDistanceBits *model, uint32 sym) {
 
 uint32 BitknitDistanceBits_Lookup(BitknitDistanceBits *model, uint32 *bits) {
   uint32 masked = *bits & 0x7FFF;
-  size_t sym = model->lookup[masked >> 9];
+  uint32 sym = model->lookup[masked >> 9];
   sym += masked > model->a[sym + 1];
   while (masked >= model->a[sym + 1])
     sym += 1;
@@ -293,7 +293,7 @@ static void BitknitCopyShortDist(byte *dst, size_t dist, size_t length) {
 }
 
 
-size_t Bitknit_Decode(const byte *src, const byte *src_end, byte *dst, byte *dst_end, byte *dst_start, BitknitState *bk) {
+size_t Bitknit_Decode(const byte *src, const byte * /*src_end*/, byte *dst, byte *dst_end, byte *dst_start, BitknitState *bk) {
   const byte *src_in = src;
   BitknitLiteral *litmodel[4];
   BitknitDistanceLsb *distancelsb[4];
@@ -386,7 +386,7 @@ size_t Bitknit_Decode(const byte *src, const byte *src_end, byte *dst, byte *dst
       bk->recent_dist[(recent_dist_mask >> 18) & 7] = match_dist;
 
     } else {
-      size_t idx = (recent_dist_mask >> (3 * sym)) & 7;
+      uint32 idx = (recent_dist_mask >> (3 * sym)) & 7;
       uint32 mask = ~7 << (3 * sym);
       match_dist = bk->recent_dist[idx];
       recent_dist_mask = (recent_dist_mask & mask) | ((idx + 8 * recent_dist_mask) & ~mask);

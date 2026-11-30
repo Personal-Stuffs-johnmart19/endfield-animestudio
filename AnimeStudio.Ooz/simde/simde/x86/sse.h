@@ -3471,6 +3471,10 @@ simde_mm_prefetch (const void* p, int i) {
         __prefetch_by_load(p, 0, 1);
         break;
     }
+  #else
+    /* No prefetch intrinsic on this compiler (MSVC): the hint is a no-op. */
+    (void) p;
+    (void) i;
   #endif
 }
 #if defined(SIMDE_X86_SSE_NATIVE)

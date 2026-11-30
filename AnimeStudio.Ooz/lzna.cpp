@@ -464,7 +464,7 @@ static void LznaPreprocessMatchHistory(LznaState *lut) {
 }
 
 int LZNA_DecodeQuantum(byte *dst, byte *dst_end, byte *dst_start,
-                       const byte *src_in, const byte *src_end,
+                       const byte *src_in, const byte * /*src_end*/,
                        LznaState *lut) {
   LznaBitReader tab;
   uint32 x;

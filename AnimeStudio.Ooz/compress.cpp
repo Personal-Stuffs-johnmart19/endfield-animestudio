@@ -145,7 +145,7 @@ uint8 *WriteBE24(uint8 *dst, uint32 v) {
   return dst;
 }
 
-void SubtractBytesUnsafe(uint8 *dst, const uint8 *src, size_t len, size_t neg_offs) {
+void SubtractBytesUnsafe(uint8 *dst, const uint8 *src, size_t len, ptrdiff_t neg_offs) {
   if (len > 8) {
     size_t loops = (len + 7) / 16;
     do {
@@ -160,7 +160,7 @@ void SubtractBytesUnsafe(uint8 *dst, const uint8 *src, size_t len, size_t neg_of
                                      simde_mm_loadl_epi64((const simde__m128i *)&src[neg_offs])));
 }
 
-void SubtractBytes(uint8 *dst, const uint8 *src, size_t len, size_t neg_offs) {
+void SubtractBytes(uint8 *dst, const uint8 *src, size_t len, ptrdiff_t neg_offs) {
   for (; len >= 16; len -= 16, src += 16, dst += 16)
     simde_mm_storeu_si128((simde__m128i *)dst,
                      simde_mm_sub_epi8(simde_mm_loadu_si128((const simde__m128i *)src),
@@ -183,8 +183,8 @@ int CompressQuantum(LzCoder *coder, LzTemp *lztemp, MatchLenStorage *mls,
 
     if (round_bytes >= 32) {
       if (AreAllBytesEqual(src, round_bytes)) {
-        float memset_cost = kInvalidCost;
-        int n = EncodeArrayU8_Memset(dst, dst_end, src, round_bytes, coder->entropy_opts, coder->speed_tradeoff, coder->platforms, &memset_cost);
+        float rle_cost = kInvalidCost;
+        int n = EncodeArrayU8_Memset(dst, dst_end, src, round_bytes, coder->entropy_opts, coder->speed_tradeoff, coder->platforms, &rle_cost);
         src += round_bytes;
         dst += n;
         total_cost += memset_cost;
@@ -248,9 +248,8 @@ int CompressQuantum(LzCoder *coder, LzTemp *lztemp, MatchLenStorage *mls,
 int CompressBlocks(LzCoder *coder, LzTemp *lzcomp,
                                uint8 *src, uint8 *dst, int src_size,
                                uint8 *dict_base, uint8 *window_base,
-                               LRMTable *lrm, MatchLenStorage *mls) {
+                               LRMTable * /*lrm*/, MatchLenStorage *mls) {
   uint8 *dst_org = dst;
-  uint8 *src_org = src;
   uint8 *src_end = src + src_size;
 
   while (src < src_end) {

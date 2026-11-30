@@ -158,9 +158,9 @@ static inline void Mermaid_WriteComplexOffs(MermaidWriter &mw, uint ml, uint lrl
     *mw.token_cur++ = token;
 
     while (ml) {
-      uint ml_cur = std::min(ml, 15u);
-      *mw.token_cur++ = 0x80 + 8 * ml_cur;
-      ml -= ml_cur;
+      uint ml_step = std::min(ml, 15u);
+      *mw.token_cur++ = 0x80 + 8 * ml_step;
+      ml -= ml_step;
     }
   } else {
     mw.complex_token_count++;
@@ -240,14 +240,14 @@ static void Mermaid_WriteOffsWithLit1Inner(MermaidWriter &mw, int ml, int lrl, i
   }
   if (found_ctr != 0) {
     found[found_ctr] = lrl - last;
-    for (size_t i = 0; i < found_ctr; i++) {
-      int cur = found[i];
-      if (MermaidMod7(cur) + MermaidMod7(found[i + 1]) + 1 > 7) {
+    for (size_t k = 0; k < found_ctr; k++) {
+      int cur = found[k];
+      if (MermaidMod7(cur) + MermaidMod7(found[k + 1]) + 1 > 7) {
         Mermaid_WriteOffs(mw, 1, cur, 0, last_offs, lit_start);
         lit_start += cur + 1;
         lrl -= cur + 1;
       } else {
-        found[i + 1] += cur + 1;
+        found[k + 1] += cur + 1;
       }
     }
   }
@@ -301,7 +301,7 @@ static float GetTime_MermaidSelkieOff32(int platforms, int num) {
                                                  56.010f, 33.347f, 133.394f, 67.640f);
 }
 
-int Mermaid_WriteLzTable(float *cost_ptr, int *chunk_type_ptr, MermaidHistos *mh, uint8 *dst, uint8 *dst_end, LzCoder *coder, LzTemp *lztemp, MermaidWriter *mw, int start_pos) {
+int Mermaid_WriteLzTable(float *cost_ptr, int *chunk_type_ptr, MermaidHistos *mh, uint8 *dst, uint8 *dst_end, LzCoder *coder, LzTemp * /*lztemp*/, MermaidWriter *mw, int start_pos) {
   bool is_mermaid = coder->codec_id == kCompressorMermaid;
   const uint8 *src = mw->src_ptr;
   int src_len = mw->src_len;
@@ -690,7 +690,7 @@ template<int _Level, typename _Hasher>
 struct MermaidCompressVeryfast {
   typedef _Hasher Hasher;
   enum { Level = _Level };
-  static __forceinline void Run(MermaidWriter &mw, Hasher *hasher, const uint8 *src_cur, const uint8 *src_end_safe, const uint8 *src_end, ptrdiff_t &last_offs, uint dict_size, const uint min_match_length_table[32], int min_match_length) {
+  static __forceinline void Run(MermaidWriter &mw, Hasher *hasher, const uint8 *src_cur, const uint8 *src_end_safe, const uint8 *src_end, ptrdiff_t &last_offs, uint dict_size, const uint min_match_length_table[32], int /*min_match_length*/) {
     const uint8 *match_end;
     const uint8 *src_base = hasher->src_base_;
     uint64 hashmult = hasher->hashmult_;
@@ -794,7 +794,7 @@ static void MermaidBuildMatchLengths(uint *tab, int min_matchlen, int v) {
 }
 
 template<typename Function>
-static int MermaidCompressLoop(LzCoder *coder, LzTemp *lztemp, MatchLenStorage *mls_unused,
+static int MermaidCompressLoop(LzCoder *coder, LzTemp *lztemp, MatchLenStorage * /*mls_unused*/,
                     const uint8 *src, int src_size,
                     uint8 *dst, uint8 *dst_end,
                     int start_pos, int *chunk_type_ptr, float *cost_ptr) {
@@ -1217,7 +1217,7 @@ static void Selkie_DoOptimal(MermaidState *S, int *offs_ptr, int *final_pos_ptr,
       if (tmp_st->bits == INT_MAX)
         continue;
       uint offs = tmp_st->offs;
-      if (tlrl != best_lrl && offs == cur_st[-best_lrl].offs)
+      if (tlrl != best_lrl && offs == static_cast<uint>(cur_st[-best_lrl].offs))
         continue;
       int tbits = tmp_st->bits + tlrl * 0x100 + 0x110;
       int ml = CountMatchingBytes(src_cur, src_end_safe, offs);
@@ -1515,7 +1515,7 @@ static void Mermaid_UpdateStats(int chunk_type, MermaidTokArray *arr, int old_si
 }
 
 void Mermaid_DoOptimal(MermaidTokArray *arr, MermaidState *S, int *recent0_ptr,
-                       LzCoder *coder, LzTemp *temp, MermaidHistos *stats,
+                       LzCoder *coder, LzTemp * /*temp*/, MermaidHistos *stats,
                        int chunk_type, int pos_start_cur, int src_len_minus5,
                        const uint8 *src, int pos_start, int pos_end,
                        LengthAndOffset *lao, const uint8 *src_end_safe,
@@ -1751,24 +1751,24 @@ next_outer_loop:
         tbits_best = tbits;
         uint org_offs = offs;
         for (size_t midx = 0; midx < num_match; midx++) {
-          uint ml = match[midx].length;
-          uint offs = match[midx].offset;
-          if (offs > 0xffff || offs == org_offs)
+          uint mml = match[midx].length;
+          uint moffs = match[midx].offset;
+          if (moffs > 0xffff || moffs == org_offs)
             continue;
 
-          uint vbits = tbits + cm.off16hi[offs >> 8] + cm.off16lo[offs & 0xff];
-          if (ml < 15) {
-            uint ubits = vbits + cm.tok[ml * 8 + tlrl] + (offs > 256);
-            CheckBetter(cur_st + ml, pos + ml, ubits, tlrl, ml, offs, &chunk_max);
-            CheckQuickMatchAfterMermaid(S, pos, src_len_minus5, ml, tlrl, offs, ubits, src_cur, src_end_safe, cm, chunk_type_mask, &chunk_max);
-            for (uint i = min_match_len; i < ml; i++)
-              CheckBetter(cur_st + i, pos + i, vbits + cm.tok[i * 8 + tlrl] + (offs > 256), tlrl, i, offs, &chunk_max);
+          uint vbits = tbits + cm.off16hi[moffs >> 8] + cm.off16lo[moffs & 0xff];
+          if (mml < 15) {
+            uint ubits = vbits + cm.tok[mml * 8 + tlrl] + (moffs > 256);
+            CheckBetter(cur_st + mml, pos + mml, ubits, tlrl, mml, moffs, &chunk_max);
+            CheckQuickMatchAfterMermaid(S, pos, src_len_minus5, mml, tlrl, moffs, ubits, src_cur, src_end_safe, cm, chunk_type_mask, &chunk_max);
+            for (uint i = min_match_len; i < mml; i++)
+              CheckBetter(cur_st + i, pos + i, vbits + cm.tok[i * 8 + tlrl] + (moffs > 256), tlrl, i, moffs, &chunk_max);
           } else {
-            vbits += cm.tok[0x78 + tlrl] + (offs > 256);
+            vbits += cm.tok[0x78 + tlrl] + (moffs > 256);
             int tml = 15;
             for (;;) {
-              CheckBetter(cur_st + tml, pos + tml, vbits, tlrl, tml, offs, &chunk_max);
-              int n = ml - tml;
+              CheckBetter(cur_st + tml, pos + tml, vbits, tlrl, tml, moffs, &chunk_max);
+              int n = mml - tml;
               if (n >= 15) {
                 n = 15;
               } else if (n <= 1) {
@@ -1935,8 +1935,8 @@ int MermaidOptimal(LzCoder *coder, LzTemp *lztemp, MatchLenStorage *mls, const u
     bestcost = cost;
     memcpy(dst, tmp_dst, n);
     if (histo_ptr) {
-      MermaidHistos *dst = (MermaidHistos *)coder->lvsymstats_scratch.Allocate(sizeof(MermaidHistos));
-      *dst = *histo_ptr;
+      MermaidHistos *saved_histos = (MermaidHistos *)coder->lvsymstats_scratch.Allocate(sizeof(MermaidHistos));
+      *saved_histos = *histo_ptr;
       coder->last_chunk_type = chunk_type;
     }
   }

@@ -18,13 +18,16 @@ public:
   }
 
   void AllocateHash(int bits, int k) {
+    // hash_mask_ is an int, so the table can hold at most 2^30 entries.
+    if (bits < 1 || bits > 30) abort();
     hash_bits_ = bits;
     hash_mask_ = (1 << bits) - NumHash;
     k = std::max(std::min(k > 0 ? k : 4, 8), 1);
     hashmult_ = 0xCF1BBCDCB7A56463ull << (8 * (8 - k));
-    malloced_ptr_ = malloc(sizeof(uint32) * (1 << bits) + 64);
+    const size_t entries = size_t{1} << bits;
+    malloced_ptr_ = malloc(sizeof(uint32) * entries + 64);
     hash_ptr_ = (uint32*)(((uintptr_t)malloced_ptr_ + 63) & ~63);
-    memset(hash_ptr_, 0, sizeof(uint32) * (1 << bits));
+    memset(hash_ptr_, 0, sizeof(uint32) * entries);
   }
 
   struct HashPos {
@@ -175,7 +178,7 @@ public:
     delete[] nexthash_;
   }
 
-  void AllocateHash(int bits, int min_match_len) {
+  void AllocateHash(int bits, int /*min_match_len*/) {
     int a_bits = bits, b_bits = bits, c_bits = 16;
 
     firsthash_bits_ = a_bits = std::min(a_bits, 19);
@@ -185,13 +188,15 @@ public:
     longhash_mask_ = (1 << b_bits) - 1;
     nexthash_mask_ = (1 << c_bits) - 1;
 
-    firsthash_ = new uint32[1 << a_bits];
-    longhash_ = new uint32[1 << b_bits];
-    nexthash_ = new uint16[1 << c_bits];
+    // a_bits and b_bits are capped at 19 above and c_bits is 16, so the sizes fit in size_t.
+    const size_t a_entries = size_t{1} << a_bits, b_entries = size_t{1} << b_bits, c_entries = size_t{1} << c_bits;
+    firsthash_ = new uint32[a_entries];
+    longhash_ = new uint32[b_entries];
+    nexthash_ = new uint16[c_entries];
 
-    memset(firsthash_, 0, sizeof(uint32) * (1 << a_bits));
-    memset(longhash_, 0, sizeof(uint32) * (1 << b_bits));
-    memset(nexthash_, 0, sizeof(uint16) * (1 << c_bits));
+    memset(firsthash_, 0, sizeof(uint32) * a_entries);
+    memset(longhash_, 0, sizeof(uint32) * b_entries);
+    memset(nexthash_, 0, sizeof(uint16) * c_entries);
   }
 
   struct HashPos {
@@ -307,9 +312,11 @@ public:
     } else {
       hashmult_ = 0x9E3779B100000000ull;
     }
-    malloced_ptr_ = malloc(sizeof(T) * (1 << bits) + 64);
+    if (bits < 1 || bits > 30) abort();
+    const size_t entries = size_t{1} << bits;
+    malloced_ptr_ = malloc(sizeof(T) * entries + 64);
     hash_ptr_ = (T*)(((uintptr_t)malloced_ptr_ + 63) & ~63);
-    memset(hash_ptr_, 0, sizeof(T) * (1 << bits));
+    memset(hash_ptr_, 0, sizeof(T) * entries);
   }
 
   void SetBaseWithoutPreload(const uint8 *p) {

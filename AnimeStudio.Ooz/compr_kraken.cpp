@@ -155,7 +155,7 @@ struct Krak {
       }
     }
 
-    static void ReduceIfHigh(Stats *s) {
+    static void ReduceIfHigh(Stats * /*s*/) {
       // empty
     }
 
@@ -193,20 +193,20 @@ struct Krak {
           recent_field = 3;
           if (h->offs_encode_type == 0) {
             if (offset >= 8388360) {
-              uint t = BSR(offset - 8322816) | 0xF0;
-              h->offs.count[t] += kIncrement;
+              uint slot = BSR(offset - 8322816) | 0xF0;
+              h->offs.count[slot] += kIncrement;
             } else {
-              uint t = ((offset - 8) & 0xF) + 16 * (BSR(offset - 8 + 256) - 8);
-              h->offs.count[t] += kIncrement;
+              uint slot = ((offset - 8) & 0xF) + 16 * (BSR(offset - 8 + 256) - 8);
+              h->offs.count[slot] += kIncrement;
             }
           } else if (h->offs_encode_type == 1) {
-            uint t = BSR(offset + 8) - 3;
-            uint u = 8 * t | (((offset + 8) >> t) ^ 8);
+            uint nbits = BSR(offset + 8) - 3;
+            uint u = 8 * nbits | (((offset + 8) >> nbits) ^ 8);
             h->offs.count[u] += kIncrement;
           } else {
             uint ohi = offset / h->offs_encode_type, olo = offset % h->offs_encode_type;
-            uint t = BSR(ohi + 8) - 3;
-            uint u = 8 * t | (((ohi + 8) >> t) ^ 8);
+            uint nbits = BSR(ohi + 8) - 3;
+            uint u = 8 * nbits | (((ohi + 8) >> nbits) ^ 8);
             h->offs.count[u] += kIncrement;
             h->offs_lo.count[olo] += kIncrement;
           }
@@ -245,12 +245,12 @@ struct Krak {
     }
   }
 
-  static __forceinline uint BitsForLit(const uint8 *src, int pos, int recent, const CostModel &cm, int litidx) {
+  static __forceinline uint BitsForLit(const uint8 *src, int pos, int recent, const CostModel &cm, int /*litidx*/) {
     const uint8 *p = src + pos;
     return cm.lit_cost[(uint8)(p[0] - (p[-recent] & cm.sub_or_copy_mask))];
   }
 
-  static __forceinline uint BitsForLits(const uint8 *src, int pos, int num, int recent, const CostModel &cm, int litidx) {
+  static __forceinline uint BitsForLits(const uint8 *src, int pos, int num, int recent, const CostModel &cm, int /*litidx*/) {
     const uint8 *p = src + pos;
     uint sum = 0;
     for (int i = 0; i < num; i++, p++)
@@ -271,7 +271,7 @@ struct Krak {
     return ::GetMatchlengthMin2(src_ptr_cur, offset, src_ptr_safe_end);
   }
    
-  static __forceinline int BitsForToken(const CostModel &cost_model, int cur_matchlen, int cmd_offset, int recent_field, int length_field) {
+  static __forceinline int BitsForToken(const CostModel &cost_model, int cur_matchlen, int /*cmd_offset*/, int recent_field, int length_field) {
     if (cur_matchlen - 17 >= 0) {
       int bits_for_matchlen;
       if (cur_matchlen - 17 >= 255) {
@@ -337,7 +337,7 @@ static double GetTime_KrakenLengths(int platforms, int len8, int len32) {
 
 static int Kraken_EncodeLzArrays(float *cost_ptr, int *chunk_type_ptr, Krak::Stats *stats,
                                  uint8 *dst, uint8 *dst_end,
-                                 LzCoder *lzcoder, LzTemp *lztemp,
+                                 LzCoder *lzcoder, LzTemp * /*lztemp*/,
                                  KrakEncLz *kl, int start_pos) {
   uint8 *dst_org = dst;
 
@@ -485,7 +485,8 @@ static void KrakEncLz_Init(KrakEncLz *kl, LzTemp *lztemp, int src_len, const uin
   size_t nlen8 = src_len / 5;
   size_t nlen32 = src_len / 256;
 
-  uint8 *p = (uint8*)lztemp->scratch0.Allocate(nlits * 2 + ntokens + nu8offs + nu32offs * 4 + nlen8 + nlen32 * 4 + 256);
+  // Every term is a fraction of the int-sized src_len, so the total stays well inside int.
+  uint8 *p = (uint8*)lztemp->scratch0.Allocate(static_cast<int>(nlits * 2 + ntokens + nu8offs + nu32offs * 4 + nlen8 + nlen32 * 4 + 256));
   kl->lits_start = kl->lits = p, p += nlits;
   kl->sub_lits_start = kl->sub_lits = p, p += nlits;
   kl->tokens_start = kl->tokens = p, p += ntokens;
@@ -530,7 +531,7 @@ static void KrakEnc_WriteLitsLong(KrakEncLz &kl, const uint8 *p, size_t len) {
 
   if (len >= 258) {
     *kl.lrl8++ = 255;
-    *kl.len32++ = len - 258;
+    *kl.len32++ = static_cast<uint32>(len - 258);  // len is a match length within an int-sized block
   } else {
     *kl.lrl8++ = (uint8)(len - 3);
   }
@@ -559,7 +560,7 @@ static inline int KrakEnc_WriteLits(KrakEncLz &kl, const uint8 *p, size_t len) {
                                             simde_mm_loadl_epi64((const simde__m128i *)&p[-kl.recent0])));
     kl.sub_lits = sl + len;
   }
-  return std::min<int>(len, 3);
+  return static_cast<int>(std::min<size_t>(len, 3));
 }
 
 static inline void KrakEnc_WriteFarOffs(KrakEncLz &kl, uint32 offs) {
@@ -598,7 +599,7 @@ static inline void KrakEnc_AddToken(KrakEncLz &kl, KrakenRecentOffs &recent, con
     if (DoRecent) {
       size_t idx = -offs_or_recent;
       assert(idx >= 0 && idx <= 2);
-      token += idx << 6;
+      token += static_cast<int>(idx) << 6;  // idx is 0..2
       int v = recent.offs[idx + 4];
       recent.offs[idx + 4] = recent.offs[idx + 3];
       recent.offs[idx + 3] = recent.offs[idx + 2];
@@ -623,7 +624,7 @@ static inline void KrakEnc_AddFinal(KrakEncLz &kl, const uint8 *p, const uint8 *
 }
 
 template<int Level, typename Hasher>
-int KrakenCompressVeryfast(LzCoder *coder, LzTemp *lztemp, MatchLenStorage *mls_unused,
+int KrakenCompressVeryfast(LzCoder *coder, LzTemp *lztemp, MatchLenStorage * /*mls_unused*/,
                          const uint8 *src, int src_size,
                          uint8 *dst, uint8 *dst_end,
                          int start_pos, int *chunk_type_ptr, float *cost_ptr) {
@@ -643,7 +644,6 @@ int KrakenCompressVeryfast(LzCoder *coder, LzTemp *lztemp, MatchLenStorage *mls_
 
   KrakEncLz_Init(&kl, lztemp, src_size, src, coder->encode_flags);
   int initial_copy_bytes = (start_pos == 0) ? 8 : 0;
-  const uint8 *src_end_minus8 = src + src_size - 8;
   const uint8 *src_end_minus16 = src + src_size - 16;
 
   int skip = 1 << SkipFactor;
@@ -931,10 +931,10 @@ static LengthAndOffset KrakenGetLzMatch(const LengthAndOffset *matches, KrakenRe
     }
     uint best_m_ml = 0, best_m_offs = 0;
     for (size_t i = 0; i != 4; i++) {
-      uint ml = matches[i].length;
-      if (ml < min_match_len)
+      uint cand_ml = matches[i].length;
+      if (cand_ml < min_match_len)
         break;
-      if (ml > src_end - src && (ml = src_end - src) < min_match_len)
+      if (cand_ml > src_end - src && (cand_ml = src_end - src) < min_match_len)
         break;
 
       uint offs = matches[i].offset;
@@ -949,13 +949,13 @@ static LengthAndOffset KrakenGetLzMatch(const LengthAndOffset *matches, KrakenRe
         // Check if it's a valid offset and still match
         if (offs > src - window_base)
           continue;
-        ml = GetMatchlengthQMin3(src, offs, src_end, m32);
-        if (ml < min_match_len)
+        cand_ml = GetMatchlengthQMin3(src, offs, src_end, m32);
+        if (cand_ml < min_match_len)
           continue;
       }
-      if (KrakIsMatchLongEnough(ml, offs) && IsMatchBetter(ml, offs, best_m_ml, best_m_offs)) {
+      if (KrakIsMatchLongEnough(cand_ml, offs) && IsMatchBetter(cand_ml, offs, best_m_ml, best_m_offs)) {
         best_m_offs = offs;
-        best_m_ml = ml;
+        best_m_ml = cand_ml;
       }
     }
     if (IsBetterThanRecent(best_ml, best_m_ml, best_m_offs)) {
@@ -1140,7 +1140,7 @@ int KrakenOptimal(LzCoder *lzcoder, LzTemp *lztemp,
   Krak::State *S = (Krak::State*)lztemp->states.Allocate(sizeof(Krak::State) * Z * (src_size + 1));
   uint8 *tmp_dst = (uint8*)S, *tmp_dst_end = tmp_dst + lztemp->states.size;
 
-  int chunk_type = 0, tmp_chunk_type;
+  int tmp_chunk_type;
 
   Krak::CostModel cost_model;
 
@@ -1163,7 +1163,6 @@ int KrakenOptimal(LzCoder *lzcoder, LzTemp *lztemp,
 
   if ((lzcoder->compression_level >= 7 || lzcoder->codec_id == 12) && lzcoder->opts->min_match_length <= 3) {
     cost = kInvalidCost;
-    int tmp_chunk_type;
     int n = RunKrakenMatcherToGetStats(&cost, &tmp_chunk_type, &tmp_stats,
                                        tmp_dst, tmp_dst_end,
                                        3, lzcoder, lao, src_ptr, src_size,
@@ -1180,7 +1179,6 @@ int KrakenOptimal(LzCoder *lzcoder, LzTemp *lztemp,
 
   if (lzcoder->opts->min_match_length < 8) {
     cost = kInvalidCost;
-    int tmp_chunk_type;
     int n = RunKrakenMatcherToGetStats(&cost, &tmp_chunk_type, &tmp_stats,
                                        tmp_dst, tmp_dst_end,
                                        8, lzcoder, lao, src_ptr, src_size,
@@ -1421,12 +1419,12 @@ int KrakenOptimal(LzCoder *lzcoder, LzTemp *lztemp,
               for (int num_lazy = 1; num_lazy <= 2; num_lazy++) {
                 int tml = Krak::GetMatchlengthMin2(src_cur + ml + num_lazy, offs, src_end_safe);
                 if (tml) {
-                  int cost = full_bits +
+                  int lazy_cost = full_bits +
                     Krak::BitsForLits(src_ptr, pos + ml, num_lazy, offs, cost_model, 0) +
                     Krak::BitsForToken(cost_model, tml, pos + ml, 0, num_lazy);
                   max_offset = std::max(max_offset, pos + ml + tml + num_lazy);
                   UpdateState<kRECENT>((pos + ml + tml + num_lazy) * Z,
-                                       cost, lrl, ml, ridx, prev_state, num_lazy | (tml << 8), S);
+                                       lazy_cost, lrl, ml, ridx, prev_state, num_lazy | (tml << 8), S);
                   break;
                 }
               }
@@ -1464,12 +1462,12 @@ int KrakenOptimal(LzCoder *lzcoder, LzTemp *lztemp,
                 for (int num_lazy = 1; num_lazy <= 2; num_lazy++) {
                   int tml = Krak::GetMatchlengthMin2(src_cur + ml + num_lazy, offs, src_end_safe);
                   if (tml) {
-                    int cost = full_bits +
+                    int lazy_cost = full_bits +
                       Krak::BitsForLits(src_ptr, after_match, num_lazy, offs, cost_model, 0) +
                       Krak::BitsForToken(cost_model, tml, after_match, 0, num_lazy);
                     max_offset = std::max(max_offset, after_match + tml + num_lazy);
                     UpdateState<kOFFSET>((after_match + tml + num_lazy) * Z,
-                                         cost, lrl, ml, offs, prev_state, num_lazy | (tml << 8), S);
+                                         lazy_cost, lrl, ml, offs, prev_state, num_lazy | (tml << 8), S);
                     break;
                   }
                 }
@@ -1581,15 +1579,15 @@ int KrakenOptimal(LzCoder *lzcoder, LzTemp *lztemp,
       chunk_start = max_offset;
     }
 
-    float cost = kInvalidCost;
-    int n = Krak_EncodeTokens(lztemp, &cost, &tmp_chunk_type,
+    float pass_cost = kInvalidCost;
+    int n = Krak_EncodeTokens(lztemp, &pass_cost, &tmp_chunk_type,
                               src_ptr, src_size, tmp_dst, tmp_dst_end,
                               start_pos, lzcoder, &lz_token_array, &stats);
-    if (cost >= best_cost)
+    if (pass_cost >= best_cost)
       break;
 
     *chunk_type_ptr = tmp_chunk_type;
-    best_cost = cost;
+    best_cost = pass_cost;
     best_length = n;
     memcpy(dst_ptr, tmp_dst, n);
 

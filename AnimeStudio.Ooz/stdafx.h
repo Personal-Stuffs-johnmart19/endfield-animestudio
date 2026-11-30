@@ -7,6 +7,7 @@
 
 #define _CRT_SECURE_NO_WARNINGS 1
 
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +43,9 @@ static inline uint32_t _rotl(uint32_t x, int n) {
 #endif
 #endif
 
+
+// Legacy suppressions inherited from upstream ooz. Removing them surfaces about 390 C4244 and
+// 50 C4018 sites across the compressors and the decoder; they are tracked for a separate pass.
 #pragma warning (disable: 4244)
 #pragma warning (disable: 4530) // c++ exception handler used without unwind semantics
 #pragma warning (disable: 4018) // signed/unsigned mismatch
@@ -56,3 +60,10 @@ typedef int32_t int32;
 typedef uint16_t uint16;
 typedef int16_t int16;
 typedef unsigned int uint;
+
+// Narrows a count the encoder derives from an int-sized block. A larger value means the
+// encoder state is corrupt, so stop instead of silently truncating it.
+static inline int CheckedInt(size_t v) {
+  if (v > (size_t)INT_MAX) abort();
+  return (int)v;
+}

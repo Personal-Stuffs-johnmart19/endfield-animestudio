@@ -590,7 +590,7 @@ static void RadixSortEnts(HuffBuilder::Entry *begin, size_t num_syms) {
   do {
     int *count_cur = counts[iteration];
     for (size_t i = 0, k = 0; k != num_syms; i++) {
-      y_buf[i] = k;
+      y_buf[i] = static_cast<int>(k);  // k <= num_syms <= 256
       k += count_cur[i];
     }
 
@@ -736,15 +736,15 @@ void HuffBuilder::LimitCodeLensPackageMerge(Entry *ents, const HistoU8 &histo, i
 
   for (int i = 1; i < limit; i++) {
     int x = 0, k;
-    Entry *e = ents;
+    Entry *leaf = ents;
     for (k = 0; k < ents_per_codelen; k++) {
-      int num = e->count, countsum;
+      int num = leaf->count, countsum;
       if (x + 1 >= numsyms[i - 1] || (countsum = huffents[i - 1][x].count + huffents[i - 1][x + 1].count) > num) {
         if (num == 0xFFFF)
           break;
         huffents[i][k].count = num;
-        huffents[i][k].sym = e->sym;
-        e++;
+        huffents[i][k].sym = leaf->sym;
+        leaf++;
       } else {
         huffents[i][k].count = countsum;
         huffents[i][k].sym = x | 0x8000;
@@ -861,7 +861,7 @@ void HuffBuilder::LimitCodeLensHeuristic(Entry *ents, const HistoU8 &histo, int 
       break;
     } else {
       // kraft too low
-      int best_idx = FindSymbolToDec<true>(limit, B, shifts, histo, kraft_sum, he);
+      best_idx = FindSymbolToDec<true>(limit, B, shifts, histo, kraft_sum, he);
       int count = he[best_idx].count--;
       kraft_sum += shifts[count];
       B[count - 1]--;
@@ -874,7 +874,7 @@ void HuffBuilder::LimitCodeLensHeuristic(Entry *ents, const HistoU8 &histo, int 
     B[count]++;
   }
   while (kraft_sum < 0x100000000ull) {
-    int best_idx = FindSymbolToDec<false>(limit, B, shifts, histo, kraft_sum, he);
+    best_idx = FindSymbolToDec<false>(limit, B, shifts, histo, kraft_sum, he);
     int count = he[best_idx].count--;
     kraft_sum += shifts[count];
     B[count - 1]--;
@@ -1127,7 +1127,7 @@ bool IsDoubleHuffmanFaster(int platforms, float speed_tradeoff, int src_size, in
   return (time_d - time_s) * speed_tradeoff + 6.3125f < 0.0f;
 }
 
-uint Huff_ComputeSizeBits(const HistoU8 &histo, int histo_sum, const uint8 *sym2len, int num_syms) {
+uint Huff_ComputeSizeBits(const HistoU8 &histo, int /*histo_sum*/, const uint8 *sym2len, int num_syms) {
   // todo: sse
   uint result = 0;
   for (size_t i = 0; i != num_syms; i++)
@@ -1183,7 +1183,8 @@ int Huff_WriteDataDoubleEnded(uint8 *dst, uint8 *dst_end, const uint8 *src, int 
   size_t len1 = bw1.ptr - (dst + 2);
   size_t len2 = dst_end - bw2.ptr;
   size_t len3 = bw3.ptr - temp;
-  int totlen = 2 + len1 + len2 + len3;
+  // The three streams are written into a buffer bounded by an int-sized source block.
+  int totlen = static_cast<int>(2 + len1 + len2 + len3);
   *(uint16*)dst = (uint16)len1;
   dst += 2 + len1;
   memcpy(dst, temp, len3);

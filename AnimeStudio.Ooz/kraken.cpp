@@ -600,7 +600,7 @@ const byte *LZNA_ParseQuantumHeader(KrakenQuantumHeader *hdr, const byte *p, boo
 }
 
 
-uint32 Kraken_GetCrc(const byte *p, size_t p_size) {
+uint32 Kraken_GetCrc(const byte * /*p*/, size_t /*p_size*/) {
   // TODO: implement
   return 0;
 }
@@ -1110,7 +1110,6 @@ int Huff_ReadCodeLengthsNew(BitReader *bits, uint8 *syms, uint32 *code_prefix) {
 
   if (1) {
     uint running_sum = 0x1e;
-    int maxlen = 11;
     for (int i = 0; i < num_symbols; i++) {
       int v = code_len[i];
       v = -(int)(v & 1) ^ (v >> 1);
@@ -1544,14 +1543,17 @@ int Kraken_DecodeMultiArray(const uint8 *src, const uint8 *src_end,
   if (indi != num_indexes || leni != num_lens)
     return -1;
 
-  for (int i = 0; i < num_arrays_in_file; i++) {
-    if (entropy_array_size[i])
+  for (int ai = 0; ai < num_arrays_in_file; ai++) {
+    if (entropy_array_size[ai])
       return -1;
   }
   return src_end_actual - src_org;
 }
 
 int Krak_DecodeRecursive(const byte *src, size_t src_size, byte *output, int output_size, uint8 *scratch, uint8 *scratch_end) {
+  // The result is the consumed size as an int, so larger inputs are rejected up front.
+  if (src_size > INT_MAX)
+    return -1;
   const uint8 *src_org = src;
   byte *output_end = output + output_size;
   const byte *src_end = src + src_size;
@@ -1590,6 +1592,9 @@ int Krak_DecodeRecursive(const byte *src, size_t src_size, byte *output, int out
 }
 
 int Krak_DecodeRLE(const byte *src, size_t src_size, byte *dst, int dst_size, uint8 *scratch, uint8 *scratch_end) {
+  // The result is the consumed size as an int, so larger inputs are rejected up front.
+  if (src_size > INT_MAX)
+    return -1;
   if (src_size <= 1) {
     if (src_size != 1)
       return -1;
@@ -1605,7 +1610,7 @@ int Krak_DecodeRLE(const byte *src, size_t src_size, byte *dst, int dst_size, ui
     int n = Kraken_DecodeBytes(&dst_ptr, src, src + src_size, &dec_size, scratch_end - scratch, true, scratch, scratch_end);
     if (n <= 0)
       return -1;
-    int cmd_len = src_size - n + dec_size;
+    int cmd_len = static_cast<int>(src_size) - n + dec_size;
     if (cmd_len > scratch_end - scratch)
       return -1;
     memcpy(dst_ptr + dec_size, src + n, src_size - n);
@@ -1666,7 +1671,7 @@ int Krak_DecodeRLE(const byte *src, size_t src_size, byte *dst, int dst_size, ui
   if (dst != dst_end)
     return -1;
 
-  return src_size;
+  return static_cast<int>(src_size);  // <= INT_MAX, checked on entry
 }
 
 struct TansData {
@@ -1759,7 +1764,7 @@ bool Tans_DecodeTable(BitReader *bits, int L_bits, TansData *tans_data) {
     }
     tans_data->A_used = tanstable_A - tans_data->A;
     tans_data->B_used = tanstable_B - tans_data->B;
-    if (somesum != L)
+    if (somesum != static_cast<int>(L))  // L = 1 << L_bits fits an int
       return false;
 
     return true;
@@ -2014,7 +2019,8 @@ bool Tans_Decode(TansDecoderParams *params) {
 }
 
 int Krak_DecodeTans(const byte *src, size_t src_size, byte *dst, int dst_size, uint8 *scratch, uint8 *scratch_end) {
-  if (src_size < 8 || dst_size < 5)
+  // The result is the consumed size as an int, so larger inputs are rejected up front.
+  if (src_size < 8 || src_size > INT_MAX || dst_size < 5)
     return -1;
 
   const uint8 *src_end = src + src_size;
@@ -2093,7 +2099,7 @@ int Krak_DecodeTans(const byte *src, size_t src_size, byte *dst, int dst_size, u
   if (!Tans_Decode(&params))
     return -1;
 
-  return src_size;
+  return static_cast<int>(src_size);  // <= INT_MAX, checked on entry
 }
 
 int Kraken_GetBlockSize(const uint8 *src, const uint8 *src_end, int *dest_size, int dest_capacity) {
@@ -2253,7 +2259,7 @@ bool Kraken_UnpackOffsets(const byte *src, const byte *src_end,
                           int multi_dist_scale,
                           const byte *packed_litlen_stream, int packed_litlen_stream_size,
                           int *offs_stream, int *len_stream,
-                          bool excess_flag, int excess_bytes) {
+                          bool excess_flag, int /*excess_bytes*/) {
 
 
   BitReader bits_a, bits_b;
@@ -2925,10 +2931,10 @@ bool Leviathan_ReadLzTable(int chunk_type,
 struct LeviathanModeRaw {
   const uint8 *lit_stream;
 
-  finline LeviathanModeRaw(LeviathanLzTable *lzt, uint8 *dst_start) : lit_stream(lzt->lit_stream[0]) {
+  finline LeviathanModeRaw(LeviathanLzTable *lzt, uint8 * /*dst_start*/) : lit_stream(lzt->lit_stream[0]) {
   }
   
-  finline bool CopyLiterals(uint32 cmd, uint8 *&dst, const int *&len_stream, uint8 *match_zone_end, size_t last_offset) {
+  finline bool CopyLiterals(uint32 cmd, uint8 *&dst, const int *&len_stream, uint8 *match_zone_end, size_t /*last_offset*/) {
     uint32 litlen = (cmd >> 3) & 3;
     // use cmov
     uint32 len_stream_value = *len_stream & 0xffffff;
@@ -2955,7 +2961,7 @@ struct LeviathanModeRaw {
     return true;
   }
 
-  finline void CopyFinalLiterals(uint32 final_len, uint8 *&dst, size_t last_offset) {
+  finline void CopyFinalLiterals(uint32 final_len, uint8 *&dst, size_t /*last_offset*/) {
     if (final_len >= 64) {
       do {
         COPY_64_BYTES(dst, lit_stream);
@@ -2979,7 +2985,7 @@ struct LeviathanModeRaw {
 struct LeviathanModeSub {
   const uint8 *lit_stream;
 
-  finline LeviathanModeSub(LeviathanLzTable *lzt, uint8 *dst_start) : lit_stream(lzt->lit_stream[0]) {
+  finline LeviathanModeSub(LeviathanLzTable *lzt, uint8 * /*dst_start*/) : lit_stream(lzt->lit_stream[0]) {
   }
 
   finline bool CopyLiterals(uint32 cmd, uint8 *&dst, const int *&len_stream, uint8 *match_zone_end, size_t last_offset) {
@@ -3027,7 +3033,7 @@ struct LeviathanModeSub {
 struct LeviathanModeLamSub {
   const uint8 *lit_stream, *lam_lit_stream;
 
-  finline LeviathanModeLamSub(LeviathanLzTable *lzt, uint8 *dst_start) 
+  finline LeviathanModeLamSub(LeviathanLzTable *lzt, uint8 * /*dst_start*/) 
     : lit_stream(lzt->lit_stream[0]),
       lam_lit_stream(lzt->lit_stream[1]) {
   }
@@ -3169,7 +3175,7 @@ struct LeviathanModeO1 {
   const uint8 *lit_streams[16];
   uint8 next_lit[16];
   
-  finline LeviathanModeO1(LeviathanLzTable *lzt, uint8 *dst_start) {
+  finline LeviathanModeO1(LeviathanLzTable *lzt, uint8 * /*dst_start*/) {
     for (size_t i = 0; i != 16; i++) {
       uint8 *p = lzt->lit_stream[i];
       next_lit[i] = *p;
@@ -3177,7 +3183,7 @@ struct LeviathanModeO1 {
     }
   }
 
-  finline bool CopyLiterals(uint32 cmd, uint8 *&dst, const int *&len_stream, uint8 *match_zone_end, size_t last_offset) {
+  finline bool CopyLiterals(uint32 cmd, uint8 *&dst, const int *&len_stream, uint8 * /*match_zone_end*/, size_t /*last_offset*/) {
     uint32 lit_cmd = cmd & 0x18;
 
     if (lit_cmd == 0x18) {
@@ -3205,7 +3211,7 @@ struct LeviathanModeO1 {
     return true;
   }
 
-  finline void CopyFinalLiterals(uint32 final_len, uint8 *&dst, size_t last_offset) {
+  finline void CopyFinalLiterals(uint32 final_len, uint8 *&dst, size_t /*last_offset*/) {
     uint context = dst[-1];
     while (final_len) {
       size_t slot = context >> 4;
@@ -3233,7 +3239,7 @@ bool Leviathan_ProcessLz(LeviathanLzTable *lzt, uint8 *dst,
   recent_offs[8] = recent_offs[9] = recent_offs[10] = recent_offs[11] = -8;
   recent_offs[12] = recent_offs[13] = recent_offs[14] = -8;
 
-  size_t offset = -8;
+  size_t offset = static_cast<size_t>(-8);  // initial recent offset -8, applied with wrap-around
 
   Mode mode(lzt, dst_start);
 
@@ -3625,7 +3631,7 @@ bool Mermaid_ReadLzTable(int mode,
   return true;
 }
 
-const byte *Mermaid_Mode0(byte *dst, size_t dst_size, byte *dst_ptr_end, byte *dst_start,
+const byte *Mermaid_Mode0(byte *dst, size_t dst_size, byte * /*dst_ptr_end*/, byte * /*dst_start*/,
                           const byte *src_end, MermaidLzTable *lz, int32 *saved_dist, size_t startoff) {
   const byte *dst_end = dst + dst_size;
   const byte *cmd_stream = lz->cmd_stream;
@@ -3777,7 +3783,7 @@ const byte *Mermaid_Mode0(byte *dst, size_t dst_size, byte *dst_ptr_end, byte *d
   return length_stream;
 }
 
-const byte *Mermaid_Mode1(byte *dst, size_t dst_size, byte *dst_ptr_end, byte *dst_start,
+const byte *Mermaid_Mode1(byte *dst, size_t dst_size, byte * /*dst_ptr_end*/, byte * /*dst_start*/,
                          const byte *src_end, MermaidLzTable *lz, int32 *saved_dist, size_t startoff) {
   const byte *dst_end = dst + dst_size;
   const byte *cmd_stream = lz->cmd_stream;
@@ -3932,7 +3938,7 @@ const byte *Mermaid_Mode1(byte *dst, size_t dst_size, byte *dst_ptr_end, byte *d
 }
 
 bool Mermaid_ProcessLzRuns(int mode,
-                           const byte *src, const byte *src_end,
+                           const byte * /*src*/, const byte *src_end,
                            byte *dst, size_t dst_size, uint64 offset, byte *dst_end,
                            MermaidLzTable *lz) {
   
@@ -4117,7 +4123,7 @@ bool Kraken_DecodeStep(struct KrakenDecoder *dec,
      (Kraken_GetCrc(src, qhdr.compressed_size) & 0xFFFFFF) != qhdr.checksum)
     return false;
 
-  if (qhdr.compressed_size == dst_bytes_left) {
+  if (qhdr.compressed_size == (uint32)dst_bytes_left) {  // dst_bytes_left >= 0, checked above
     memmove(dst_start + offset, src, dst_bytes_left);
     dec->src_used = (src - src_in) + dst_bytes_left;
     dec->dst_used = dst_bytes_left;
@@ -4155,7 +4161,7 @@ bool Kraken_DecodeStep(struct KrakenDecoder *dec,
     return false;
   }
 
-  if (n != qhdr.compressed_size)
+  if (n < 0 || (uint32)n != qhdr.compressed_size)
     return false;
 
   dec->src_used = (src - src_in) + n;

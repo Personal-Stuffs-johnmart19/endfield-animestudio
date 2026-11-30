@@ -105,8 +105,8 @@ int CompressBlock(int codec_id, uint8 *src_in, uint8 *dst_in, int src_size, int 
 int GetHashBits(int src_len, int level, const CompressOptions *copts, int A, int B, int C, int D);
 void ConvertHistoToCost(const HistoU8 &src, uint *dst, int extra, int q=255);
 
-void SubtractBytes(uint8 *dst, const uint8 *src, size_t len, size_t neg_offs);
-void SubtractBytesUnsafe(uint8 *dst, const uint8 *src, size_t len, size_t neg_offs);
+void SubtractBytes(uint8 *dst, const uint8 *src, size_t len, ptrdiff_t neg_offs);
+void SubtractBytesUnsafe(uint8 *dst, const uint8 *src, size_t len, ptrdiff_t neg_offs);
 
 template<typename T, int MaxPreload = 0x4000000>
 void CreateLzHasher(LzCoder *coder, const uint8 *src_base, const uint8 *src_start, int hash_bits, int min_match_len = 0) {

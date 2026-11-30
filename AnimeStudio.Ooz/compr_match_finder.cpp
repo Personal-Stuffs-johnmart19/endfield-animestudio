@@ -563,7 +563,7 @@ void FindMatchesHashBased(uint8 *src_base, int src_size, MatchLenStorage *mls, i
       num_match = RemoveIdentical(match, match + num_match) - match;
 
       int pos = cur_pos - preload_size;
-      MatchLenStorage_InsertMatches(mls, pos, match, std::min<int>(max_num_matches, num_match));
+      MatchLenStorage_InsertMatches(mls, pos, match, static_cast<int>(std::min<size_t>(max_num_matches, num_match)));  // num_match is bounded by the local match array
 
       int best_ml = match[0].length;
 
@@ -587,7 +587,8 @@ void FindMatchesHashBased(uint8 *src_base, int src_size, MatchLenStorage *mls, i
 
 void LRM_ReduceIdenticalHashes(LRMEnt *lrm) {
   HashPos *arrhashpos = lrm->arrhashpos.data();
-  int arrhashpos_count = lrm->arrhashpos.size(), i;
+  // arrhashpos holds one entry per hashed position of an int-sized buffer.
+  int arrhashpos_count = static_cast<int>(lrm->arrhashpos.size()), i;
 
   // find first duplicate hash
   for (i = 1; i < arrhashpos_count && arrhashpos[i].hash != arrhashpos[i - 1].hash; i++) {}
@@ -618,7 +619,7 @@ void LRM_ReduceIdenticalHashes(LRMEnt *lrm) {
 
 void LRM_CreateHashIndex(LRMEnt *lrm, int hash_lookup_bits) {
   HashPos *arrhashpos = lrm->arrhashpos.data();
-  int arrhashpos_minus1 = lrm->arrhashpos.size() - 1;
+  int arrhashpos_minus1 = static_cast<int>(lrm->arrhashpos.size()) - 1;  // one entry per hashed position of an int-sized buffer
   assert(hash_lookup_bits > 0);
   lrm->hash_begin_scan_pos_shift = 32 - hash_lookup_bits;
   int entries = (1 << hash_lookup_bits);
@@ -708,7 +709,7 @@ void LRM_Fill(LRMEnt *lrm, uint8 *buf, int buf_size, int step_size, int hash_loo
   HashPos *arrhashpos = lrm->arrhashpos.data();
 
   size_t num_hashpos = 0;
-  uint32 last_hash = -1;
+  uint32 last_hash = UINT32_MAX;
   for (int position = 0; position <= buf_size - hash_length; position += step_size) {
     uint32 hash = LRMScanner_HashIt(buf + position, hash_length);
     if (hash != last_hash) {
@@ -864,7 +865,7 @@ int CountMatchingCharacters(uint8 *src, uint8 *src_end, uint8 *match) {
 
 int LRMTable_Lookup(LRMTable *lrmtable, uint32 hash, uint8 *src_ptr_start, uint8 *src_ptr_end, int *found_off_ptr, int intmax) {
   LRMEnt **lrmtable_data = lrmtable->vec.data();
-  int lrmtable_count = lrmtable->vec.size();
+  int lrmtable_count = static_cast<int>(lrmtable->vec.size());  // one entry per LRM block
   int best_length = 0, best_offset = 0;
   for (int i = 0; i < lrmtable_count; i++) {
     int length = 0, offset = intmax;

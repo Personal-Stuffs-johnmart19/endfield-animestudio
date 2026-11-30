@@ -61,7 +61,7 @@ static void AddHistogram(HistoAndCount &dst, const HistoAndCount &src) {
   AddHistogram(&dst.histo, dst.histo, src.histo);
 }
 
-static uint GetHistoBitUsageWithBitProfile(const HistoU8 &h, int histo_sum, const BitProfile *bits) {
+static uint GetHistoBitUsageWithBitProfile(const HistoU8 &h, int /*histo_sum*/, const BitProfile *bits) {
   // optimize
   uint rv = 0;
   for (size_t i = 0; i != 256; i++)
@@ -83,7 +83,7 @@ static void ReduceNumHistograms(std::vector<HistoAndCount> *array, float A, floa
   for (auto it = array->begin(); it != array->end(); ++it)
     it->temp = get_cost(it->histo, it->sum);
 
-  int n = array->size();
+  int n = CheckedInt(array->size());
 
   std::vector<Entry> ents;
   ents.resize(n * (n - 1) >> 1);
@@ -155,7 +155,7 @@ static void ReduceNumHistograms(std::vector<HistoAndCount> *array, float A, floa
 static void EncodeAdvMultiArray_BuildTable(uint64 *break_mask, uint8 *best_index_ptr,
                                 const uint8 *ptr_cur, const uint8 *ptr_end,
                                 uint16 *interval_scores, const uint16 *bits_for_sym,
-                                int num_intervals_unused, int num_u16,
+                                int /*num_intervals_unused*/, int num_u16,
                                 int prev_score_int, int cost_plus_4096_in) {
   simde__m128i cost_plus_4096 = simde_mm_set1_epi16(cost_plus_4096_in);
   simde__m128i prev_score = simde_mm_set1_epi16(prev_score_int), best_score;
@@ -273,14 +273,14 @@ static int EncodeAdvMultiArray(uint8 *dst_in, uint8 *dst_end_in,
 
   int bytes_per_randregion = std::max(total_input_bytes / 100, 64);
 
-  int num_randregions = array_count + 1 + total_input_bytes / bytes_per_randregion;
+  int num_randregions = CheckedInt(array_count + 1 + total_input_bytes / bytes_per_randregion);
 
   // Compute approximate histograms for all the regions of the input
   std::vector<HistoAndCount> arr_histo;
   arr_histo.reserve(num_randregions);
   uint32 random_crap = 0xF309CC5E;  // needed to produce bit identical results
   for (size_t i = 0; i != array_count; i++) {
-    int len = array_lens[i], bytes_left = len;
+    int len = array_lens[i];
     const uint8 *data_start = array_data[i], *data_end = data_start + len, *data_cur = data_start;
     if (len < 16)
       continue;
@@ -340,7 +340,7 @@ static int EncodeAdvMultiArray(uint8 *dst_in, uint8 *dst_end_in,
         bit_usage -= arr_bit_usage[j];
         if (bit_usage < arr_score[j]) {
           arr_score[j] = bit_usage;
-          arr_best_idx[j] = arr_histogood.size() - 1;
+          arr_best_idx[j] = CheckedInt(arr_histogood.size() - 1);
         }
         if (arr_score[j] > highest_cost_seen) {
           highest_cost_seen = arr_score[j];
@@ -467,8 +467,8 @@ static int EncodeAdvMultiArray(uint8 *dst_in, uint8 *dst_end_in,
                                  range_ptr_end,
                                  interval_scores,
                                  udat,
-                                 bpf_size,
-                                 bpf_size_rounded8,
+                                 CheckedInt(bpf_size),
+                                 CheckedInt(bpf_size_rounded8),
                                  best_score,
                                  cost_thres);
 
@@ -518,7 +518,7 @@ static int EncodeAdvMultiArray(uint8 *dst_in, uint8 *dst_end_in,
     if (arr_histo.size() == 1)
       return -1;
 
-    cost_thres = std::max<int>(base_cost + GetMultiarrayLog2(arr_histo.size() + 1) +
+    cost_thres = std::max<int>(base_cost + GetMultiarrayLog2(CheckedInt(arr_histo.size() + 1)) +
                                GetMultiarrayLog2((total_input_bytes + break_count - 1) / break_count + 1), 14 * 256);
   }
 
@@ -530,11 +530,11 @@ static int EncodeAdvMultiArray(uint8 *dst_in, uint8 *dst_end_in,
 
   IndexCount index_count[63] = { 0 };
   for (size_t i = 0; i != bpf_size; i++)
-    index_count[i].index = i;
+    index_count[i].index = CheckedInt(i);
 
   int total_indexes = 0;
   for (const auto &it : picked_ranges) {
-    total_indexes += it.size();
+    total_indexes += CheckedInt(it.size());
     for (const auto &it2 : it) {
       index_count[it2.best_histo].count++;
     }
@@ -543,7 +543,7 @@ static int EncodeAdvMultiArray(uint8 *dst_in, uint8 *dst_end_in,
 
   int ranks[64];
   for (size_t i = 0; i != bpf_size; i++)
-    ranks[index_count[i].index] = i;
+    ranks[index_count[i].index] = CheckedInt(i);
 
   while (bpf_size && index_count[bpf_size - 1].count == 0)
     bpf_size--;
@@ -582,7 +582,7 @@ static int EncodeAdvMultiArray(uint8 *dst_in, uint8 *dst_end_in,
       dst,
       dst_end,
       tempstring.data(),
-      tempstring.size(),
+      CheckedInt(tempstring.size()),
       opts,
       speed_tradeoff,
       platforms,
@@ -634,7 +634,7 @@ static int EncodeAdvMultiArray(uint8 *dst_in, uint8 *dst_end_in,
 
   float curcost = kInvalidCost;
   int encsiz1 = EncodeArrayU8CompactHeader(
-    dst, dst_end, arr_interval_indexes.data(), arr_interval_indexes.size(),
+    dst, dst_end, arr_interval_indexes.data(), CheckedInt(arr_interval_indexes.size()),
     opts, speed_tradeoff, platforms, &curcost,
     level, 0);
   if (encsiz1 < 0)
@@ -643,7 +643,7 @@ static int EncodeAdvMultiArray(uint8 *dst_in, uint8 *dst_end_in,
 
   float curcost2 = kInvalidCost;
   int encsiz2 = EncodeArrayU8CompactHeader(
-    dst, dst_end, arr_interval_lenlog2.data(), arr_interval_lenlog2.size(),
+    dst, dst_end, arr_interval_lenlog2.data(), CheckedInt(arr_interval_lenlog2.size()),
     opts, speed_tradeoff, platforms, &curcost2,
     level, 0);
   if (encsiz2 < 0)
@@ -656,7 +656,7 @@ static int EncodeAdvMultiArray(uint8 *dst_in, uint8 *dst_end_in,
 
   if (bpf_size <= 15 && max_interval_lenlog2 <= 15) {
     int encsiz3 = EncodeArrayU8CompactHeader(
-      dst_base, dst_end, array_indexes_combined.data(), array_indexes_combined.size(),
+      dst_base, dst_end, array_indexes_combined.data(), CheckedInt(array_indexes_combined.size()),
       opts, speed_tradeoff, platforms, &curcost3,
       level, 0);
     if (encsiz3 >= 0) {
@@ -760,7 +760,7 @@ static void MoveBytesBetweenHistos(const uint8 *src, int src_size, HistoU8 *from
   }
 }
 
-static void OptimizeSplitBoundaries(const uint8 *src, const uint8 *src_end, HistoU8 *histos, uint *sizes, uint *offsets, int num_arrs) {
+static void OptimizeSplitBoundaries(const uint8 *src, const uint8 * /*src_end*/, HistoU8 *histos, uint *sizes, uint *offsets, int num_arrs) {
   histos++;
   for (int i = 1; i < num_arrs; i++, histos++) {
     const uint8 *p = &src[offsets[i]];
@@ -914,7 +914,7 @@ static void MultiArrayDeleteJunk(MultiHistCandi *mhs, int *num_mhs, uint *chunk_
   }
 }
 
-static int EncodeMultiArray_Long(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_size, const HistoU8 &histo, int level, int opts, float speed_tradeoff, int platforms, float max_allowed_cost, float *cost_ptr) {
+static int EncodeMultiArray_Long(uint8 *dst, uint8 *dst_end, const uint8 *src, int src_size, const HistoU8 &/*histo*/, int level, int opts, float speed_tradeoff, int platforms, float max_allowed_cost, float *cost_ptr) {
   int num_blks_base = (level == 9) ? 62 : std::max(std::min(1 << level, 32), 8);
   int num_blks = std::max(std::min(num_blks_base, (src_size + 256) >> 9), 3);
   HistoU8 *histos = new HistoU8[num_blks];

@@ -225,20 +225,20 @@ struct Levi {
           recent_field = 7;
           if (h->offs_encode_type == 0) {
             if (offset >= 8388360) {
-              uint t = BSR(offset - 8322816) | 0xF0;
-              h->dist_histo.count[t] += kIncrement;
+              uint slot = BSR(offset - 8322816) | 0xF0;
+              h->dist_histo.count[slot] += kIncrement;
             } else {
-              uint t = ((offset - 8) & 0xF) + 16 * (BSR(offset - 8 + 256) - 8);
-              h->dist_histo.count[t] += kIncrement;
+              uint slot = ((offset - 8) & 0xF) + 16 * (BSR(offset - 8 + 256) - 8);
+              h->dist_histo.count[slot] += kIncrement;
             }
           } else if (h->offs_encode_type == 1) {
-            uint t = BSR(offset + 8) - 3;
-            uint u = 8 * t | (((offset + 8) >> t) ^ 8);
+            uint nbits = BSR(offset + 8) - 3;
+            uint u = 8 * nbits | (((offset + 8) >> nbits) ^ 8);
             h->dist_histo.count[u] += kIncrement;
           } else {
             uint ohi = offset / h->offs_encode_type, olo = offset % h->offs_encode_type;
-            uint t = BSR(ohi + 8) - 3;
-            uint u = 8 * t | (((ohi + 8) >> t) ^ 8);
+            uint nbits = BSR(ohi + 8) - 3;
+            uint u = 8 * nbits | (((ohi + 8) >> nbits) ^ 8);
             h->dist_histo.count[u] += kIncrement;
             h->distlo_histo.count[olo] += kIncrement;
           }
@@ -501,7 +501,7 @@ static float GetCost_LeviathanOffsets(uint offs_encode_type, const uint32 *u32_o
 
 static int GetBestOffsetEncodingFast(const uint32 *u32_offs, int offs_count, float speed_tradeoff, int platforms) {
   uint arr[129];
-  for (size_t i = 0; i < 129; i++)
+  for (uint i = 0; i < 129; i++)
     arr[i] = i;
   // look only at the short offsets
   for (int i = 0; i < offs_count; i++) {
@@ -763,7 +763,7 @@ static void WriteLiteralsInO1Mode(const uint8 *src, int src_len, int initial_cop
     *array_data[p[-1] >> 4]++ = p[0];
 }
 
-int WriteLzOffsetBits(uint8 *dst, uint8 *dst_end, uint8 *u8_offs, uint32 *u32_offs, int offs_count, int offs_encode_type, uint32 *u32_len, int u32_len_count, int flag_ignore_u32_length, size_t a10) {
+int WriteLzOffsetBits(uint8 *dst, uint8 *dst_end, uint8 *u8_offs, uint32 *u32_offs, int offs_count, int offs_encode_type, uint32 *u32_len, int u32_len_count, int flag_ignore_u32_length, size_t /*a10*/) {
   if (dst_end - dst <= 16)
     return -1;
 
@@ -846,7 +846,7 @@ static inline uint8 PackOffset(unsigned int offs) {
 
 static int Leviathan_EncodeLzArrays(LzTemp *lz_temp, float *cost_ptr, Levi::LitStats *litstats, int *chunk_type_ptr,
                                     const uint8 *src, int src_len, uint8 *dst, uint8 *dst_end,
-                             int unused_start_pos, LzCoder *lzcoder, int recent_offs0, Levi::TokenArray *tokens,
+                             int /*unused_start_pos*/, LzCoder *lzcoder, int recent_offs0, Levi::TokenArray *tokens,
                              int initial_bytes, Levi::Stats *arrhisto, int min_offset) {
   uint8 *dst_org = dst;
   int litlen_total = litstats->total_lits;
@@ -943,17 +943,20 @@ static int Leviathan_EncodeLzArrays(LzTemp *lz_temp, float *cost_ptr, Levi::LitS
     std::max(std::max(std::max(num_tokens, litlen_total), std::max(u8_len_total, offs_count)) + 0xc000, src_len);
 
   int scratch_available = std::min(3 * src_len + 32 + 0xd000, 0x6C000);
-  assert(scratch_required <= scratch_available);
+  // The encoders below write into scratch sized by scratch_available; give up on this
+  // chunk instead of overrunning it.
+  if (scratch_required > scratch_available)
+    return -1;
   float adv_cost = kInvalidCost;
 
   if (litlen_total < 32) {
     *chunk_type_ptr = 1;
     if (litlen_total > 0)
       WriteLiteralsInRawMode(src, src_len, initial_bytes, scratchx, tokens);
-    int n = EncodeArrayU8(dst, dst_end, scratchx, litlen_total, opts, speed_tradeoff, platforms, &adv_cost, level, 0);
-    if (n < 0)
+    int lit_n = EncodeArrayU8(dst, dst_end, scratchx, litlen_total, opts, speed_tradeoff, platforms, &adv_cost, level, 0);
+    if (lit_n < 0)
       return -1;
-    dst += n;
+    dst += lit_n;
   } else {
     HistoU8 xhisto;
     for (size_t i = 0; i != 256; i++)
@@ -1067,17 +1070,17 @@ static int Leviathan_EncodeLzArrays(LzTemp *lz_temp, float *cost_ptr, Levi::LitS
     if (best_simple_cost == litsub_cost) {
       WriteLiteralsInSubMode(src, src_len, initial_bytes, scratchx, tokens, recent_offs0);
       adv_cost -= litsub_time_cost;
-      int n = EncodeArrayU8WithHisto(dst, dst_end, scratchx, litlen_total, xhisto, opts, speed_tradeoff, platforms, &adv_cost, level);
+      int lit_n = EncodeArrayU8WithHisto(dst, dst_end, scratchx, litlen_total, xhisto, opts, speed_tradeoff, platforms, &adv_cost, level);
       adv_cost += litsub_time_cost;
-      if (n > 0) {
-        adv_nbytes = n;
+      if (lit_n > 0) {
+        adv_nbytes = lit_n;
         *chunk_type_ptr = 0;
       }
     } else if (best_simple_cost == raw_cost) {
       WriteLiteralsInRawMode(src, src_len, initial_bytes, scratchx, tokens);
-      int n = EncodeArrayU8WithHisto(dst, dst_end, scratchx, litlen_total, litstats->lit_histo, opts, speed_tradeoff, platforms, &adv_cost, level);
-      if (n > 0) {
-        adv_nbytes = n;
+      int lit_n = EncodeArrayU8WithHisto(dst, dst_end, scratchx, litlen_total, litstats->lit_histo, opts, speed_tradeoff, platforms, &adv_cost, level);
+      if (lit_n > 0) {
+        adv_nbytes = lit_n;
         *chunk_type_ptr = 1;
       }
     }
@@ -1182,10 +1185,10 @@ static LengthAndOffset LeviathanGetLzMatch(const LengthAndOffset *matches, Levia
     uint best_m_ml = 0, best_m_offs = 0;
 
     for (size_t i = 0; i != 4; i++) {
-      uint ml = matches[i].length;
-      if (ml < min_match_len)
+      uint cand_ml = matches[i].length;
+      if (cand_ml < min_match_len)
         break;
-      if (ml > src_end - src && (ml = src_end - src) < min_match_len)
+      if (cand_ml > src_end - src && (cand_ml = src_end - src) < min_match_len)
         break;
 
       uint offs = matches[i].offset;
@@ -1195,10 +1198,10 @@ static LengthAndOffset LeviathanGetLzMatch(const LengthAndOffset *matches, Levia
       // that are longer than the offset, if offset is less than 8.
       if (offs < 8) {
         if (min_match_offset == 1) {
-          ml = std::min(ml, offs);
-          if (ml >= min_match_len && IsMatchBetter(ml, offs, best_m_ml, best_m_offs)) {
+          cand_ml = std::min(cand_ml, offs);
+          if (cand_ml >= min_match_len && IsMatchBetter(cand_ml, offs, best_m_ml, best_m_offs)) {
             best_m_offs = offs;
-            best_m_ml = ml;
+            best_m_ml = cand_ml;
           }
         }
         // Expand the offset to at least 8 bytes long
@@ -1207,13 +1210,13 @@ static LengthAndOffset LeviathanGetLzMatch(const LengthAndOffset *matches, Levia
         // Check if it's a valid offset and still match
         if (offs > src - window_base)
           continue;
-        ml = GetMatchlengthQMin3(src, offs, src_end, m32);
-        if (ml < min_match_len)
+        cand_ml = GetMatchlengthQMin3(src, offs, src_end, m32);
+        if (cand_ml < min_match_len)
           continue;
       }
-      if (IsMatchLongEnough2(ml, offs) && IsMatchBetter(ml, offs, best_m_ml, best_m_offs)) {
+      if (IsMatchLongEnough2(cand_ml, offs) && IsMatchBetter(cand_ml, offs, best_m_ml, best_m_offs)) {
         best_m_offs = offs;
-        best_m_ml = ml;
+        best_m_ml = cand_ml;
       }
     }
     if (IsBetterThanRecent(best_ml, best_m_ml, best_m_offs)) {
