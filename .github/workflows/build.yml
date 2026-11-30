@@ -59,7 +59,7 @@ jobs:
           path: output-net10
 
   portable-release:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'Personal-Stuffs-johnmart19/endfield-animestudio' && github.event.repository.private && inputs.release_tag != ''
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'Personal-Stuffs-johnmart19/endfield-animestudio' && inputs.release_tag != ''
     needs: build
     runs-on: windows-latest
     permissions:
