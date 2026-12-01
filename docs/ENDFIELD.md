@@ -107,6 +107,8 @@ The **Endfield** menu holds the same tools. Each asks for the game folder once p
 - **Code browser** lists assemblies, namespaces and types with field offsets, method RVAs and addresses, and the C# and ISIL of a dump made with those outputs. Search by type, member name or address.
 - MonoBehaviour previews name the script class and assembly and say whether the fields came from the bundle's type tree or the dump's dummy assemblies.
 - **Decompile game** opens the Windows extraction workflow. Browse for the installation and output folder, leave all content choices checked for the complete workflow, and select **Start / resume**. Gameplay and lip-sync JSON includes its managed-code and VFS prerequisites. **Stop** leaves the output available to resume. The progress bars show overall stages and the current stage. The final counters show decoded, raw, missing, unreadable, and decryption-failure results. Use **Browse game data (VFS)** to pick individual files. With a **Repository** folder and **Resources repository** checked, the same run also writes the text and data repository tree (see below); **Version** labels it.
+- **Export videos with soundtrack** opens an extracted version's video list. Choose the videos, voice languages and container before exporting. The soundtrack uses the Timelines from the same version's bundle export.
+- **Export audio** reads an installation, extracted Windows package or VFS folder. Choose the audio blocks, voice languages and FLAC, WAV or original WEM. Voice from each selected language goes in its own folder.
 
 ### Decompile the whole game from the CLI
 
@@ -201,6 +203,12 @@ The USM videos carry no audio: VP9 video only (cutscenes are 2340x1080 at 60 fps
 
 Media are decoded with vgmstream (`ANIMESTUDIO_VGMSTREAM_CLI`, a `vgmstream` folder beside the CLI, or `PATH`), mixed at their clip times with ffmpeg and muxed with the untouched video: MKV with one lossless FLAC track per language (default) or MP4 with AAC 320 kbit/s (`--container mp4`). Each track is tagged with its language. `videos-report.jsonl` lists, per video and language, the clips, every placed sound with its gain, offset and length, and any event that did not resolve. Videos without a soundtrack Timeline (UI loops, guides) are written without audio and reported as such. In the GUI, **Endfield > Export videos with soundtrack** lists the videos with the languages each has, and exports the selected videos in the selected languages.
 
+For separate audio files, the GUI uses the same language selection as the CLI. Both support Chinese, English, Japanese and Korean. FLAC and WAV use vgmstream. WEM preserves the original audio entries.
+
+```powershell
+& $cli audio -s '<StreamingAssets>' -o '<AudioOutput>' -b voice -l english,japanese --separate-voices -f flac
+```
+
 ## Packages and downloads
 
 `AnimeStudio.CLI packages <command>` and **Endfield > Packages and downloads** list, browse, diff and download the publicly served content: game packages (full and patch) of every channel and version found in the live API, the community archive and archive.org, their per-file manifests, the resource CDN of every platform, the launcher installers, launcher page content, official news and the public SKPORT map data. Run `packages help` for every option; [ENDFIELD-ENDPOINTS.md](ENDFIELD-ENDPOINTS.md) documents every endpoint and format.
@@ -227,7 +235,7 @@ Ranked by the number of files or users affected. See [ENDFIELD-AUDIT.md](ENDFIEL
 
 1. On Windows 1.7.2, all three CAB maps built and the MD5 catalogue audit covered 538,488 files in 1,247 chunks. The InitBundle export and a model sample with cross-chunk dependencies passed. Conversion of every bundle chunk remains unverified.
 2. Terrain (`TRET`, 63,692 files), Streaming and DynamicStreaming (64,535 files) and IV (302 files) are extracted byte for byte; their formats are not decoded.
-3. The GUI does not split Wwise AKPK packages or play audio and video; the CLI splits AKPK and converts USM to MP4.
+3. The GUI exports audio and video for external playback.
 4. The code browser shows C# and ISIL only from a dump made with those outputs; it does not decompile single methods on demand.
 5. Android: the ARM64 `libil2cpp.so` does not initialize in Cpp2IL (see above); the wrapped metadata is supported.
 6. BundleManifest and IFixPatchOut stay raw. `StringPathHash.bin` and `InitStringPathHash.bin` decode to JSON hash and path lists.

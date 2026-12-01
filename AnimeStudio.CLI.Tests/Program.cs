@@ -10,6 +10,17 @@ using SevenZip;
 
 static class Program
 {
+    private static void TestEndfieldAudioLanguageSelection()
+    {
+        var selected = EndfieldAudioCli.ParseLanguages("en, Japanese, EN");
+        if (!selected.SequenceEqual(new[] { EndfieldAudioLanguage.English, EndfieldAudioLanguage.Japanese }))
+            throw new InvalidDataException("Expected language aliases to resolve once in selection order.");
+
+        AssertEqual(4, EndfieldAudioCli.ParseLanguages("all").Count, "all voice languages");
+        AssertThrowsWithMessage<ArgumentException>(() => EndfieldAudioCli.ParseLanguages("english,not-a-language"),
+            "not-a-language", "invalid audio language in selection");
+    }
+
     private static void TestEndfieldFactoryDataTextDecoding()
     {
         byte[] gbkJson = [.. "{\"name\":\""u8, 0xb2, 0xc9, .. "\"}"u8];
@@ -39,6 +50,7 @@ static class Program
         }
         if (args.Length == 1 && args[0] == "wwise")
         {
+            TestEndfieldAudioLanguageSelection();
             WwiseIndexTests.Run();
             return 0;
         }

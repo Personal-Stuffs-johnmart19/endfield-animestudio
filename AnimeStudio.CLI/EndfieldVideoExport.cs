@@ -102,6 +102,8 @@ namespace AnimeStudio.CLI
                 throw new ArgumentException("Give a decompile-game output folder that contains vfs/Video.");
             source = Path.GetFullPath(source);
             var videos = FindVideos(source).Where(v => (filters.Count == 0 || filters.Any(f => f.IsMatch(v.Relative))) && (chosen == null || chosen.Contains(v.Relative))).ToList();
+            if (!list && videos.Count == 0)
+                throw new ArgumentException("No exported videos match the selection. Use --list to check the video paths.");
             var catalog = FmvCatalog.Load(source, Console.Out);
 
             if (list)
@@ -367,7 +369,7 @@ namespace AnimeStudio.CLI
                     Mux(video.Path, tracks, target);
                     row["audioTracks"] = new JArray(tracks.Select(t => t.Language.Name));
                     row["status"] = tracks.Count > 0 ? "ok" : _catalog.Has(video.FmvId) ? "silent" : "no-audio-timeline";
-                    Console.WriteLine($"[videos] {video.Relative}: {(tracks.Count > 0 ? string.Join(", ", tracks.Select(t => t.Language.Title)) : "no soundtrack in the game data")}");
+                    Console.WriteLine($"[videos] {video.Relative}: {(tracks.Count > 0 ? string.Join(", ", tracks.Select(t => t.Language.Title)) : "no soundtrack resolved from this export")}");
                 }
                 catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or System.ComponentModel.Win32Exception)
                 {

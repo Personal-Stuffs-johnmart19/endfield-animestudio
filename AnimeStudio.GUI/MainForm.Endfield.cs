@@ -17,12 +17,16 @@ namespace AnimeStudio.GUI
             menu.DropDownItems.Add(new ToolStripMenuItem("Packages and downloads...", null, (_, _) => ShowPackages()));
             menu.DropDownItems.Add(new ToolStripMenuItem("Browse game data (VFS)...", null, (_, _) => BrowseEndfieldData()));
             menu.DropDownItems.Add(new ToolStripSeparator());
+            menu.DropDownItems.Add(new ToolStripMenuItem("Decompile game...", null, (_, _) => ShowGameDecompile()));
+            menu.DropDownItems.Add(new ToolStripMenuItem("Export resources repository...", null, (_, _) => new ToolRunnerForm("export-resources").Show(this)));
+            menu.DropDownItems.Add(new ToolStripMenuItem("Export videos with soundtrack...", null, (_, _) => new VideoExportForm(null).Show(this)));
+            menu.DropDownItems.Add(new ToolStripMenuItem("Export audio...", null, (_, _) => new AudioExportForm(RememberedGameFolder()).Show(this)));
+            menu.DropDownItems.Add(new ToolStripSeparator());
             menu.DropDownItems.Add(new ToolStripMenuItem("Dump managed code (Cpp2IL)...", null, (_, _) => DumpManagedCode()));
             menu.DropDownItems.Add(new ToolStripMenuItem("Open managed dump...", null, (_, _) => OpenManagedDump()));
             menu.DropDownItems.Add(new ToolStripMenuItem("Code browser", null, (_, _) => ShowCodeBrowser()));
             menu.DropDownItems.Add(new ToolStripSeparator());
-            menu.DropDownItems.Add(new ToolStripMenuItem("Decompile game...", null, (_, _) => ShowGameDecompile()));
-            menu.DropDownItems.Add(new ToolStripMenuItem("Export videos with soundtrack...", null, (_, _) => new VideoExportForm(null).Show(this)));
+            menu.DropDownItems.Add(new ToolStripMenuItem("Command-line tools...", null, (_, _) => new ToolRunnerForm().Show(this)));
             menuStrip1.Items.Insert(Math.Max(0, menuStrip1.Items.IndexOf(miscToolStripMenuItem)), menu);
             Il2CppSession.RestoreLast();
         }
@@ -44,6 +48,14 @@ namespace AnimeStudio.GUI
             }).Show(this);
         }
 
+        /// <summary>The game folder used last in this session or saved in the settings, when it is still an install.</summary>
+        private string? RememberedGameFolder()
+        {
+            if (EndfieldInstallLocator.IsInstall(_endfieldGameFolder))
+                return _endfieldGameFolder;
+            var remembered = Properties.Settings.Default.endfieldGameFolder;
+            return EndfieldInstallLocator.IsInstall(remembered) ? remembered : EndfieldInstallLocator.Find().FirstOrDefault();
+        }
         private void ShowGameDecompile()
         {
             var remembered = Properties.Settings.Default.endfieldGameFolder;

@@ -1,7 +1,6 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -46,9 +45,11 @@ namespace AnimeStudio.GUI
             Font = new System.Drawing.Font(FontFamily.GenericMonospace, 9f),
         };
         private readonly HashSet<string> _checked = new(StringComparer.OrdinalIgnoreCase);
+        private readonly CliRunner _runner;
+        private CliRunner? _listRunner;
         private List<VideoRow> _all = new();
-        private Process? _process;
-        private bool _cancelled;
+        private string? _loadedSource;
+        private bool _loading;
 
         public VideoExportForm(string? decompileOutput)
         {
@@ -56,7 +57,9 @@ namespace AnimeStudio.GUI
             Size = new Size(1100, 760);
             MinimumSize = new Size(760, 520);
             StartPosition = FormStartPosition.CenterParent;
+            _runner = new CliRunner(this, HandleLine);
             _source.Text = decompileOutput ?? "";
+            SuggestOutput();
             _container.Items.AddRange(new object[] { "MKV, lossless FLAC audio", "MP4, AAC 320 kbit/s audio" });
             _container.SelectedIndex = 0;
             _videos.Columns.Add("Video", 640);
@@ -97,8 +100,11 @@ namespace AnimeStudio.GUI
             _chooseOutput.Click += (_, _) => Choose(_output, "Choose the folder for the exported videos", newFolder: true);
             _source.TextChanged += (_, _) =>
             {
-                if (_output.Text.Length == 0 && Directory.Exists(_source.Text))
-                    _output.Text = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_source.Text)) + "-videos";
+                _loadedSource = null;
+                _all.Clear();
+                _checked.Clear();
+                ShowRows();
+                SuggestOutput();
             };
             _load.Click += async (_, _) => await LoadVideosAsync();
             _filter.KeyDown += (_, e) =>
@@ -124,7 +130,7 @@ namespace AnimeStudio.GUI
                 UpdateStatus();
             };
             _start.Click += async (_, _) => await StartAsync();
-            _cancel.Click += (_, _) => Cancel();
+            _cancel.Click += (_, _) => _runner.Cancel();
             _openOutput.Click += (_, _) =>
             {
                 if (Directory.Exists(_output.Text))
@@ -132,10 +138,13 @@ namespace AnimeStudio.GUI
             };
             FormClosing += (_, e) =>
             {
-                if (_process != null && MessageBox.Show(this, "Stop the video export?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                if (_runner.Running && MessageBox.Show(this, "Stop the video export?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                     e.Cancel = true;
                 else
-                    Cancel();
+                {
+                    _runner.Cancel();
+                    _listRunner?.Cancel();
+                }
             };
             Shown += async (_, _) =>
             {
@@ -145,6 +154,12 @@ namespace AnimeStudio.GUI
         }
 
         private static Label RowLabel(string text) => new() { Text = text, AutoSize = true, Anchor = AnchorStyles.Left, Padding = new Padding(0, 6, 0, 0) };
+
+        private void SuggestOutput()
+        {
+            if (_output.Text.Length == 0 && Directory.Exists(_source.Text))
+                _output.Text = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_source.Text)) + "-videos";
+        }
 
         private static FlowLayoutPanel Flow(params Control[] controls)
         {
@@ -160,65 +175,62 @@ namespace AnimeStudio.GUI
                 field.Text = dialog.SelectedPath;
         }
 
-        private ProcessStartInfo? CliStart(IEnumerable<string> arguments)
-        {
-            var cli = DecompileGameForm.FindCli();
-            if (cli == null)
-            {
-                _status.Text = "The extraction engine is missing. Keep the CLI and GUI folders from the portable package together.";
-                return null;
-            }
-            var info = new ProcessStartInfo(cli) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
-            foreach (var argument in arguments)
-                info.ArgumentList.Add(argument);
-            info.Environment["DOTNET_ROLL_FORWARD"] = "Major";
-            return info;
-        }
-
         private async Task LoadVideosAsync()
         {
+            if (_loading || _runner.Running)
+                return;
             var source = _source.Text.Trim();
             if (!Directory.Exists(Path.Combine(source, "vfs", "Video")))
             {
                 _status.Text = "That folder has no vfs/Video. Choose a decompile-game output.";
                 return;
             }
-            if (CliStart(new[] { "export-videos", source, "--list" }) is not { } info)
-                return;
-            _load.Enabled = false;
+            _loading = true;
+            _load.Enabled = _start.Enabled = _chooseSource.Enabled = false;
+            _source.ReadOnly = true;
             _status.Text = "Reading videos and cutscene Timelines…";
             try
             {
-                using var process = Process.Start(info) ?? throw new InvalidOperationException("The extraction engine did not start.");
-                var errors = process.StandardError.ReadToEndAsync();
-                var rows = new List<VideoRow>();
-                while (await process.StandardOutput.ReadLineAsync() is { } line)
+                var jsonRows = new List<string>();
+                _listRunner = new CliRunner(this, line =>
                 {
-                    if (!line.StartsWith('{'))
-                    {
+                    if (line.StartsWith('{'))
+                        jsonRows.Add(line);
+                    else
                         _log.AppendText(line + Environment.NewLine);
-                        continue;
-                    }
-                    var json = JObject.Parse(line);
-                    rows.Add(new VideoRow((string)json["path"]!, (string)json["fmvId"]!, json["languages"]!.Select(l => (string)l!).ToArray()));
+                });
+                var exit = await _listRunner.RunAsync(new[] { (IReadOnlyList<string>)new[] { "export-videos", source, "--list" } });
+                if (IsDisposed)
+                    return;
+                if (exit != 0)
+                {
+                    _status.Text = "Could not list the videos. See the log.";
+                    return;
                 }
-                await process.WaitForExitAsync();
-                var error = await errors;
-                if (process.ExitCode != 0)
-                    throw new InvalidOperationException(error.Trim());
-                _all = rows;
+                _all = jsonRows.Select(JObject.Parse).Select(json =>
+                    new VideoRow((string)json["path"]!, (string)json["fmvId"]!, json["languages"]!.Select(l => (string)l!).ToArray())).ToList();
+                _loadedSource = source;
                 _checked.Clear();
-                foreach (var row in rows.Where(r => r.Languages.Length > 0))
+                foreach (var row in _all.Where(r => r.Languages.Length > 0))
                     _checked.Add(row.Path);
+                if (_checked.Count == 0)
+                    _withSoundtrack.Checked = false;
                 ShowRows();
             }
-            catch (Exception e) when (e is IOException or InvalidOperationException or Win32Exception or Newtonsoft.Json.JsonException)
+            catch (Newtonsoft.Json.JsonException e)
             {
-                _status.Text = "Could not list the videos: " + e.Message;
+                if (!IsDisposed)
+                    _status.Text = "Could not list the videos: " + e.Message;
             }
             finally
             {
-                _load.Enabled = true;
+                _loading = false;
+                _listRunner = null;
+                if (!IsDisposed)
+                {
+                    _load.Enabled = _start.Enabled = _chooseSource.Enabled = true;
+                    _source.ReadOnly = false;
+                }
             }
         }
 
@@ -234,7 +246,7 @@ namespace AnimeStudio.GUI
             _videos.BeginUpdate();
             _videos.Items.Clear();
             foreach (var row in VisibleRows())
-                _videos.Items.Add(new ListViewItem(new[] { row.Path, row.Languages.Length == 0 ? "none in the game data" : string.Join(", ", row.Languages) })
+                _videos.Items.Add(new ListViewItem(new[] { row.Path, row.Languages.Length == 0 ? "No timeline in this export" : string.Join(", ", row.Languages) })
                 {
                     Tag = row,
                     Checked = _checked.Contains(row.Path),
@@ -254,7 +266,7 @@ namespace AnimeStudio.GUI
 
         private void UpdateStatus()
         {
-            if (_process == null)
+            if (!_runner.Running)
                 _status.Text = $"{_all.Count:N0} videos, {_all.Count(r => r.Languages.Length > 0):N0} with a soundtrack; {_checked.Count:N0} selected.";
         }
 
@@ -262,47 +274,56 @@ namespace AnimeStudio.GUI
         {
             var source = _source.Text.Trim();
             var output = _output.Text.Trim();
+            if (_loading || _runner.Running)
+                return;
+            if (_loadedSource != source)
+            {
+                _status.Text = "Load the videos from the selected decompile output first.";
+                return;
+            }
             var languages = _languages.Where(c => c.Checked).Select(c => (string)c.Tag!).ToList();
             if (_checked.Count == 0 || languages.Count == 0 || output.Length == 0)
             {
                 _status.Text = "Select videos, at least one language and an output folder.";
                 return;
             }
-            Directory.CreateDirectory(output);
-            var list = Path.Combine(output, ".video-selection.txt");
-            await File.WriteAllLinesAsync(list, _checked.Order(StringComparer.Ordinal));
-            if (CliStart(new[] { "export-videos", source, "-o", output, "--languages", string.Join(",", languages), "--container", _container.SelectedIndex == 1 ? "mp4" : "mkv", "--video-list", list }) is not { } info)
-                return;
-            _cancelled = false;
             _log.Clear();
             _progress.Value = 0;
             SetRunning(true);
+            _status.Text = "Preparing the selected videos…";
+            string? list = null;
             try
             {
-                using var process = new Process { StartInfo = info };
-                if (!process.Start())
-                    throw new InvalidOperationException("Could not start the extraction engine.");
-                _process = process;
-                process.OutputDataReceived += (_, e) => QueueLine(e.Data);
-                process.ErrorDataReceived += (_, e) => QueueLine(e.Data);
-                process.BeginOutputReadLine();
-                process.BeginErrorReadLine();
-                await process.WaitForExitAsync();
+                list = Path.GetTempFileName();
+                File.WriteAllLines(list, _checked.Order(StringComparer.Ordinal));
+                var arguments = new[] { "export-videos", source, "-o", output, "--languages", string.Join(",", languages),
+                    "--container", _container.SelectedIndex == 1 ? "mp4" : "mkv", "--video-list", list };
+                var exit = await _runner.RunAsync(new[] { (IReadOnlyList<string>)arguments });
                 if (!IsDisposed)
-                    _status.Text = _cancelled ? "Stopped. Finished videos are kept."
-                        : process.ExitCode == 0 ? "All selected videos were exported. See videos-report.jsonl for each soundtrack."
-                        : process.ExitCode == 2 ? "Some videos failed. See the log and videos-report.jsonl."
-                        : $"The export stopped with exit code {process.ExitCode}. See the log.";
+                    _status.Text = exit switch
+                    {
+                        0 => "Selected videos exported. See videos-report.jsonl for soundtrack coverage.",
+                        -2 => "Stopped. Finished videos are kept.",
+                        2 => "Finished with failures. See the log and videos-report.jsonl.",
+                        _ => $"The export stopped with exit code {exit}. See the log.",
+                    };
             }
-            catch (Exception e) when (e is IOException or Win32Exception or InvalidOperationException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 if (!IsDisposed)
                     _status.Text = e.Message;
             }
             finally
             {
-                _process = null;
-                File.Delete(list);
+                if (list != null)
+                {
+                    try { File.Delete(list); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        if (!IsDisposed)
+                            _log.AppendText("Could not remove the temporary video selection: " + e.Message + Environment.NewLine);
+                    }
+                }
                 if (!IsDisposed)
                     SetRunning(false);
             }
@@ -311,46 +332,28 @@ namespace AnimeStudio.GUI
         private void SetRunning(bool running)
         {
             _start.Enabled = _load.Enabled = _chooseSource.Enabled = _chooseOutput.Enabled = _videos.Enabled = !running;
+            _filter.Enabled = _withSoundtrack.Enabled = _selectAll.Enabled = _selectNone.Enabled = !running;
+            _source.ReadOnly = _output.ReadOnly = running;
             foreach (var language in _languages)
                 language.Enabled = !running;
             _container.Enabled = !running;
             _cancel.Enabled = running;
         }
 
-        private void QueueLine(string? line)
+        private void HandleLine(string line)
         {
-            if (line == null || !IsHandleCreated || IsDisposed)
-                return;
-            try
+            if (line.StartsWith("[progress] videos ", StringComparison.Ordinal))
             {
-                BeginInvoke(() =>
+                var fields = line.Split(' ');
+                if (fields.Length == 4 && int.TryParse(fields[2], out var done) && int.TryParse(fields[3], out var total) && total > 0)
                 {
-                    if (IsDisposed) return;
-                    if (line.StartsWith("[progress] videos ", StringComparison.Ordinal))
-                    {
-                        var fields = line.Split(' ');
-                        if (fields.Length == 4 && int.TryParse(fields[2], out var done) && int.TryParse(fields[3], out var total) && total > 0)
-                        {
-                            _progress.Maximum = total;
-                            _progress.Value = Math.Clamp(done, 0, total);
-                            _status.Text = $"Video {Math.Min(done + 1, total):N0} of {total:N0}";
-                        }
-                        return;
-                    }
-                    _log.AppendText(line + Environment.NewLine);
-                });
-            }
-            catch (InvalidOperationException) when (!IsHandleCreated || IsDisposed) { }
-        }
-
-        private void Cancel()
-        {
-            if (_process == null)
+                    _progress.Maximum = total;
+                    _progress.Value = Math.Clamp(done, 0, total);
+                    _status.Text = $"Video {Math.Min(done + 1, total):N0} of {total:N0}";
+                }
                 return;
-            _cancelled = true;
-            try { _process.Kill(entireProcessTree: true); }
-            catch (InvalidOperationException) { }
-            catch (Win32Exception e) { if (!IsDisposed) _status.Text = e.Message; }
+            }
+            _log.AppendText(line + Environment.NewLine);
         }
     }
 }

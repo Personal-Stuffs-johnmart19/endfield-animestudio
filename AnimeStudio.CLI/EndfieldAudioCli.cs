@@ -788,7 +788,7 @@ namespace AnimeStudio.CLI
                                 }
 
                                 var hash = entry.Id.ToString("x");
-                                var outputRoot = options.OutputForBlock(blockType);
+                                var outputRoot = options.OutputForBlock(blockType, language);
                                 string outputPath;
                                 var mappedPath = audioMap.GetPath(hash);
                                 if (!string.IsNullOrEmpty(mappedPath))
@@ -870,7 +870,7 @@ namespace AnimeStudio.CLI
 
         public static void PrintHelp()
         {
-            Console.WriteLine("Usage: AnimeStudio.CLI audio -s <StreamingAssets> [-o <output>] [--shared-output <output>] [-l <language>] [-f <flac|wav|wem>] [-b <block>] [-j <jobs>] [--fallback-assets <StreamingAssets>] [--category-map <json>] [--source-manifest <json>]");
+            Console.WriteLine("Usage: AnimeStudio.CLI audio -s <StreamingAssets> [-o <output>] [--shared-output <output>] [-l <language[,language...]|all>] [--separate-voices] [-f <flac|wav|wem>] [-b <block>] [-j <jobs>] [--fallback-assets <StreamingAssets>] [--category-map <json>] [--source-manifest <json>]");
         }
 
         private static JToken LoadAudioDialog(EndfieldVfsLoader loader)
@@ -1587,7 +1587,6 @@ namespace AnimeStudio.CLI
             var options = new AudioOptions
             {
                 Output = "./output",
-                LanguageMode = "all",
                 Format = AudioOutputFormat.Flac,
                 BlockMode = AudioBlockMode.All,
                 Jobs = Math.Min(8, Math.Max(1, Environment.ProcessorCount)),
@@ -1628,7 +1627,10 @@ namespace AnimeStudio.CLI
                         break;
                     case "-l":
                     case "--language":
-                        options.LanguageMode = value ?? NextValue(args, ref i, token);
+                        options.Languages = ParseLanguages(value ?? NextValue(args, ref i, token));
+                        break;
+                    case "--separate-voices":
+                        options.SeparateVoices = true;
                         break;
                     case "-f":
                     case "--format":
@@ -1698,6 +1700,18 @@ namespace AnimeStudio.CLI
             _ => throw new ArgumentException($"unknown audio block: {value}"),
         };
 
+        internal static IReadOnlyList<EndfieldAudioLanguage> ParseLanguages(string value)
+        {
+            if (string.Equals(value.Trim(), "all", StringComparison.OrdinalIgnoreCase))
+                return EndfieldAudioLanguages.All;
+
+            return value.Split(',', StringSplitOptions.TrimEntries)
+                .Select(token => EndfieldAudioLanguages.TryParse(token, out var language)
+                    ? language
+                    : throw new ArgumentException($"unknown language: {token}"))
+                .Distinct().ToArray();
+        }
+
         private sealed class AudioOptions
         {
             public string StreamingAssets { get; set; } = "";
@@ -1706,28 +1720,11 @@ namespace AnimeStudio.CLI
             public string? SharedOutput { get; set; }
             public string? CategoryMap { get; set; }
             public string? SourceManifest { get; set; }
-            public string LanguageMode { get; set; } = "all";
+            public IReadOnlyList<EndfieldAudioLanguage> Languages { get; set; } = EndfieldAudioLanguages.All;
+            public bool SeparateVoices { get; set; }
             public AudioOutputFormat Format { get; set; }
             public AudioBlockMode BlockMode { get; set; }
             public int Jobs { get; set; }
-
-            public IReadOnlyList<EndfieldAudioLanguage> Languages
-            {
-                get
-                {
-                    if (string.Equals(LanguageMode, "all", StringComparison.OrdinalIgnoreCase))
-                    {
-                        return EndfieldAudioLanguages.All;
-                    }
-
-                    if (EndfieldAudioLanguages.TryParse(LanguageMode, out var language))
-                    {
-                        return new[] { language };
-                    }
-
-                    throw new ArgumentException($"unknown language: {LanguageMode}");
-                }
-            }
 
             public IReadOnlyList<EndfieldVfsBlockType> BlockTypes(EndfieldAudioLanguage language) => BlockMode switch
             {
@@ -1736,6 +1733,7 @@ namespace AnimeStudio.CLI
                     EndfieldVfsBlockType.Audio,
                     EndfieldVfsBlockType.InitialAudio,
                     EndfieldVfsBlockType.AuditAudio,
+                    EndfieldVfsBlockType.HotfixAudio,
                     VoiceBlock(language),
                 },
                 AudioBlockMode.Voice => new[] { VoiceBlock(language) },
@@ -1746,10 +1744,12 @@ namespace AnimeStudio.CLI
                 _ => Array.Empty<EndfieldVfsBlockType>(),
             };
 
-            public string OutputForBlock(EndfieldVfsBlockType blockType) =>
-                !string.IsNullOrEmpty(SharedOutput) && IsSharedBlock(blockType)
-                    ? SharedOutput
-                    : Output;
+            public string OutputForBlock(EndfieldVfsBlockType blockType, EndfieldAudioLanguage language)
+            {
+                if (IsSharedBlock(blockType))
+                    return string.IsNullOrEmpty(SharedOutput) ? Output : SharedOutput;
+                return SeparateVoices ? Path.Combine(Output, language.Lowercase()) : Output;
+            }
 
             private static bool IsSharedBlock(EndfieldVfsBlockType blockType) => blockType is
                 EndfieldVfsBlockType.Audio or

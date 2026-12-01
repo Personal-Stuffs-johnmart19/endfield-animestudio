@@ -70,4 +70,8 @@
 		<Delete Files="@(NativePdbFiles)" />
 	</Target>
 
+	<ItemGroup>
+		<InternalsVisibleTo Include="AnimeStudio.GUI.Tests" />
+	</ItemGroup>
+
 </Project>
