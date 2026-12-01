@@ -1,0 +1,73 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using Newtonsoft.Json;
+
+namespace AnimeStudio.Endfield
+{
+    /// <summary>The options required to resume a job. Output paths are relative to the selected task folder.</summary>
+    public sealed class EndfieldDecompileTask
+    {
+        public int Version { get; set; } = 1;
+        public string GameFolder { get; set; } = "";
+        public string[] Steps { get; set; } = Array.Empty<string>();
+        public string? Metadata { get; set; }
+        public string? ManagedOutputs { get; set; }
+        public int? MaxChunks { get; set; }
+        public bool RequireFullyDecoded { get; set; }
+        public string? ResourcesRepository { get; set; }
+        public string? ResourcesPlatform { get; set; }
+        public string? ResourcesLabel { get; set; }
+        public string? Tool { get; set; }
+
+        public static string ReceiptPath(string output) => Path.Combine(output, "_decompile", "task.json");
+
+        public static EndfieldDecompileTask Load(string output)
+        {
+            var path = ReceiptPath(output);
+            if (!File.Exists(path))
+                throw new FileNotFoundException("This output has no saved extraction task. Run the original command to resume earlier jobs.", path);
+            var task = JsonConvert.DeserializeObject<EndfieldDecompileTask>(File.ReadAllText(path));
+            if (task?.Version != 1 || string.IsNullOrWhiteSpace(task.GameFolder) ||
+                !Path.IsPathFullyQualified(task.GameFolder) || task.Steps is not { Length: > 0 })
+                throw new InvalidDataException("The saved extraction task is invalid or uses an unsupported version.");
+            return task;
+        }
+
+        public void Save(string output) => WriteAtomic(ReceiptPath(output), JsonConvert.SerializeObject(this, Formatting.Indented));
+
+        public string[] Arguments(string output)
+        {
+            var args = new List<string> { "decompile-game", GameFolder, "-o", Path.GetFullPath(output), "--steps", string.Join(",", Steps) };
+            Add("--metadata", Metadata);
+            Add("--il2cpp-outputs", ManagedOutputs);
+            Add("--max-chunks", MaxChunks?.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Add("--resources-repo", ResourcesRepository);
+            Add("--resources-platform", ResourcesPlatform);
+            Add("--resources-label", ResourcesLabel);
+            if (RequireFullyDecoded)
+                args.Add("--require-fully-decoded");
+            return args.ToArray();
+
+            void Add(string flag, string? value)
+            {
+                if (value != null)
+                    args.AddRange(new[] { flag, value });
+            }
+        }
+
+        public static void WriteAtomic(string path, string contents)
+        {
+            var temp = path + ".tmp";
+            using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                using (var writer = new StreamWriter(file, new UTF8Encoding(false), leaveOpen: true))
+                    writer.Write(contents);
+                file.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
+        }
+    }
+}

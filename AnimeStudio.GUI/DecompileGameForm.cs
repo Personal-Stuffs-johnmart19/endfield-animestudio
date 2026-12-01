@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using AnimeStudio.Endfield;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -48,7 +49,8 @@ namespace AnimeStudio.GUI
         private readonly CheckBox _loose = new() { Text = "Preserve loose files", AutoSize = true };
         private readonly FlowLayoutPanel _selection = new() { AutoSize = true, Dock = DockStyle.Fill };
         private readonly Button _start = new() { Text = "Start / resume", AutoSize = true };
-        private readonly Button _cancel = new() { Text = "Stop", AutoSize = true, Enabled = false };
+        private readonly Button _resumeTask = new() { Text = "Resume saved task…", AutoSize = true };
+        private readonly Button _cancel = new() { Text = "Pause", AutoSize = true, Enabled = false };
         private readonly Button _openOutput = new() { Text = "Open output folder", AutoSize = true, Enabled = false };
         private readonly ProgressBar _steps = new() { Dock = DockStyle.Fill };
         private readonly ProgressBar _progress = new() { Dock = DockStyle.Fill };
@@ -99,7 +101,7 @@ namespace AnimeStudio.GUI
             layout.Controls.Add(_selection, 1, 4);
             layout.SetColumnSpan(_selection, 2);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-            actions.Controls.AddRange(new Control[] { _start, _cancel, _openOutput });
+            actions.Controls.AddRange(new Control[] { _start, _resumeTask, _cancel, _openOutput });
             layout.Controls.Add(actions, 1, 5);
             layout.SetColumnSpan(actions, 2);
             layout.Controls.Add(RowLabel("Overall"), 0, 6);
@@ -134,11 +136,12 @@ namespace AnimeStudio.GUI
             _openOutput.Enabled = Directory.Exists(_output.Text);
             UpdateNativeChoices();
             _start.Click += async (_, _) => await StartAsync();
+            _resumeTask.Click += async (_, _) => await ResumeAsync();
             _cancel.Click += (_, _) => Cancel();
             _openOutput.Click += (_, _) => Process.Start(new ProcessStartInfo(_output.Text) { UseShellExecute = true });
             FormClosing += (_, e) =>
             {
-                if (_process != null && MessageBox.Show(this, "Stop the extraction? You can resume from the same output folder.", Text,
+                if (_process != null && MessageBox.Show(this, "Pause the extraction and close this window?", Text,
                         MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                     e.Cancel = true;
                 else
@@ -230,7 +233,42 @@ namespace AnimeStudio.GUI
             return candidates.FirstOrDefault(File.Exists);
         }
 
-        private async Task StartAsync()
+        private async Task ResumeAsync()
+        {
+            using var dialog = new FolderBrowserDialog
+            {
+                Description = "Choose the saved extraction task's output folder",
+                UseDescriptionForTitle = true,
+                SelectedPath = Directory.Exists(_output.Text) ? _output.Text : "",
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+            try
+            {
+                var task = EndfieldDecompileTask.Load(dialog.SelectedPath);
+                _output.Text = dialog.SelectedPath;
+                _game.Text = task.GameFolder;
+                _metadata.Text = task.Metadata ?? "";
+                _repository.Text = task.ResourcesRepository ?? "";
+                _resourcesLabel.Text = task.ResourcesLabel ?? "";
+                UpdateNativeChoices();
+                _managed.Checked = task.Steps.Contains("il2cpp");
+                _vfs.Checked = task.Steps.Contains("vfs");
+                _json.Checked = task.Steps.Contains("memorypack");
+                _assets.Checked = task.Steps.Any(step => step is "assets" or "cabmaps");
+                _loose.Checked = task.Steps.Contains("loose");
+                _cs.Checked = task.ManagedOutputs?.Split(',').Contains("cs") == true;
+                _isil.Checked = task.ManagedOutputs?.Split(',').Contains("isil") == true;
+                _strict.Checked = task.RequireFullyDecoded;
+                await StartAsync(task);
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+            {
+                _status.Text = e.Message;
+            }
+        }
+
+        private async Task StartAsync(EndfieldDecompileTask? task = null)
         {
             var cli = FindCli();
             if (cli == null)
@@ -245,7 +283,7 @@ namespace AnimeStudio.GUI
                 return;
             }
             UpdateNativeChoices();
-            _activeSteps = SelectedSteps();
+            _activeSteps = task?.Steps.ToList() ?? SelectedSteps();
             if (_activeSteps.Count == 0)
             {
                 _status.Text = "Select at least one kind of content to extract.";
@@ -258,25 +296,8 @@ namespace AnimeStudio.GUI
             }
 
             var output = _output.Text.Trim();
+            var arguments = task == null ? SelectedArguments(game, output) : new[] { "decompile-game", "--resume", output };
             var info = new ProcessStartInfo(cli) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
-            var arguments = new List<string> { "decompile-game", game, "-o", output, "--steps", string.Join(",", _activeSteps.Where(step => step != "resources")) };
-            if (_metadata.Text.Trim() is { Length: > 0 } metadata)
-                arguments.AddRange(new[] { "--metadata", metadata });
-            var managedOutputs = new List<string>();
-            if (_cs.Checked)
-                managedOutputs.Add("cs");
-            if (_isil.Checked)
-                managedOutputs.Add("isil");
-            if (managedOutputs.Count > 0)
-                arguments.AddRange(new[] { "--il2cpp-outputs", string.Join(",", managedOutputs) });
-            if (_strict.Checked)
-                arguments.Add("--require-fully-decoded");
-            if (_resources.Checked)
-            {
-                arguments.AddRange(new[] { "--resources-repo", _repository.Text.Trim() });
-                if (_resourcesLabel.Text.Trim() is { Length: > 0 } label)
-                    arguments.AddRange(new[] { "--resources-label", label });
-            }
             foreach (var arg in arguments)
                 info.ArgumentList.Add(arg);
             info.Environment["DOTNET_ROLL_FORWARD"] = "Major";
@@ -322,9 +343,28 @@ namespace AnimeStudio.GUI
             }
         }
 
+        private IReadOnlyList<string> SelectedArguments(string game, string output)
+        {
+            var args = new List<string> { "decompile-game", game, "-o", output, "--steps", string.Join(",", _activeSteps.Where(step => step != "resources")) };
+            if (_metadata.Text.Trim() is { Length: > 0 } metadata)
+                args.AddRange(new[] { "--metadata", metadata });
+            if (_cs.Checked || _isil.Checked)
+                args.AddRange(new[] { "--il2cpp-outputs", _cs.Checked && _isil.Checked ? "cs,isil" : _cs.Checked ? "cs" : "isil" });
+            if (_strict.Checked)
+                args.Add("--require-fully-decoded");
+            if (_resources.Checked)
+            {
+                args.AddRange(new[] { "--resources-repo", _repository.Text.Trim() });
+                if (_resourcesLabel.Text.Trim() is { Length: > 0 } label)
+                    args.AddRange(new[] { "--resources-label", label });
+            }
+            return args;
+        }
+
         private void SetRunning(bool running)
         {
             _start.Enabled = _selection.Enabled = _chooseGame.Enabled = _chooseOutput.Enabled = _chooseRepository.Enabled = _chooseMetadata.Enabled = !running;
+            _resumeTask.Enabled = !running;
             _game.ReadOnly = _output.ReadOnly = _repository.ReadOnly = _metadata.ReadOnly = running;
             _cancel.Enabled = running;
             _openOutput.Enabled = Directory.Exists(_output.Text);
@@ -372,7 +412,9 @@ namespace AnimeStudio.GUI
         {
             if (_cancelled)
             {
-                _status.Text = "Stopped. Use Start / resume with the same output folder.";
+                _status.Text = File.Exists(EndfieldDecompileTask.ReceiptPath(output))
+                    ? "Paused. Use Resume saved task with the same output folder."
+                    : "Paused. Use Start / resume with the same options and output folder.";
                 return;
             }
             if (exit != 0 && exit != 2)

@@ -28,6 +28,7 @@ namespace AnimeStudio.CLI
 
         internal const string Help = """
             Usage: AnimeStudio.CLI.exe decompile-game <GAME_FOLDER> -o <OUTPUT> [OPTIONS]
+                   AnimeStudio.CLI.exe decompile-game --resume <OUTPUT>
 
             Decompile a whole Arknights: Endfield install in one resumable job:
               il2cpp      Cpp2IL dump (DummyDll, il2cpp-map.json, memorypack-schema.json)   -> il2cpp/
@@ -40,7 +41,7 @@ namespace AnimeStudio.CLI
               report      decompile-report.json (per-type coverage) and failures.jsonl
               resources   text and data repository tree (export-resources)                  -> --resources-repo/<platform>/
 
-            Run the same command again to resume; finished steps and chunks are skipped.
+            Resume a saved task or run the same command again. Finished stages and chunks are reused.
 
             Options:
               -o, --output <OUTPUT>    Output folder (required).
@@ -66,6 +67,9 @@ namespace AnimeStudio.CLI
 
         public static int Run(string[] args)
         {
+            if (args.Length == 3 && args[1] == "--resume")
+                return Run(EndfieldDecompileTask.Load(args[2]).Arguments(args[2]));
+
             string? game = null, output = null, resourcesRepo = null, resourcesLabel = null;
             string? metadataOverride = null;
             var resourcesPlatform = "pc";
@@ -168,10 +172,28 @@ namespace AnimeStudio.CLI
             var statePath = Path.Combine(stateDir, "state.json");
             var state = ReadState(statePath, output, identity);
             var failuresPath = Path.Combine(output, "failures.jsonl");
+            var code = new List<string>();
+            if (managedOutputs.HasFlag(ManagedDumpOutputs.DiffableCs))
+                code.Add("cs");
+            if (managedOutputs.HasFlag(ManagedDumpOutputs.Isil))
+                code.Add("isil");
+            new EndfieldDecompileTask
+            {
+                GameFolder = game,
+                Steps = Steps.Where(steps.Contains).ToArray(),
+                Metadata = metadataOverride == null ? null : Path.GetFullPath(metadataOverride),
+                ManagedOutputs = code.Count == 0 ? null : string.Join(",", code),
+                MaxChunks = maxChunks,
+                RequireFullyDecoded = requireFullyDecoded,
+                ResourcesRepository = resourcesRepo == null ? null : Path.GetFullPath(resourcesRepo),
+                ResourcesPlatform = resourcesRepo == null ? null : resourcesPlatform,
+                ResourcesLabel = resourcesLabel,
+                Tool = typeof(EndfieldDecompileGame).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
+            }.Save(output);
 
             void Save()
             {
-                WriteAtomic(statePath, JsonConvert.SerializeObject(state, Formatting.Indented));
+                EndfieldDecompileTask.WriteAtomic(statePath, JsonConvert.SerializeObject(state, Formatting.Indented));
                 WriteAtomic(failuresPath, string.Join(Environment.NewLine, state.Failures.Select(f => JsonConvert.SerializeObject(f))) +
                     (state.Failures.Count == 0 ? "" : Environment.NewLine));
             }

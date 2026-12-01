@@ -88,6 +88,7 @@ internal static class Program
             Show(decompile, "decompile-game", 800);
             foreach (var control in new[] { "_cs", "_isil", "_strict" })
                 Expect(Field<CheckBox>(decompile, control).Visible, $"decompile exposes {control}");
+            Expect(Field<Button>(decompile, "_resumeTask").Enabled, "the saved task picker is available");
             var extractionInput = Option(args, "--extract-test-input");
             if (extractionInput != null)
             {
@@ -101,6 +102,7 @@ internal static class Program
                 WaitFor(() => start.Enabled, 180_000);
                 var reportPath = Path.Combine(output, "decompile-report.json");
                 Expect(File.Exists(reportPath), "the selected VFS extraction writes a report");
+                Expect(File.Exists(AnimeStudio.Endfield.EndfieldDecompileTask.ReceiptPath(output)), "the GUI run saves a resumable task");
                 if (File.Exists(reportPath))
                 {
                     using var extractionReport = System.Text.Json.JsonDocument.Parse(File.ReadAllText(reportPath));

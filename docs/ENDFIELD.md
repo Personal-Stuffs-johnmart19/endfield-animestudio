@@ -142,6 +142,12 @@ The `loose` stage retains the original Unity serialized files, their resource st
 
 Resume state in `_decompile/` is tied to the game binaries, VFS metadata, tool build, ffmpeg binary, and MD5 policy. Use a fresh output directory for a legacy run or when any of these inputs changes. `--steps` selects stages and `--max-chunks N` limits the number of bundle chunks attempted per run. Inspect `assets.chunksExported` and `assets.chunksTotal` in the report before treating a sampled run as complete. Keep staging outside the game installation. Full export can take many hours and converted assets can be much larger than the source blocks. [Endfield coverage audit](ENDFIELD-AUDIT.md)
 
+**Pause** stops the current extraction and keeps completed work. After a restart, choose **Resume saved task** and select the same output folder. The task receipt in `_decompile/task.json` restores the original input, stages and optional repository export. Use the same AnimeStudio build so the stage state and cache still match.
+
+```powershell
+& $cli decompile-game --resume '<OUTPUT_FOLDER>'
+```
+
 ### Exporting one chunk at a time
 
 A Bundle chunk often references meshes and other objects in bundles that live in other chunks, the InitBundle block or the Persistent overlay. Without those, model export logs "Model part omitted". Build a CABMap for each root once, then load them while exporting:

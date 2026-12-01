@@ -1590,9 +1590,13 @@ static class Program
             var hash = EndfieldVfsHash.VfsBlockHash("Terrain", EndfieldVfsKeys.UnityHashSecret);
             WriteAuditBlock(streaming, EndfieldVfsBlockType.Terrain, "Data/terrain.bin", content, writeChunk: false);
             AssertEqual(2, EndfieldDecompileGame.Run(args), "missing payload prevents a successful run");
-            AssertEqual(2, EndfieldDecompileGame.Run(args), "missing payload still fails after resume");
+            var saved = EndfieldDecompileTask.Load(output);
+            AssertEqual(install, saved.GameFolder, "task retains the input folder");
+            AssertEqual("vfs,report", string.Join(",", saved.Steps), "task retains the selected stages");
+            var resume = new[] { "decompile-game", "--resume", output };
+            AssertEqual(2, EndfieldDecompileGame.Run(resume), "missing payload still fails after resume");
             File.WriteAllBytes(Path.Combine(streaming, "VFS", hash, new string('0', 32) + ".chk"), content);
-            AssertEqual(0, EndfieldDecompileGame.Run(args), "same metadata resumes when its payload arrives");
+            AssertEqual(0, EndfieldDecompileGame.Run(resume), "saved task resumes when its payload arrives");
             AssertEqual("", File.ReadAllText(Path.Combine(output, "failures.jsonl")), "resolved failures clear");
             using (var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "decompile-report.json"))))
             {
@@ -1600,7 +1604,6 @@ static class Program
                 AssertEqual(false, report.RootElement.GetProperty("fullRunComplete").GetBoolean(), "selected output is not a full game extraction");
                 AssertEqual(0, report.RootElement.GetProperty("vfs").GetProperty("decryptionFailures").GetInt32(), "raw payload reports no crypto failure");
             }
-            AssertEqual(2, EndfieldDecompileGame.Run([.. args, "--require-fully-decoded"]), "strict completion rejects raw or partial output");
             var noMetadata = Path.Combine(root, "no-metadata");
             AssertEqual(2, EndfieldDecompileGame.Run(["decompile-game", install, "-o", noMetadata, "--steps", "il2cpp,vfs", "--il2cpp-outputs", "cs,isil"]),
                 "unavailable IL2CPP is recorded independently");
@@ -1611,9 +1614,12 @@ static class Program
             using (var receipt = JsonDocument.Parse(File.ReadLines(index).Last()))
                 AssertEqual(1, receipt.RootElement.GetProperty("verifiedFileCount").GetInt32(), "index includes verified payload count");
             var file = Path.Combine(output, "vfs", "Terrain", "Data", "terrain.bin");
+            var ledger = Path.Combine(output, "vfs", "_extract", "ledger.jsonl");
+            File.AppendAllText(ledger, "{\"key\":");
             File.Delete(file);
-            AssertEqual(0, EndfieldDecompileGame.Run(args), "deleted extraction output can be restored");
+            AssertEqual(0, EndfieldDecompileGame.Run(resume), "interrupted ledger rows and missing outputs recover");
             AssertBytesEqual(content, File.ReadAllBytes(file), "restored output bytes");
+            AssertEqual(2, EndfieldDecompileGame.Run([.. args, "--require-fully-decoded"]), "strict completion rejects raw or partial output");
 
             WriteAuditBlock(streaming, EndfieldVfsBlockType.Terrain, "Data/terrain.bin", [4, 5, 6]);
             AssertThrowsWithMessage<InvalidDataException>(() => EndfieldDecompileGame.Run(args),
