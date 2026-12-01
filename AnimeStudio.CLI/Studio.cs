@@ -285,9 +285,11 @@ namespace AnimeStudio.CLI
             {
                 foreach ((var pptr, var container) in containers)
                 {
-                    if (pptr.TryGet(out var obj))
+                    // A preload table also lists objects of dependency bundles, which are loaded only to resolve
+                    // references and have no asset item here.
+                    if (pptr.TryGet(out var obj) && objectAssetItemDic.TryGetValue(obj, out var item))
                     {
-                        objectAssetItemDic[obj].Container = container;
+                        item.Container = container;
                     }
                 }
                 containers.Clear();

@@ -62,6 +62,8 @@ namespace AnimeStudio.CLI
             rootCommand.Options.Add(optionsBinder.FilterDataFile);
             rootCommand.Options.Add(optionsBinder.Texture2DNativePayload);
             rootCommand.Options.Add(optionsBinder.NoModelTextures);
+            rootCommand.Options.Add(optionsBinder.UnityProject);
+            rootCommand.Options.Add(optionsBinder.UnityProjectFolder);
             rootCommand.Arguments.Add(optionsBinder.Input);
             rootCommand.Arguments.Add(optionsBinder.Output);
 
@@ -115,6 +117,8 @@ namespace AnimeStudio.CLI
         public FileInfo FilterDataFile { get; set; }
         public bool Texture2DNativePayload { get; set; }
         public bool NoModelTextures { get; set; }
+        public bool UnityProject { get; set; }
+        public string UnityProjectFolder { get; set; }
         public FileInfo Input { get; set; }
         public DirectoryInfo Output { get; set; }
     }
@@ -158,6 +162,8 @@ namespace AnimeStudio.CLI
         public readonly Option<FileInfo> FilterDataFile;
         public readonly Option<bool> Texture2DNativePayload;
         public readonly Option<bool> NoModelTextures;
+        public readonly Option<bool> UnityProject;
+        public readonly Option<string> UnityProjectFolder;
         public readonly Argument<FileInfo> Input;
         public readonly Argument<DirectoryInfo> Output;
 
@@ -322,6 +328,15 @@ namespace AnimeStudio.CLI
             NoModelTextures = new Option<bool>("--no_model_textures")
             {
                 Description = "Animator/model export: keep material texture references in the FBX but do not decode or write the textures beside it (export Texture2D for the images).",
+            };
+            UnityProject = new Option<bool>("--unity_project")
+            {
+                Description = "Write the input bundles into the Unity project at output_path instead of exporting files: YAML assets, prefabs and scenes read through their type trees, textures as PNG, meshes as Mesh assets, and .meta files with stable GUIDs so bundles written in separate runs reference each other. Creates ProjectSettings and Packages when missing and adds the --dummy_dlls assemblies as plugins.",
+            };
+            UnityProjectFolder = new Option<string>("--unity_project_folder")
+            {
+                Description = "Folder under Assets for --unity_project. [default: Endfield]",
+                DefaultValueFactory = _ => "Endfield",
             };
             Input = new Argument<FileInfo>("input_path")
             {
@@ -539,6 +554,8 @@ namespace AnimeStudio.CLI
             FilterDataFile = parseResult.GetValue(FilterDataFile),
             Texture2DNativePayload = parseResult.GetValue(Texture2DNativePayload),
             NoModelTextures = parseResult.GetValue(NoModelTextures),
+            UnityProject = parseResult.GetValue(UnityProject),
+            UnityProjectFolder = parseResult.GetValue(UnityProjectFolder),
             Input = parseResult.GetRequiredValue(Input),
             Output = parseResult.GetRequiredValue(Output)
         };

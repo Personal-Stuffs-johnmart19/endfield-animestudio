@@ -25,6 +25,7 @@ namespace AnimeStudio.GUI
             ["cabmaps"] = "Bundle dependencies",
             ["assets"] = "Unity assets",
             ["loose"] = "Loose Unity files",
+            ["unity"] = "Unity project",
             ["report"] = "Report",
             ["resources"] = "Resources repository",
         };
@@ -53,13 +54,18 @@ namespace AnimeStudio.GUI
         private readonly CheckBox _isil = new() { Text = "ISIL method bodies", AutoSize = true };
         private readonly CheckBox _strict = new() { Text = "Require full decoding", AutoSize = true };
         private readonly CheckBox _loose = new() { Text = "Preserve loose files", AutoSize = true };
+        private readonly CheckBox _unity = new() { Text = "Unity project", AutoSize = true };
+        private readonly Button _openUnity = new() { Text = "Open in Unity", AutoSize = true, Enabled = false };
+        private readonly ToolTip _tips = new();
         private readonly FlowLayoutPanel _selection = new() { AutoSize = true, Dock = DockStyle.Fill };
         private readonly Button _start = new() { Text = "Start / resume", AutoSize = true };
         private readonly Button _resumeTask = new() { Text = "Resume saved task…", AutoSize = true };
         private readonly Button _cancel = new() { Text = "Pause", AutoSize = true, Enabled = false };
         private readonly Button _openOutput = new() { Text = "Open output folder", AutoSize = true, Enabled = false };
-        private readonly ProgressBar _steps = new() { Dock = DockStyle.Fill };
-        private readonly ProgressBar _progress = new() { Dock = DockStyle.Fill };
+        private readonly ProgressBar _steps = new() { Dock = DockStyle.Top, Height = 20, Margin = new Padding(3, 4, 3, 4), Visible = false };
+        private readonly ProgressBar _progress = new() { Dock = DockStyle.Top, Height = 20, Margin = new Padding(3, 4, 3, 4), Visible = false };
+        private readonly Label _overallLabel = RowLabel("Overall");
+        private readonly Label _currentLabel = RowLabel("Current step");
         private readonly Label _status = new() { AutoSize = true, Text = "Choose the folders and select what to extract." };
         private readonly Label _results = new() { AutoSize = true };
         private readonly TextBox _log = new()
@@ -103,7 +109,7 @@ namespace AnimeStudio.GUI
             layout.Controls.Add(RowLabel("Repository"), 0, 3);
             layout.Controls.Add(_repository, 1, 3);
             layout.Controls.Add(_chooseRepository, 2, 3);
-            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _index, _json, _cabmaps, _assets, _cs, _isil, _loose, _strict, _resources });
+            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _index, _json, _cabmaps, _assets, _cs, _isil, _loose, _unity, _strict, _resources });
             layout.Controls.Add(RowLabel("Extract"), 0, 4);
             layout.Controls.Add(_selection, 1, 4);
             layout.SetColumnSpan(_selection, 2);
@@ -114,13 +120,13 @@ namespace AnimeStudio.GUI
             layout.Controls.Add(_advanced, 1, 5);
             layout.SetColumnSpan(_advanced, 2);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-            actions.Controls.AddRange(new Control[] { _start, _resumeTask, _cancel, _openOutput });
+            actions.Controls.AddRange(new Control[] { _start, _resumeTask, _cancel, _openOutput, _openUnity });
             layout.Controls.Add(actions, 1, 6);
             layout.SetColumnSpan(actions, 2);
-            layout.Controls.Add(RowLabel("Overall"), 0, 7);
+            layout.Controls.Add(_overallLabel, 0, 7);
             layout.Controls.Add(_steps, 1, 7);
             layout.SetColumnSpan(_steps, 2);
-            layout.Controls.Add(RowLabel("Current step"), 0, 8);
+            layout.Controls.Add(_currentLabel, 0, 8);
             layout.Controls.Add(_progress, 1, 8);
             layout.SetColumnSpan(_progress, 2);
             layout.Controls.Add(_status, 0, 9);
@@ -148,12 +154,17 @@ namespace AnimeStudio.GUI
             _chooseRepository.Click += (_, _) => ChooseRepository();
             _repository.TextChanged += (_, _) => _resources.Checked = _repository.Text.Trim().Length > 0;
             _resources.CheckedChanged += (_, _) => UpdateRepositoryChoices();
-            _assets.CheckedChanged += (_, _) => _maxChunks.Enabled = _assets.Checked;
+            _assets.CheckedChanged += (_, _) => _maxChunks.Enabled = _assets.Checked || _unity.Checked;
+            _unity.CheckedChanged += (_, _) => _maxChunks.Enabled = _assets.Checked || _unity.Checked;
+            _tips.SetToolTip(_unity, "Write a Unity project (prefabs, materials, meshes, textures, animations, and the game's assemblies for scripts) into unity-project/ to open with the game's Unity release.");
+            _tips.SetToolTip(_openUnity, "Open unity-project/ in the installed Unity editor of the game's release.");
+            _openUnity.Click += (_, _) => OpenInUnity();
             UpdateRepositoryChoices();
             _game.TextChanged += (_, _) => ProposeVersion();
             ProposeVersion();
-            _output.TextChanged += (_, _) => _openOutput.Enabled = Directory.Exists(_output.Text);
-            _openOutput.Enabled = Directory.Exists(_output.Text);
+            _output.TextChanged += (_, _) => UpdateOutputButtons();
+            UpdateOutputButtons();
+            ShowProgress(false);
             UpdateNativeChoices();
             _start.Click += async (_, _) => await StartAsync();
             _resumeTask.Click += async (_, _) => await ResumeAsync();
@@ -254,10 +265,38 @@ namespace AnimeStudio.GUI
                 selected.Add("assets");
             if (_loose.Checked)
                 selected.Add("loose");
+            if (_unity.Checked)
+                selected.Add("unity");
             selected.Add("report");
             if (_resources.Checked)
                 selected.Add("resources");
             return selected;
+        }
+
+        private string UnityProjectPath => Path.Combine(_output.Text.Trim(), "unity-project");
+
+        private void UpdateOutputButtons()
+        {
+            _openOutput.Enabled = Directory.Exists(_output.Text);
+            _openUnity.Enabled = _output.Text.Trim().Length > 0 && File.Exists(Path.Combine(UnityProjectPath, "ProjectSettings", "ProjectVersion.txt"));
+        }
+
+        /// <summary>Opens unity-project/ with the installed editor of the project's Unity release, or says which release to install.</summary>
+        private void OpenInUnity()
+        {
+            var version = UnityEditorLocator.ProjectVersion(UnityProjectPath);
+            if (UnityEditorLocator.Matching(version) is not { } editor)
+            {
+                var installed = UnityEditorLocator.Installed();
+                MessageBox.Show(this, $"Install Unity {version} with Unity Hub (any build of the same release works), then open the project again. Installed editors: " +
+                    (installed.Count > 0 ? string.Join(", ", installed.Select(e => e.Version)) : "none") + ".", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            var start = new ProcessStartInfo(editor.Executable) { UseShellExecute = false };
+            start.ArgumentList.Add("-projectPath");
+            start.ArgumentList.Add(UnityProjectPath);
+            Process.Start(start);
+            _status.Text = $"Opening the Unity project with Unity {editor.Version}. The first import takes a while.";
         }
 
         internal static string? FindCli()
@@ -302,6 +341,7 @@ namespace AnimeStudio.GUI
                 _cabmaps.Checked = task.Steps.Contains("cabmaps");
                 _assets.Checked = task.Steps.Contains("assets");
                 _loose.Checked = task.Steps.Contains("loose");
+                _unity.Checked = task.Steps.Contains("unity");
                 _cs.Checked = task.ManagedOutputs?.Split(',').Contains("cs") == true;
                 _isil.Checked = task.ManagedOutputs?.Split(',').Contains("isil") == true;
                 _strict.Checked = task.RequireFullyDecoded;
@@ -349,6 +389,7 @@ namespace AnimeStudio.GUI
             _activeStep = null;
             _steps.Maximum = _activeSteps.Count;
             _steps.Value = 0;
+            ShowProgress(true);
             _progress.Style = ProgressBarStyle.Marquee;
             _log.Clear();
             _results.Text = "";
@@ -421,6 +462,12 @@ namespace AnimeStudio.GUI
             }
             args.AddRange(_source.Arguments());
             return args;
+        }
+
+        /// <summary>The progress rows appear once a run starts; an idle, empty bar does not render in the dark theme.</summary>
+        private void ShowProgress(bool visible)
+        {
+            _steps.Visible = _progress.Visible = _overallLabel.Visible = _currentLabel.Visible = visible;
         }
 
         private void SetRunning(bool running)

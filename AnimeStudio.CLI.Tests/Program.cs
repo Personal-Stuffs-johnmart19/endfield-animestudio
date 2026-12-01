@@ -61,6 +61,11 @@ static class Program
         WwiseIndexTests.Run();
             return 0;
         }
+        if (args.Length == 1 && args[0] == "unity-project")
+        {
+            UnityProjectTests.Run();
+            return 0;
+        }
         if (args.Length == 1 && args[0] == "spark-buffer")
         {
             EndfieldSparkBufferTests.Run();
@@ -88,6 +93,7 @@ static class Program
             return RunLuaSweep(args[1], args[2]);
         }
         TestStringCacheCollisionSafety();
+        UnityProjectTests.Run();
         TestEndfieldFactoryDataTextDecoding();
         TestTexture2DNativeMipLayout();
         TestEnemySettlementBattleGraphPayload();

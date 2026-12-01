@@ -6,7 +6,7 @@ using System.Text;
 
 namespace AnimeStudio
 {
-    public static class TypeTreeHelper
+    public static partial class TypeTreeHelper
     {
         // Endfield's serialized Mesh tree describes both branches, but baked collision
         // meshes omit CompressedMesh entirely (the typed Mesh reader does the same).

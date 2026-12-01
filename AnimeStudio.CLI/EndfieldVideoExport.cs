@@ -35,7 +35,11 @@ namespace AnimeStudio.CLI
                   --languages <LIST>       chinese,english,japanese,korean (or cn,en,jp,ko). Default: all four.
                   --videos <REGEX>         Only videos whose path matches the regex (repeatable).
                   --video-list <FILE>      Only the videos listed in FILE, one path per line as --list prints it.
-                  --container <mkv|mp4>    mkv keeps lossless FLAC audio (default); mp4 uses AAC 320 kbit/s.
+                  --container <mkv|mp4>    Audio is lossless in both: FLAC in mkv (default), ALAC in mp4.
+                  --upscale <HEIGHT>       Optional: upscale videos shorter than HEIGHT lines (2160 for 4K) with Lanczos and
+                                           encode them losslessly (x265 lossless, 10-bit), so the upscaled frames are kept
+                                           exactly; expect very large files and slow encoding. The game ships cutscenes at 1080 lines; without
+                                           this option the original stream is copied untouched, which is its best quality.
                   --list                   Print one JSON line per video: path, cutscene id, languages with a soundtrack.
             Requires vgmstream (ANIMESTUDIO_VGMSTREAM_CLI) and ffmpeg (PATH or ANIMESTUDIO_FFMPEG).
             """;
@@ -64,6 +68,7 @@ namespace AnimeStudio.CLI
             HashSet<string>? chosen = null;
             var container = "mkv";
             var list = false;
+            int? upscale = null;
             for (var i = 1; i < args.Length; i++)
             {
                 switch (args[i])
@@ -88,6 +93,11 @@ namespace AnimeStudio.CLI
                         if (container is not ("mkv" or "mp4"))
                             throw new ArgumentException("--container is mkv or mp4.");
                         break;
+                    case "--upscale":
+                        if (!int.TryParse(Next(args, ref i), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var height) || height is < 240 or > 8640 || height % 2 != 0)
+                            throw new ArgumentException("--upscale is an even height in lines, for example 2160.");
+                        upscale = height;
+                        break;
                     case "--list":
                         list = true;
                         break;
@@ -104,6 +114,8 @@ namespace AnimeStudio.CLI
             var videos = FindVideos(source).Where(v => (filters.Count == 0 || filters.Any(f => f.IsMatch(v.Relative))) && (chosen == null || chosen.Contains(v.Relative))).ToList();
             if (!list && videos.Count == 0)
                 throw new ArgumentException("No exported videos match the selection. Use --list to check the video paths.");
+            // The soundtrack Timelines come from the bundles; collect them directly unless the asset export already has them.
+            EndfieldDecompileGame.PrepareFmvTimelines(source, Console.Out);
             var catalog = FmvCatalog.Load(source, Console.Out);
 
             if (list)
@@ -123,7 +135,7 @@ namespace AnimeStudio.CLI
             Console.WriteLine("[videos] indexing Wwise banks");
             var wwise = EndfieldWwiseIndex.Load(Path.Combine(source, "vfs"));
             var dialog = LoadDialog(source);
-            var exporter = new Exporter(output, ffmpeg, vgmstream, wwise, dialog, catalog, languages, container);
+            var exporter = new Exporter(output, ffmpeg, vgmstream, wwise, dialog, catalog, languages, container, upscale);
             Directory.CreateDirectory(output);
             var failures = 0;
             using var report = new StreamWriter(Path.Combine(output, "videos-report.jsonl"), false, new UTF8Encoding(false));
@@ -179,8 +191,10 @@ namespace AnimeStudio.CLI
             {
                 var catalog = new FmvCatalog();
                 var assets = System.IO.Path.Combine(source, "assets");
+                var collected = System.IO.Path.Combine(source, "_decompile", EndfieldDecompileGame.FmvTimelinesFolder);
                 var cachePath = System.IO.Path.Combine(source, "_decompile", "fmv-timelines.json");
-                var marker = Directory.Exists(assets) ? Directory.EnumerateFiles(assets, ".done", SearchOption.AllDirectories).Count() : 0;
+                var roots = new[] { assets, collected }.Where(Directory.Exists).ToList();
+                var marker = roots.Sum(root => Directory.EnumerateFiles(root, ".done", SearchOption.AllDirectories).Count());
                 List<string> files;
                 if (File.Exists(cachePath) && JObject.Parse(File.ReadAllText(cachePath)) is { } cache && (int?)cache["chunks"] == marker)
                     files = cache["files"]!.Select(f => System.IO.Path.Combine(source, (string)f!)).Where(File.Exists).ToList();
@@ -188,8 +202,8 @@ namespace AnimeStudio.CLI
                 {
                     log.WriteLine("[videos] indexing cutscene Timelines in the bundle export");
                     files = new List<string>();
-                    if (Directory.Exists(assets))
-                        foreach (var directory in Directory.EnumerateDirectories(assets, "MonoBehaviour", SearchOption.AllDirectories))
+                    foreach (var root in roots)
+                        foreach (var directory in Directory.EnumerateDirectories(root, "MonoBehaviour", SearchOption.AllDirectories))
                             foreach (var file in Directory.EnumerateFiles(directory, "*.json"))
                                 if (ReadContainer(file) is { } container && container.Contains("/gamedata/subtitle/", StringComparison.Ordinal))
                                     files.Add(file);
@@ -203,7 +217,7 @@ namespace AnimeStudio.CLI
                 }
                 foreach (var file in files)
                     catalog.Add(JObject.Parse(File.ReadAllText(file)));
-                log.WriteLine($"[videos] {catalog._configs.Count} cutscenes with audio Timelines in the bundle export ({marker} chunks exported)");
+                log.WriteLine($"[videos] {catalog._configs.Count} cutscenes with audio Timelines ({marker} bundle chunks read)");
                 return catalog;
             }
 
@@ -300,11 +314,12 @@ namespace AnimeStudio.CLI
             private readonly FmvCatalog _catalog;
             private readonly List<Language> _languages;
             private readonly string _container;
+            private readonly int? _upscale;
             private readonly string _cache;
             private readonly Dictionary<string, string> _decoded = new(StringComparer.Ordinal);
 
             public Exporter(string output, string ffmpeg, EndfieldVgmstreamConverter vgmstream, EndfieldWwiseIndex wwise, Dictionary<string, string> dialog,
-                FmvCatalog catalog, List<Language> languages, string container)
+                FmvCatalog catalog, List<Language> languages, string container, int? upscale)
             {
                 _output = output;
                 _ffmpeg = ffmpeg;
@@ -314,6 +329,7 @@ namespace AnimeStudio.CLI
                 _catalog = catalog;
                 _languages = languages;
                 _container = container;
+                _upscale = upscale;
                 _cache = System.IO.Path.Combine(output, ".audio-cache");
                 Directory.CreateDirectory(_cache);
             }
@@ -469,18 +485,20 @@ namespace AnimeStudio.CLI
                 var arguments = new List<string> { "-y", "-loglevel", "error", "-i", video };
                 foreach (var (_, file) in tracks)
                     arguments.AddRange(new[] { "-i", file });
-                arguments.AddRange(new[] { "-map", "0:v:0" });
+                // Pad each soundtrack with silence so -shortest ends every stream with the video, never earlier.
+                var filters = tracks.Select((_, i) => $"[{i + 1}:a:0]apad[a{i}]").ToList();
+                if (_upscale is { } height)
+                    filters.Insert(0, $"[0:v:0]scale=-2:'if(lt(ih,{height}),{height},ih)':flags=lanczos+accurate_rnd+full_chroma_int[v]");
+                if (filters.Count > 0)
+                    arguments.AddRange(new[] { "-filter_complex", string.Join(";", filters) });
+                arguments.AddRange(new[] { "-map", _upscale == null ? "0:v:0" : "[v]" });
+                for (var i = 0; i < tracks.Count; i++)
+                    arguments.AddRange(new[] { "-map", $"[a{i}]" });
+                arguments.AddRange(_upscale == null ? new[] { "-c:v", "copy" }
+                    : new[] { "-c:v", "libx265", "-preset", "medium", "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1", "-x265-params", "lossless=1:log-level=error" });
                 if (tracks.Count > 0)
                 {
-                    // Pad each soundtrack with silence so -shortest ends every stream with the video, never earlier.
-                    arguments.AddRange(new[] { "-filter_complex", string.Join(";", tracks.Select((_, i) => $"[{i + 1}:a:0]apad[a{i}]")) });
-                    for (var i = 0; i < tracks.Count; i++)
-                        arguments.AddRange(new[] { "-map", $"[a{i}]" });
-                }
-                arguments.AddRange(new[] { "-c:v", "copy" });
-                if (tracks.Count > 0)
-                {
-                    arguments.AddRange(_container == "mkv" ? new[] { "-c:a", "flac" } : new[] { "-c:a", "aac", "-b:a", "320k" });
+                    arguments.AddRange(_container == "mkv" ? new[] { "-c:a", "flac" } : new[] { "-c:a", "alac" });
                     for (var i = 0; i < tracks.Count; i++)
                     {
                         arguments.AddRange(new[] { $"-metadata:s:a:{i}", $"language={tracks[i].Language.Iso}", $"-metadata:s:a:{i}", $"title={tracks[i].Language.Title}" });

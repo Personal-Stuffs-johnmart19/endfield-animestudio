@@ -87,8 +87,18 @@ internal static class Program
         using (var decompile = new DecompileGameForm(game, _ => { }))
         {
             Show(decompile, "decompile-game", 800);
-            foreach (var control in new[] { "_cs", "_isil", "_strict", "_index", "_cabmaps" })
+            foreach (var control in new[] { "_cs", "_isil", "_strict", "_index", "_cabmaps", "_unity" })
                 Expect(Field<CheckBox>(decompile, control).Visible, $"decompile exposes {control}");
+            Expect(Field<Button>(decompile, "_openUnity").Visible, "decompile offers to open the Unity project");
+            Expect(!Field<ProgressBar>(decompile, "_steps").Visible && Field<ProgressBar>(decompile, "_steps").Height >= 16 && Field<ProgressBar>(decompile, "_progress").Height >= 16,
+                "the progress rows stay hidden until a run and have a visible height");
+            var openOutput = Field<TextBox>(decompile, "_output").Text;
+            var unityProject = Path.Combine(_shots, "unity-output");
+            Directory.CreateDirectory(Path.Combine(unityProject, "unity-project", "ProjectSettings"));
+            File.WriteAllText(Path.Combine(unityProject, "unity-project", "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 2021.3.34f1\n");
+            Field<TextBox>(decompile, "_output").Text = unityProject;
+            Expect(Field<Button>(decompile, "_openUnity").Enabled, "Open in Unity is enabled once the output holds a Unity project");
+            Field<TextBox>(decompile, "_output").Text = openOutput;
             Expect(Field<NumericUpDown>(decompile, "_maxChunks").Visible, "decompile exposes the bundle chunk limit");
             Expect(Field<TextBox>(decompile, "_resourcesPlatform").Visible, "decompile exposes the repository platform");
             if (AnimeStudio.Endfield.EndfieldGameVersion.Detect(game) is { } gameVersion)
@@ -195,6 +205,8 @@ internal static class Program
         using (var videos = new VideoExportForm(decompileOutput))
         {
             Show(videos, "export-videos", decompileOutput == null ? 800 : 1000);
+            Expect(Field<ComboBox>(videos, "_resolution").Visible && Field<ComboBox>(videos, "_resolution").Items.Count == 2,
+                "the video window offers the original stream or a 4K upscale");
             if (decompileOutput != null)
             {
                 var list = Field<ListView>(videos, "_videos");

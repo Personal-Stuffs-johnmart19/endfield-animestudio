@@ -96,6 +96,12 @@ namespace AnimeStudio.CLI
                 Exporter.ExportModelTextures = !o.NoModelTextures;
 
                 var typeFilterPlan = ConfigureTypeFilters(o);
+                if (o.UnityProject)
+                {
+                    // A project needs every object (hierarchies, scripts, settings), whatever the type settings say.
+                    TypeFlags.SetTypes(null);
+                    typeFilterPlan = new TypeFilterPlan(Array.Empty<ClassIDType>(), Array.Empty<ClassIDType>(), Array.Empty<ClassIDType>());
+                }
                 assetsManager.RequestedObjectTypes = typeFilterPlan.AssetSelectionTypes.Length == 0
                     ? null : new HashSet<ClassIDType>(typeFilterPlan.AssetSelectionTypes);
 
@@ -563,6 +569,7 @@ namespace AnimeStudio.CLI
 
             var i = 0;
             var loadedBatchCount = 0;
+            var unityProject = o.UnityProject ? new UnityProject.UnityProjectWriter(o.Output.FullName, o.UnityProjectFolder ?? "Endfield") : null;
 
             var path = Path.GetDirectoryName(Path.GetFullPath(selectedFiles[0]));
             ImportHelper.MergeSplitAssets(path);
@@ -582,6 +589,14 @@ namespace AnimeStudio.CLI
                     var sourceFiles = assetsManager.ResolveDependencies || assetsManager.DependencyFiles.Length > 0
                         ? SelectPrimaryFiles(assetsManager.assetsFileList, file)
                         : assetsManager.assetsFileList;
+                    if (unityProject != null && sourceFiles.Count > 0)
+                    {
+                        UnityProject.UnityProjectSkeleton.Ensure(o.Output.FullName, sourceFiles[0].unityVersion, o.DummyDllFolder?.FullName);
+                        unityProject.Write(sourceFiles);
+                        exportableAssets.Clear();
+                        assetsManager.Clear();
+                        continue;
+                    }
                     ObjectIndexJsonlWriter.Current?.WriteLoadedMonoScripts(sourceFiles);
                     RendererIndexJsonlWriter.Current?.WriteLoadedRenderers(sourceFiles);
                     using (LoadTiming.Measure(LoadTiming.Id.BuildAssetData))
@@ -631,6 +646,16 @@ namespace AnimeStudio.CLI
                 {
                     assetsManager.Clear();
                 }
+            }
+            if (unityProject != null)
+            {
+                var summary = unityProject.Result;
+                Logger.Info($"[UnityProject] {summary.Files} asset files, {summary.Prefabs} prefabs, {summary.Scenes} scenes, {summary.Objects} objects; " +
+                    $"{summary.Partial} written up to an unreadable field, {summary.Skipped} skipped, {summary.Unresolved} unresolved references");
+                foreach (var problem in summary.Problems)
+                    Logger.Warning("[UnityProject] " + problem);
+                if (summary.FailedFiles > 0)
+                    exportHadErrors = true;
             }
             LoadTiming.Report("whole export run");
 

@@ -556,6 +556,10 @@ namespace AnimeStudio
 
         public List<uint> m_Indices = new List<uint>();
 
+        /// <summary>The decoded index buffer as stored, before triangulation (see <see cref="Use16BitIndices"/>).</summary>
+        public uint[] IndexBuffer => m_IndexBuffer;
+        public bool Use16BitIndices => m_Use16BitIndices;
+
         private static int CheckedMultiply(int value, int multiplier, string fieldName)
         {
             if (value < 0)

@@ -34,6 +34,7 @@ namespace AnimeStudio.GUI
         private readonly ListView _videos = new() { Dock = DockStyle.Fill, View = View.Details, CheckBoxes = true, FullRowSelect = true, HideSelection = false };
         private readonly CheckBox[] _languages = Languages.Select(l => new CheckBox { Text = l.Title, Checked = true, AutoSize = true, Tag = l.Name }).ToArray();
         private readonly ComboBox _container = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
+        private readonly ComboBox _resolution = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, AccessibleName = "Resolution" };
         private readonly Button _start = new() { Text = "Export", AutoSize = true };
         private readonly Button _cancel = new() { Text = "Stop", AutoSize = true, Enabled = false };
         private readonly Button _openOutput = new() { Text = "Open output folder", AutoSize = true };
@@ -60,8 +61,10 @@ namespace AnimeStudio.GUI
             _runner = new CliRunner(this, HandleLine);
             _source.Text = decompileOutput ?? "";
             SuggestOutput();
-            _container.Items.AddRange(new object[] { "MKV, lossless FLAC audio", "MP4, AAC 320 kbit/s audio" });
+            _container.Items.AddRange(new object[] { "MKV, lossless FLAC audio", "MP4, lossless ALAC audio" });
             _container.SelectedIndex = 0;
+            _resolution.Items.AddRange(new object[] { "Original (stream copied, best quality)", "4K: upscale to 2160 lines, lossless HEVC (very large)" });
+            _resolution.SelectedIndex = 0;
             _videos.Columns.Add("Video", 640);
             _videos.Columns.Add("Soundtrack languages", 300);
 
@@ -82,7 +85,7 @@ namespace AnimeStudio.GUI
             layout.SetColumnSpan(tools, 3);
             layout.Controls.Add(_videos, 0, 3);
             layout.SetColumnSpan(_videos, 3);
-            var options = Flow(new Control[] { RowLabel("Languages") }.Concat(_languages).Concat(new Control[] { RowLabel("   Format"), _container }).ToArray());
+            var options = Flow(new Control[] { RowLabel("Languages") }.Concat(_languages).Concat(new Control[] { RowLabel("   Format"), _container, RowLabel("   Resolution"), _resolution }).ToArray());
             layout.Controls.Add(options, 0, 4);
             layout.SetColumnSpan(options, 3);
             var actions = Flow(_start, _cancel, _openOutput);
@@ -303,7 +306,8 @@ namespace AnimeStudio.GUI
                 list = Path.GetTempFileName();
                 File.WriteAllLines(list, _checked.Order(StringComparer.Ordinal));
                 var arguments = new[] { "export-videos", source, "-o", output, "--languages", string.Join(",", languages),
-                    "--container", _container.SelectedIndex == 1 ? "mp4" : "mkv", "--video-list", list };
+                    "--container", _container.SelectedIndex == 1 ? "mp4" : "mkv", "--video-list", list }
+                    .Concat(_resolution.SelectedIndex == 1 ? new[] { "--upscale", "2160" } : Array.Empty<string>()).ToArray();
                 var exit = await _runner.RunAsync(new[] { (IReadOnlyList<string>)arguments });
                 if (!IsDisposed)
                     _status.Text = exit switch
@@ -342,7 +346,7 @@ namespace AnimeStudio.GUI
             _source.ReadOnly = _output.ReadOnly = running;
             foreach (var language in _languages)
                 language.Enabled = !running;
-            _container.Enabled = !running;
+            _container.Enabled = _resolution.Enabled = !running;
             _cancel.Enabled = running;
         }
 

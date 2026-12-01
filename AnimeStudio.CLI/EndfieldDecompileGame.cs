@@ -23,8 +23,9 @@ namespace AnimeStudio.CLI
     internal static class EndfieldDecompileGame
     {
         internal const string Command = "decompile-game";
-        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "memorypack", "cabmaps", "assets", "loose", "report", "resources" };
-        private static readonly string[] DefaultSteps = Steps.Where(step => step is not ("loose" or "resources")).ToArray();
+        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "memorypack", "cabmaps", "assets", "loose", "unity", "report", "resources" };
+        internal const string UnityProjectFolder = "unity-project";
+        private static readonly string[] DefaultSteps = Steps.Where(step => step is not ("loose" or "unity" or "resources")).ToArray();
 
         internal const string Help = $"""
             Usage: AnimeStudio.CLI.exe decompile-game <GAME_FOLDER> -o <OUTPUT> [OPTIONS]
@@ -38,6 +39,7 @@ namespace AnimeStudio.CLI
               cabmaps     CAB maps for Bundle, InitBundle and the Persistent overlay         -> cabmaps/
               assets      every bundle chunk exported (Convert) with the CAB maps           -> assets/<block>/<block-hash>/<chunk>/
               loose       byte-exact standalone Unity data and resources                    -> loose/
+              unity       Unity project for the game's Unity release, per bundle chunk     -> unity-project/
               report      decompile-report.json (per-type coverage) and failures.jsonl
               resources   text and data repository tree (export-resources)                  -> --resources-repo/<platform>/
 
@@ -46,7 +48,7 @@ namespace AnimeStudio.CLI
             Options:
               -o, --output <OUTPUT>    Output folder (required).
                   --resume <OUTPUT>    Resume a saved task using the options from its output folder.
-                  --steps <LIST>       Comma list of steps. Defaults to decoding; loose copies are opt-in.
+                  --steps <LIST>       Comma list of steps. Defaults to decoding; loose copies and the Unity project are opt-in.
                   --il2cpp-outputs <LIST>  Add C# and/or ISIL to the managed dump (cs,isil or all).
                   --metadata <FILE>    Metadata from the same game build, if supplied separately.
                   --max-chunks <N>     Export at most N more bundle chunks in this run (for sampling).
@@ -496,6 +498,84 @@ namespace AnimeStudio.CLI
                     Progress("loose", processed, looseCopies.Count);
                 });
 
+            // The Unity project is written chunk by chunk into one folder; GUIDs derive from CAB names and path IDs, so
+            // chunks reference each other's assets without a second pass. A marker per chunk makes the step resumable.
+            var unityDir = Path.Combine(output, UnityProjectFolder);
+            if (Should("unity"))
+                RunStep("unity", () =>
+                {
+                    if (mapPaths.Count > 0 && (!state.Done.ContainsKey("cabmaps") || mapPaths.Any(path => !File.Exists(path))))
+                    {
+                        Fail("unity", "prerequisites", "Build the CAB maps successfully before writing the Unity project.");
+                        return;
+                    }
+                    state.Failures.RemoveAll(f => f.Step == "unity" && f.Item is "step" or "prerequisites");
+                    var maps = mapPaths.Where(File.Exists).ToList();
+                    var dependencies = new[] { "unity default resources", "unity_builtin_extra" }
+                        .Select(name => Path.Combine(gameData, "Resources", name)).Where(File.Exists).ToArray();
+                    var dummyDlls = Path.Combine(il2cppDir, "DummyDll");
+                    var markers = Path.Combine(stateDir, "unity-chunks");
+                    Directory.CreateDirectory(markers);
+                    var chunks = bundleBlocks.SelectMany(e => e.CanonicalInfo!.Chunks.Select(c => (Entry: e, Chunk: c))).ToList();
+                    var done = 0;
+                    var attempts = 0;
+                    Progress("unity", 0, chunks.Count);
+                    foreach (var (entry, chunk, chunkPath, missing) in ResolveBundleChunks(loader, chunks))
+                    {
+                        var key = entry.HashDirectory + "/" + chunk.FileName;
+                        var marker = Path.Combine(markers, entry.HashDirectory + "_" + chunk.FileName + ".done");
+                        if (File.Exists(marker))
+                        {
+                            done++;
+                            Progress("unity", done, chunks.Count);
+                            continue;
+                        }
+                        if (chunkPath == null)
+                        {
+                            Fail("unity", key, missing!);
+                            continue;
+                        }
+                        if (maxChunks.HasValue && attempts >= maxChunks.Value)
+                            continue;
+                        attempts++;
+                        var childArgs = new List<string> { chunkPath, unityDir, "--game", "ArknightsEndfield", "--unity_project", "--silent" };
+                        if (Directory.Exists(dummyDlls))
+                            childArgs.AddRange(new[] { "--dummy_dlls", dummyDlls });
+                        if (dependencies.Length > 0)
+                        {
+                            childArgs.Add("--dependency_files");
+                            childArgs.AddRange(dependencies);
+                        }
+                        if (maps.Count > 0)
+                        {
+                            childArgs.AddRange(new[] { "--map_op", "CABMap,Load", "--map_name", Path.GetFileNameWithoutExtension(maps[0]), "--cab_map_dir", mapsDir });
+                            if (maps.Count > 1)
+                            {
+                                childArgs.Add("--fallback_cab_map");
+                                childArgs.AddRange(maps.Skip(1));
+                            }
+                        }
+                        var child = RunChild(childArgs, $"[unity] {entry.CanonicalInfo!.BlockType} {chunk.FileName} ({done + 1}/{chunks.Count})");
+                        if (child.Complete)
+                        {
+                            File.WriteAllText(marker, DateTime.UtcNow.ToString("o"));
+                            state.Failures.RemoveAll(f => f.Step == "unity" && f.Item == key);
+                            done++;
+                        }
+                        else
+                            Fail("unity", key, $"The Unity project write did not complete. {child.Diagnostic}");
+                        Save();
+                        Progress("unity", done, chunks.Count);
+                    }
+                    if (done < chunks.Count)
+                    {
+                        Console.WriteLine($"[unity] {done} of {chunks.Count} chunks written; re-run to resume.");
+                        Save();
+                    }
+                    else
+                        Complete("unity");
+                }, mark: false);
+
             var fullyDecoded = false;
             if (Should("report"))
                 RunStep("report", () =>
@@ -574,7 +654,7 @@ namespace AnimeStudio.CLI
                 if (state != null && string.Equals(state.InputIdentity, identity, StringComparison.Ordinal))
                     return state;
             }
-            else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "cabmaps", "assets", "loose", "decompile-report.json", "failures.jsonl" }
+            else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "cabmaps", "assets", "loose", UnityProjectFolder, "decompile-report.json", "failures.jsonl" }
                 .Any(name => File.Exists(Path.Combine(output, name)) || Directory.Exists(Path.Combine(output, name))))
                 return new State { InputIdentity = identity };
 
@@ -740,6 +820,70 @@ namespace AnimeStudio.CLI
             }
         }
 
+        internal const string FmvTimelinesFolder = "fmv-timelines";
+
+        /// <summary>
+        /// Collects the cutscene subtitle and soundtrack Timelines (MonoBehaviours under /gamedata/subtitle/) from every
+        /// bundle chunk of the game a decompile output was made from, into &lt;output&gt;/_decompile/fmv-timelines/. Chunks
+        /// already done are skipped; one without Timelines takes seconds, so this does not need the full asset export.
+        /// Returns false when the game folder, CAB maps or bundle blocks are not available.
+        /// </summary>
+        internal static bool PrepareFmvTimelines(string output, TextWriter log)
+        {
+            // The game folder of the saved task, or for older outputs the folder of the dumped GameAssembly.dll.
+            var game = File.Exists(EndfieldDecompileTask.ReceiptPath(output)) ? EndfieldDecompileTask.Load(output).GameFolder : "";
+            var dumpManifest = Path.Combine(output, "il2cpp", "dump-manifest.json");
+            if (game.Length == 0 && File.Exists(dumpManifest) &&
+                (string?)Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(dumpManifest))["BinaryPath"] is { Length: > 0 } binary)
+                game = Path.GetDirectoryName(binary) ?? "";
+            var maps = Directory.Exists(Path.Combine(output, "cabmaps"))
+                ? Directory.EnumerateFiles(Path.Combine(output, "cabmaps"), "*.bin").Order(StringComparer.Ordinal).ToList() : new List<string>();
+            if (game.Length == 0 || !Directory.Exists(game) || maps.Count == 0 || EndfieldVfsInput.Find(game) is not { } roots)
+                return false;
+            var loader = new EndfieldVfsLoader(roots.Primary, roots.Fallback);
+            var chunks = loader.DiscoverCatalog().Where(IsBundle).SelectMany(e => e.CanonicalInfo!.Chunks.Select(c => (Entry: e, Chunk: c))).ToList();
+            if (chunks.Count == 0)
+                return false;
+            var root = Path.Combine(output, "_decompile", FmvTimelinesFolder);
+            var dummyDlls = Path.Combine(output, "il2cpp", "DummyDll");
+            var pending = chunks.Count(c => !File.Exists(Path.Combine(root, c.Entry.HashDirectory, c.Chunk.FileName, ".done")));
+            if (pending > 0)
+                log.WriteLine($"[videos] collecting cutscene Timelines from {pending} of {chunks.Count} bundle chunks (once per output)");
+            var done = chunks.Count - pending;
+            foreach (var (entry, chunk, chunkPath, missing) in ResolveBundleChunks(loader, chunks))
+            {
+                var target = Path.Combine(root, entry.HashDirectory, chunk.FileName);
+                if (File.Exists(Path.Combine(target, ".done")))
+                    continue;
+                if (chunkPath == null)
+                {
+                    log.WriteLine($"[videos] {entry.HashDirectory}/{chunk.FileName}: {missing}");
+                    continue;
+                }
+                if (Directory.Exists(target))
+                    Directory.Delete(target, recursive: true);
+                var args = new List<string> { chunkPath, target, "--game", "ArknightsEndfield", "--silent", "--types", "MonoBehaviour", "--export_type", "JSON",
+                    "--containers", "/gamedata/subtitle/", "--map_op", "CABMap,Load", "--map_name", Path.GetFileNameWithoutExtension(maps[0]),
+                    "--cab_map_dir", Path.GetDirectoryName(maps[0])! };
+                if (maps.Count > 1)
+                {
+                    args.Add("--fallback_cab_map");
+                    args.AddRange(maps.Skip(1));
+                }
+                if (Directory.Exists(dummyDlls))
+                    args.AddRange(new[] { "--dummy_dlls", dummyDlls });
+                var child = RunChild(args, $"[videos] Timelines in {entry.CanonicalInfo!.BlockType} {chunk.FileName} ({++done}/{chunks.Count})");
+                if (child.Complete)
+                {
+                    Directory.CreateDirectory(target);
+                    File.WriteAllText(Path.Combine(target, ".done"), DateTime.UtcNow.ToString("o"));
+                }
+                else
+                    log.WriteLine($"[videos] {entry.HashDirectory}/{chunk.FileName}: {child.Diagnostic}");
+            }
+            return true;
+        }
+
         /// <summary>Each bundle chunk with its resolved path, or the reason it is not on disk.</summary>
         internal static IEnumerable<(EndfieldVfsCatalogEntry Entry, EndfieldVfsChunkInfo Chunk, string? Path, string? Missing)> ResolveBundleChunks(
             EndfieldVfsLoader loader, IEnumerable<(EndfieldVfsCatalogEntry Entry, EndfieldVfsChunkInfo Chunk)> chunks)
@@ -783,7 +927,7 @@ namespace AnimeStudio.CLI
                     issue ??= line;
                     Console.WriteLine("    " + line);
                 }
-                else if (line.Contains("Finished exporting", StringComparison.Ordinal))
+                else if (line.Contains("Finished exporting", StringComparison.Ordinal) || line.StartsWith("[Info] [UnityProject]", StringComparison.Ordinal))
                     Console.WriteLine("    " + line);
             };
             process.ErrorDataReceived += (_, e) => { if (!string.IsNullOrEmpty(e.Data)) Console.WriteLine("    " + e.Data); };
