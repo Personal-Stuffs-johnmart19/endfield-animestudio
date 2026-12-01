@@ -22,6 +22,8 @@ namespace AnimeStudio.GUI
             ["vfs"] = "Game files",
             ["index"] = "Game file index",
             ["memorypack"] = "Gameplay and lip-sync JSON",
+            ["flatbuffers"] = "Scene and streaming data",
+            ["terrain"] = "Terrain maps",
             ["cabmaps"] = "Bundle dependencies",
             ["assets"] = "Unity assets",
             ["loose"] = "Loose Unity files",
@@ -48,6 +50,8 @@ namespace AnimeStudio.GUI
         private readonly CheckBox _vfs = new() { Text = "Game files", Checked = true, AutoSize = true };
         private readonly CheckBox _index = new() { Text = "VFS index", Checked = true, AutoSize = true };
         private readonly CheckBox _json = new() { Text = "Gameplay and lip-sync JSON", Checked = true, AutoSize = true };
+        private readonly CheckBox _flatBuffers = new() { Text = "Scene and streaming data", Checked = true, AutoSize = true };
+        private readonly CheckBox _terrain = new() { Text = "Terrain maps", Checked = true, AutoSize = true };
         private readonly CheckBox _cabmaps = new() { Text = "CAB maps", Checked = true, AutoSize = true };
         private readonly CheckBox _assets = new() { Text = "Unity assets", Checked = true, AutoSize = true };
         private readonly CheckBox _cs = new() { Text = "C# declarations", AutoSize = true };
@@ -109,7 +113,7 @@ namespace AnimeStudio.GUI
             layout.Controls.Add(RowLabel("Repository"), 0, 3);
             layout.Controls.Add(_repository, 1, 3);
             layout.Controls.Add(_chooseRepository, 2, 3);
-            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _index, _json, _cabmaps, _assets, _cs, _isil, _loose, _unity, _strict, _resources });
+            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _index, _json, _flatBuffers, _terrain, _cabmaps, _assets, _cs, _isil, _loose, _unity, _strict, _resources });
             layout.Controls.Add(RowLabel("Extract"), 0, 4);
             layout.Controls.Add(_selection, 1, 4);
             layout.SetColumnSpan(_selection, 2);
@@ -242,8 +246,8 @@ namespace AnimeStudio.GUI
             var enabled = input != null && File.Exists(Path.Combine(folder, "GameAssembly.dll")) &&
                 File.Exists(metadata.Length == 0 ? Path.Combine(input.DataDirectory, "il2cpp_data", "Metadata", "global-metadata.dat") : metadata);
             if (_managed.Enabled == enabled) return;
-            _managed.Enabled = _json.Enabled = _cs.Enabled = _isil.Enabled = enabled;
-            _managed.Checked = _json.Checked = enabled;
+            _managed.Enabled = _json.Enabled = _flatBuffers.Enabled = _cs.Enabled = _isil.Enabled = enabled;
+            _managed.Checked = _json.Checked = _flatBuffers.Checked = enabled;
             if (!enabled)
                 _cs.Checked = _isil.Checked = false;
         }
@@ -259,6 +263,10 @@ namespace AnimeStudio.GUI
                 selected.Add("index");
             if (_json.Checked)
                 selected.Add("memorypack");
+            if (_flatBuffers.Checked)
+                selected.Add("flatbuffers");
+            if (_terrain.Checked)
+                selected.Add("terrain");
             if (_cabmaps.Checked)
                 selected.Add("cabmaps");
             if (_assets.Checked)
@@ -338,6 +346,8 @@ namespace AnimeStudio.GUI
                 _vfs.Checked = task.Steps.Contains("vfs");
                 _index.Checked = task.Steps.Contains("index");
                 _json.Checked = task.Steps.Contains("memorypack");
+                _flatBuffers.Checked = task.Steps.Contains("flatbuffers");
+                _terrain.Checked = task.Steps.Contains("terrain");
                 _cabmaps.Checked = task.Steps.Contains("cabmaps");
                 _assets.Checked = task.Steps.Contains("assets");
                 _loose.Checked = task.Steps.Contains("loose");

@@ -18,7 +18,7 @@ namespace AnimeStudio.CLI
                 return false;
 
             var command = args[0].ToLowerInvariant();
-            if (command is not ("il2cpp-dump" or "memorypack-decode" or EndfieldDecompileGame.Command or EndfieldResourceExport.Command or EndfieldVideoExport.Command or EndfieldInspectExtraction.Command or EndfieldGameVersionCli.Command or EndfieldMissingFiles.Command))
+            if (command is not ("il2cpp-dump" or "memorypack-decode" or EndfieldDecompileGame.Command or EndfieldResourceExport.Command or EndfieldVideoExport.Command or EndfieldInspectExtraction.Command or EndfieldGameVersionCli.Command or EndfieldMissingFiles.Command or EndfieldFlatBuffersCli.Command or EndfieldTerrainCli.Command))
                 return false;
 
             try
@@ -34,6 +34,8 @@ namespace AnimeStudio.CLI
                         EndfieldInspectExtraction.Command => EndfieldInspectExtraction.Help,
                         EndfieldGameVersionCli.Command => EndfieldGameVersionCli.Help,
                         EndfieldMissingFiles.Command => EndfieldMissingFiles.Help,
+                        EndfieldFlatBuffersCli.Command => EndfieldFlatBuffersCli.Help,
+                        EndfieldTerrainCli.Command => EndfieldTerrainCli.Help,
                         _ => EndfieldDecompileGame.Help,
                     });
                     return true;
@@ -47,6 +49,8 @@ namespace AnimeStudio.CLI
                     EndfieldInspectExtraction.Command => EndfieldInspectExtraction.Run(args),
                     EndfieldGameVersionCli.Command => EndfieldGameVersionCli.Run(args),
                     EndfieldMissingFiles.Command => EndfieldMissingFiles.Run(args),
+                    EndfieldFlatBuffersCli.Command => EndfieldFlatBuffersCli.Run(args),
+                    EndfieldTerrainCli.Command => EndfieldTerrainCli.Run(args),
                     _ => EndfieldDecompileGame.Run(args),
                 };
             }

@@ -107,13 +107,15 @@ internal static class Program
                     "decompile proposes the detected game version for the label and output folder");
             Expect(Field<Button>(decompile, "_resumeTask").Enabled, "the saved task picker is available");
             TestGameSource(decompile, args, game);
+            Expect(Field<CheckBox>(decompile, "_flatBuffers").Enabled == Field<CheckBox>(decompile, "_json").Enabled,
+                "scene and streaming data decoding follows the managed dump's availability");
             var extractionInput = Option(args, "--extract-test-input");
             if (extractionInput != null)
             {
                 Field<TextBox>(decompile, "_game").Text = extractionInput;
                 var output = Path.Combine(_shots, "selected-vfs");
                 Field<TextBox>(decompile, "_output").Text = output;
-                foreach (var control in new[] { "_assets", "_cabmaps", "_managed", "_json", "_loose" })
+                foreach (var control in new[] { "_assets", "_cabmaps", "_managed", "_json", "_flatBuffers", "_terrain", "_loose" })
                     Field<CheckBox>(decompile, control).Checked = false;
                 var repository = Path.Combine(_shots, "generated-repository");
                 Field<TextBox>(decompile, "_repository").Text = repository;

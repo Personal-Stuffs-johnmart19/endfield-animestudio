@@ -23,8 +23,11 @@ namespace AnimeStudio.CLI
     internal static class EndfieldDecompileGame
     {
         internal const string Command = "decompile-game";
-        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "memorypack", "cabmaps", "assets", "loose", "unity", "report", "resources" };
+        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "memorypack", "flatbuffers", "terrain", "cabmaps", "assets", "loose", "unity", "report", "resources" };
         internal const string UnityProjectFolder = "unity-project";
+
+        /// <summary>VFS blocks whose files are FlatBuffers (plain or LZ4Inv-compressed).</summary>
+        internal static readonly string[] FlatBufferBlocks = { "DynamicStreaming", "Streaming" };
         private static readonly string[] DefaultSteps = Steps.Where(step => step is not ("loose" or "unity" or "resources")).ToArray();
 
         internal const string Help = $"""
@@ -36,6 +39,9 @@ namespace AnimeStudio.CLI
               vfs         vfs-extract of every block except Bundle and InitBundle           -> vfs/
               index       VFS index of every logical file in every block (JSONL)            -> index/vfs-index.jsonl
               memorypack  JsonData and JsonLip* MemoryPack binaries to JSON                  -> json-decoded/
+              flatbuffers DynamicStreaming and Streaming FlatBuffers to JSON (schemas from the
+                          managed dump; native-schema buffers are kept decompressed as .fb)  -> flatbuffers/
+              terrain     Terrain block tiles (TRET height, control and albedo maps) to PNG   -> terrain/
               cabmaps     CAB maps for Bundle, InitBundle and the Persistent overlay         -> cabmaps/
               assets      every bundle chunk exported (Convert) with the CAB maps           -> assets/<block>/<block-hash>/<chunk>/
               loose       byte-exact standalone Unity data and resources                    -> loose/
@@ -172,6 +178,7 @@ namespace AnimeStudio.CLI
             {
                 steps.Remove("il2cpp");
                 steps.Remove("memorypack");
+                steps.Remove("flatbuffers");
                 Console.WriteLine("Resource-only input. The managed dump and binary JSON decoding require the matching game package.");
             }
             var identity = InputIdentity(game, roots, catalog, inputs, looseFiles, verify);
@@ -333,6 +340,75 @@ namespace AnimeStudio.CLI
                             Fail("memorypack", block, $"{summary.Failed} files did not decode exactly; see json-decoded/{block}/decode-results.jsonl");
                     }
                     Progress("memorypack", processed, binaryBlocks.Length);
+                });
+
+            var flatBuffersDir = Path.Combine(output, "flatbuffers");
+            var flatBufferBlocks = catalog.Where(e => e.CanonicalInfo is { } info && info.Chunks.Count > 0 && FlatBufferBlocks.Contains(info.BlockType.ToString()))
+                .Select(e => e.CanonicalInfo!.BlockType.ToString()).Distinct(StringComparer.Ordinal).ToArray();
+            if (Should("flatbuffers", !state.Failures.Any(f => f.Step is "il2cpp" or "vfs") &&
+                flatBufferBlocks.All(b => File.Exists(Path.Combine(flatBuffersDir, b, "decode-summary.json")))))
+                RunStep("flatbuffers", () =>
+                {
+                    if (state.Failures.Any(f => f.Step is "il2cpp" or "vfs"))
+                    {
+                        Fail("flatbuffers", "prerequisites", "Resolve the failed managed dump or VFS extraction first.");
+                        return;
+                    }
+                    if (flatBufferBlocks.Length == 0)
+                        return;
+                    var map = Path.Combine(il2cppDir, "il2cpp-map.json");
+                    if (!File.Exists(map))
+                    {
+                        Fail("flatbuffers", "prerequisites", "Run the il2cpp step to produce il2cpp-map.json first.");
+                        return;
+                    }
+                    var schema = EndfieldFlatBufferSchema.FromIl2CppMap(map);
+                    Directory.CreateDirectory(flatBuffersDir);
+                    schema.Save(Path.Combine(flatBuffersDir, "flatbuffers-schema.json"));
+                    var decoder = new EndfieldFlatBufferDecoder(schema);
+                    var processed = 0;
+                    foreach (var block in flatBufferBlocks)
+                    {
+                        var input = Path.Combine(vfsDir, block);
+                        if (!Directory.Exists(input))
+                        {
+                            Fail("flatbuffers", block, "Extracted input directory is missing.");
+                            continue;
+                        }
+                        var before = processed;
+                        var summary = decoder.DecodeTree(input, Path.Combine(flatBuffersDir, block), (done, total) =>
+                        {
+                            if (done % 1024 == 0 || done == total)
+                                Progress("flatbuffers", done, total);
+                        });
+                        processed++;
+                        Console.WriteLine($"[flatbuffers] {block}: {summary.Decoded} decoded, {summary.NativeSchema} native-schema buffers kept as .fb, {summary.Undecoded} not FlatBuffers");
+                        if (summary.Undecoded > 0)
+                            Fail("flatbuffers", block, $"{summary.Undecoded} files are not FlatBuffers; see flatbuffers/{block}/decode-results.jsonl");
+                    }
+                });
+
+            var terrainDir = Path.Combine(output, "terrain");
+            var hasTerrain = catalog.Any(e => e.CanonicalInfo is { } info && info.Chunks.Count > 0 && info.BlockType.ToString() == "Terrain");
+            if (Should("terrain", !state.Failures.Any(f => f.Step == "vfs") && (!hasTerrain || File.Exists(Path.Combine(terrainDir, "decode-summary.json")))))
+                RunStep("terrain", () =>
+                {
+                    if (!hasTerrain)
+                        return;
+                    var input = Path.Combine(vfsDir, "Terrain");
+                    if (state.Failures.Any(f => f.Step == "vfs") || !Directory.Exists(input))
+                    {
+                        Fail("terrain", "prerequisites", "Run the vfs step for the Terrain block first.");
+                        return;
+                    }
+                    var summary = EndfieldTerrainTexture.DecodeTree(input, terrainDir, (done, total) =>
+                    {
+                        if (done % 1024 == 0 || done == total)
+                            Progress("terrain", done, total);
+                    });
+                    Console.WriteLine($"[terrain] {summary.Decoded} tiles to PNG, {summary.Undecoded} not decoded");
+                    if (summary.Undecoded > 0)
+                        Fail("terrain", "Terrain", $"{summary.Undecoded} files did not decode; see terrain/decode-results.jsonl");
                 });
 
             var mapsDir = Path.Combine(output, "cabmaps");
@@ -654,7 +730,7 @@ namespace AnimeStudio.CLI
                 if (state != null && string.Equals(state.InputIdentity, identity, StringComparison.Ordinal))
                     return state;
             }
-            else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "cabmaps", "assets", "loose", UnityProjectFolder, "decompile-report.json", "failures.jsonl" }
+            else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "flatbuffers", "terrain", "cabmaps", "assets", "loose", UnityProjectFolder, "decompile-report.json", "failures.jsonl" }
                 .Any(name => File.Exists(Path.Combine(output, name)) || Directory.Exists(Path.Combine(output, name))))
                 return new State { InputIdentity = identity };
 
@@ -970,6 +1046,20 @@ namespace AnimeStudio.CLI
                     }
                 }
 
+            var flatBuffers = new SortedDictionary<string, EndfieldFlatBufferDecoder.TreeSummary>(StringComparer.Ordinal);
+            foreach (var block in FlatBufferBlocks)
+            {
+                var summary = Path.Combine(output, "flatbuffers", block, "decode-summary.json");
+                if (state.Done.ContainsKey("flatbuffers") && File.Exists(summary) &&
+                    JsonConvert.DeserializeObject<EndfieldFlatBufferDecoder.TreeSummary>(File.ReadAllText(summary)) is { } counts)
+                    flatBuffers[block] = counts;
+            }
+
+            EndfieldTerrainTexture.TreeSummary? terrain = null;
+            var terrainSummary = Path.Combine(output, "terrain", "decode-summary.json");
+            if (state.Done.ContainsKey("terrain") && File.Exists(terrainSummary))
+                terrain = JsonConvert.DeserializeObject<EndfieldTerrainTexture.TreeSummary>(File.ReadAllText(terrainSummary));
+
             var assetTypes = new SortedDictionary<string, int>(StringComparer.Ordinal);
             var assets = Path.Combine(output, "assets");
             var chunksDone = 0;
@@ -994,10 +1084,18 @@ namespace AnimeStudio.CLI
             if (File.Exists(manifest))
                 il2cpp = JsonConvert.DeserializeObject(File.ReadAllText(manifest));
 
+            // FlatBuffers blocks count only the files no schema decoded: native-schema buffers and non-FlatBuffers files.
             var undecoded = (vfs?["blocks"] as JArray)?.OfType<JObject>().Where(block =>
                 (int?)block["raw"] > 0 &&
                 (!memoryPack.ContainsKey((string?)block["blockType"] ?? "") || !state.Done.ContainsKey("memorypack")))
-                .Select(block => new { block = (string?)block["blockType"], files = (int?)block["raw"] }).ToArray();
+                .Select(block => (block: (string?)block["blockType"], files: (int?)block["raw"],
+                    flat: flatBuffers.GetValueOrDefault((string?)block["blockType"] ?? "")))
+                .Select(b => b.flat != null
+                    ? new { block = (string?)b.block, files = (int?)(b.flat.Undecoded + b.flat.NativeSchema), nativeSchemaFlatBuffers = (int?)b.flat.NativeSchema }
+                    : b.block == "Terrain" && terrain != null
+                    ? new { block = (string?)b.block, files = (int?)terrain.Undecoded, nativeSchemaFlatBuffers = (int?)null }
+                    : new { block = (string?)b.block, b.files, nativeSchemaFlatBuffers = (int?)null })
+                .Where(b => b.files > 0).ToArray();
             var fullRunComplete = DefaultSteps.All(state.Done.ContainsKey) && state.Failures.Count == 0;
             var expectedFiles = blocks.Sum(block => block.files ?? 0);
             var index = state.Done.ContainsKey("index")
@@ -1026,6 +1124,8 @@ namespace AnimeStudio.CLI
                 vfs,
                 index,
                 memoryPack,
+                flatBuffers,
+                terrain,
                 assets = new { chunksExported = chunksDone, chunksTotal = catalog.Where(IsBundle).Sum(e => e.CanonicalInfo!.Chunks.Count), filesByType = assetTypes },
                 loose = new { total = looseFiles.Length, raw = state.Done.ContainsKey("loose") ? looseFiles.Length : 0, files = looseFiles },
             };

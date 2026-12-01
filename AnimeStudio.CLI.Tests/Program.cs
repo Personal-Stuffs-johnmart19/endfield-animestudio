@@ -66,6 +66,11 @@ static class Program
             UnityProjectTests.Run();
             return 0;
         }
+        if (args.Length == 1 && args[0] == "flatbuffers")
+        {
+            EndfieldFlatBufferTests.Run();
+            return 0;
+        }
         if (args.Length == 1 && args[0] == "spark-buffer")
         {
             EndfieldSparkBufferTests.Run();
