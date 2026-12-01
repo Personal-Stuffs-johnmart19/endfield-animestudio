@@ -13,6 +13,7 @@ static class EndfieldAclClipTests
     public static void Run()
     {
         TestSyntheticLayout();
+        TestConstantsFromValueArray();
         TestFramesClampShorterBlob();
         TestFailsClosed();
         TestStandaloneTracksHeaderValidation();
@@ -100,6 +101,22 @@ static class EndfieldAclClipTests
         var values = clip.BuildFrames(TransformSamples(3), 3, [0.5f, 0.25f, 1.5f, 1.25f], 2, 60f, out var times);
         Expect(times.Length == 3, "longer blob sets the frame count");
         Expect(values[2 * (int)clip.CurveCount + 17] == 1.5f, "shorter blob holds its last sample");
+    }
+
+    private static void TestConstantsFromValueArray()
+    {
+        var (buffer, bindings) = SyntheticClip();
+        buffer.m_ConstantValues = [];
+        var delta = new List<ValueDelta> { new(7, 7), new(8, 8), new(9, 9) };
+        var clip = new EndfieldACLClip(buffer, bindings, delta);
+        var values = clip.BuildFrames(TransformSamples(2), 2, [0, 1, 2, 3], 2, 60, out _);
+        Expect(values.AsSpan(0, 6).SequenceEqual([7f, 8f, 9f, 104f, 105f, 106f]), "constant position before animated position");
+        Expect(values.AsSpan((int)clip.CurveCount, 6).SequenceEqual([7f, 8f, 9f, 1104f, 1105f, 1106f]), "constant position in the second frame");
+
+        delta[1] = new(8, 9);
+        ExpectInvalid(() => clip.BuildFrames(TransformSamples(1), 1, [0, 1], 1, 60, out _), "unequal constant endpoints");
+        delta.RemoveAt(2);
+        ExpectInvalid(() => clip.BuildFrames(TransformSamples(1), 1, [0, 1], 1, 60, out _), "missing constant endpoint");
     }
 
     private static void TestFailsClosed()
@@ -230,9 +247,9 @@ static class EndfieldAclClipTests
                 pptrCurveMapping = [],
             };
             var delta = root.GetProperty("m_MuscleClip").GetProperty("m_ValueArrayDelta").EnumerateArray()
-                .Select(d => (Start: d.GetProperty("m_Start").GetSingle(), Stop: d.GetProperty("m_Stop").GetSingle())).ToList();
+                .Select(d => new ValueDelta(d.GetProperty("m_Start").GetSingle(), d.GetProperty("m_Stop").GetSingle())).ToList();
 
-            var clip = new EndfieldACLClip(buffer, bindings, null);
+            var clip = new EndfieldACLClip(buffer, bindings, delta);
             Expect(clip.CurveCount == delta.Count, $"{Path.GetFileName(path)}: {clip.CurveCount} curves vs {delta.Count} value-array entries");
             DBACL.DecompressStandaloneTracks(clip.TransformTracks, true, out var transformValues, out var transformSamples);
             DBACL.DecompressStandaloneTracks(clip.FloatTracks, false, out var floatValues, out var floatSamples);
@@ -255,14 +272,14 @@ static class EndfieldAclClipTests
             // The value-array delta records each curve's value at the start of the clip.
             for (var i = 0; i < delta.Count; i++)
             {
-                var error = Math.Abs(values[i] - delta[i].Start);
+                var error = Math.Abs(values[i] - delta[i].m_Start);
                 var binding = bindings.FindBinding(i);
                 if (binding.typeID == ClassIDType.Transform && binding.attribute == 2)
                 {
                     var quaternionStart = i;
                     while (quaternionStart > 0 && bindings.FindBinding(quaternionStart - 1) == binding)
                         quaternionStart--;
-                    var negated = Enumerable.Range(quaternionStart, 4).Max(j => Math.Abs(-values[j] - delta[j].Start));
+                    var negated = Enumerable.Range(quaternionStart, 4).Max(j => Math.Abs(-values[j] - delta[j].m_Start));
                     error = Math.Min(error, negated);
                 }
                 worst = Math.Max(worst, error);

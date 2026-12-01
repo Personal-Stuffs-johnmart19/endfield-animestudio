@@ -136,6 +136,8 @@ On the 1.7.2 chunk `2161B6058FA915AD1065B205CEF1C03F.chk`, Animator export omitt
 
 Live skeletal AnimationClips keep their curves in `m_AclCompressedBuffer`. That buffer holds stock ACL 2.1 tracks (format version 10): one transform track per bone and one float track per Animator or other float binding. AnimeStudio decodes these tracks with `AnimeStudio.ACL.DB`, maps them back to the clip bindings and exports them through the normal AnimationClip (`.anim`) and FBX paths. This format is not the HoYo-patched ACL that ZZZ uses, so the ZZZ decoders do not apply.
 
+Some 1.7.2 intro clips list constant bindings with an empty `m_ConstantValues` array. For those bindings AnimeStudio uses the serialized `m_ValueArrayDelta` values after checking that each curve has matching, finite start and stop values.
+
 ### Android APK and installed resources
 
 The Android 1.7.2 capture stores downloaded files under `device-files/VFS` and APK resources under `bundled-vfs/VFS`. Pass their parent folders to the CLI. Use the installed folder as primary and the APK folder as fallback so AnimeStudio can use bundled metadata or chunks wherever the phone has no local copy. For example, the installed `7064D8E2` directory contains chunks and the APK supplies its Bundle `.blc` metadata.

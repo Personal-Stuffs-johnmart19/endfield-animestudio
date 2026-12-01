@@ -20,7 +20,8 @@ namespace AnimeStudio
     /// <c>TransformSubTrackMasks</c> has three bit planes (position, rotation, scale), each
     /// <c>ceil(OutputTrackCount / 8)</c> bytes long and most significant bit first. The n-th Transform binding
     /// of an attribute reads the n-th set bit of that attribute's plane. Bindings listed in
-    /// <c>m_ConstantIndexs</c> take their values from <c>m_ConstantValues</c> in binding order.
+    /// <c>m_ConstantIndexs</c> take their values from <c>m_ConstantValues</c> in binding order, or from
+    /// the value-array delta when the constant list is empty and the curve endpoints agree.
     ///
     /// The clip is exposed as one dense ACL block covering every value binding, so curve index <c>i</c>
     /// is value-array index <c>i</c> and <see cref="AnimationClipBindingConstant.FindBinding"/> resolves it.
@@ -188,10 +189,25 @@ namespace AnimeStudio
 
                 if (constants.Contains(bindingIndex))
                 {
-                    if (constantCursor + dimension > constantValues.Length)
-                        throw new InvalidDataException($"Endfield ACL constant values end before binding {bindingIndex}.");
-                    plan.Add(new PlanEntry(offset, dimension, ValueSource.Constant, constantCursor));
-                    constantCursor += dimension;
+                    if (constantValues.Length == 0)
+                    {
+                        if (m_ValueArrayDelta == null || offset + dimension > m_ValueArrayDelta.Count)
+                            throw new InvalidDataException($"Endfield ACL constant binding {bindingIndex} has no value-array endpoints.");
+                        for (var component = 0; component < dimension; component++)
+                        {
+                            var delta = m_ValueArrayDelta[offset + component];
+                            if (!float.IsFinite(delta.m_Start) || delta.m_Start != delta.m_Stop)
+                                throw new InvalidDataException($"Endfield ACL constant binding {bindingIndex} has inconsistent value-array endpoints.");
+                        }
+                        plan.Add(new PlanEntry(offset, dimension, ValueSource.Default, offset));
+                    }
+                    else
+                    {
+                        if (constantCursor + dimension > constantValues.Length)
+                            throw new InvalidDataException($"Endfield ACL constant values end before binding {bindingIndex}.");
+                        plan.Add(new PlanEntry(offset, dimension, ValueSource.Constant, constantCursor));
+                        constantCursor += dimension;
+                    }
                 }
                 else if (defaults.Contains(bindingIndex))
                 {

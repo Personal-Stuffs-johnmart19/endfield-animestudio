@@ -1588,10 +1588,12 @@ namespace AnimeStudio
         public float m_Start;
         public float m_Stop;
 
-        public ValueDelta(ObjectReader reader)
+        public ValueDelta(ObjectReader reader) : this(reader.ReadSingle(), reader.ReadSingle()) { }
+
+        public ValueDelta(float start, float stop)
         {
-            m_Start = reader.ReadSingle();
-            m_Stop = reader.ReadSingle();
+            m_Start = start;
+            m_Stop = stop;
         }
     }
 
