@@ -17,6 +17,7 @@ namespace AnimeStudio.Il2Cpp
         public bool Exact { get; set; }
         public int Consumed { get; set; }
         public int Size { get; set; }
+        public long? OutputLength { get; set; }
         public string? Error { get; set; }
 
         /// <summary>The decoded value; set only when <see cref="Exact"/>.</summary>
@@ -158,6 +159,9 @@ namespace AnimeStudio.Il2Cpp
         /// </summary>
         public MemoryPackTreeSummary DecodeTree(string jsonRoot, string outputRoot, Action<string>? log = null, CancellationToken cancellationToken = default)
         {
+            var outputFromInput = Path.GetRelativePath(jsonRoot, outputRoot);
+            if (outputFromInput != ".." && !outputFromInput.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(outputFromInput))
+                throw new ArgumentException("Choose a MemoryPack output folder outside the input tree.");
             var summary = new MemoryPackTreeSummary();
             Directory.CreateDirectory(outputRoot);
             using var results = new StreamWriter(Path.Combine(outputRoot, "decode-results.jsonl"), false, new UTF8Encoding(false));
@@ -180,19 +184,23 @@ namespace AnimeStudio.Il2Cpp
                     cancellationToken.ThrowIfCancellationRequested();
                     var relative = Path.GetRelativePath(jsonRoot, file).Replace('\\', '/');
                     var result = DecodeFile(relative, name, File.ReadAllBytes(file));
-                    results.WriteLine(JsonConvert.SerializeObject(result));
                     if (!result.Exact)
                     {
+                        results.WriteLine(JsonConvert.SerializeObject(result));
                         counts[1]++;
                         continue;
                     }
                     counts[0]++;
                     var target = Path.Combine(outputRoot, relative.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? relative : relative + ".json");
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    using var writer = new StreamWriter(target, false, new UTF8Encoding(false));
+                    var temporary = target + ".partial";
                     // Non-finite floats are written as the bare NaN/Infinity tokens, as the corpus decoder (Python json) does.
-                    using var json = new JsonTextWriter(writer) { Formatting = Formatting.Indented, Indentation = 1, FloatFormatHandling = FloatFormatHandling.Symbol };
-                    Document(result).WriteTo(json);
+                    using (var writer = new StreamWriter(temporary, false, new UTF8Encoding(false)))
+                    using (var json = new JsonTextWriter(writer) { Formatting = Formatting.Indented, Indentation = 1, FloatFormatHandling = FloatFormatHandling.Symbol })
+                        Document(result).WriteTo(json);
+                    File.Move(temporary, target, overwrite: true);
+                    result.OutputLength = new FileInfo(target).Length;
+                    results.WriteLine(JsonConvert.SerializeObject(result));
                 }
 
                 summary.Decoded += counts[0];

@@ -72,9 +72,9 @@ ffmpeg is optional and is not bundled. AnimeStudio looks for it in `ANIMESTUDIO_
 
 A file whose decoder rejects it is still written byte for byte, and the error goes to the failure list. Add `--keep-containers` to keep the original `.pck`, table or CompressData file next to the decoded output. Add `--block-hash` to limit a run to specific block directories.
 
-The run state lives in `<output>/_extract/`. `ledger.jsonl` records each finished file, and a repeated run skips files whose outputs still exist, so an interrupted run continues where it stopped. `failures.jsonl` lists decoder and read failures. `summary.json` reports per block the decoder, the counts of decoded, raw, failed, missing and resumed files, and the payload signatures found (`unityfs`, `json`, `akpk`, `binary` and so on). The command exits with code 2 when any file or block failed.
+The run state lives in `<output>/_extract/`. `ledger.jsonl` records each finished file and its output sizes. A rerun reuses entries whose files still exist at those sizes. The journal is bound to the VFS metadata, tool build, ffmpeg selection, and extraction options. Use a fresh output directory for a legacy journal or changed inputs. `failures.jsonl` lists unresolved read, missing-file, and decoder failures from the selected blocks. `summary.json` reports the decoder and coverage per block, with resumed results included in the decoded and raw totals. Exit code 2 means some content was missing, unreadable, or retained raw because its decoder failed.
 
-JsonData `.json` files are MemoryPack binaries, not JSON text. `vfs-extract` writes them byte for byte; their schemas come from the client's IL2CPP metadata, which `il2cpp-dump` reads (next section), and `memorypack-decode` turns them into JSON.
+The Windows 1.7.2 JsonData block contains 39,195 MemoryPack files, 3,932 text JSON files, and 80 StringPool files. `vfs-extract` preserves their bytes. `memorypack-decode` converts the binary records using the client's IL2CPP metadata and leaves the text JSON in the VFS output.
 
 ## Managed code (IL2CPP) and MemoryPack data
 
@@ -93,7 +93,7 @@ JsonData `.json` files are MemoryPack binaries, not JSON text. `vfs-extract` wri
 | `cs/`, `isil/` | With `--outputs all` (or `cs`, `isil`): diffable C# and per-type ISIL. ISIL takes much longer. |
 | `dump-manifest.json` | Input hashes, Cpp2IL commit, counts, CodeRegistration/MetadataRegistration, timings. |
 
-Endfield 1.7.2 uses a reordered 92-byte v29 type definition record; Cpp2IL detects it from the image table. The Android build wraps `global-metadata.dat` (header words 2..67 XOR `0x66666666`, bytes 4096..20479 of every 64 KiB block XOR `0x66`); `il2cpp-dump` unwraps it in memory. On the 1.7.2 Android capture the unwrapped metadata loads with the same layout, but the ARM64 `libil2cpp.so` does not initialize yet: Cpp2IL finds CodeRegistration `0x1BCBC5E0` and MetadataRegistration `0x1C5E15C8`, then reading the registration arrays runs past the end of the file. Use the Windows build for the managed dump.
+Endfield 1.7.2 uses a reordered 92-byte v29 type definition record; Cpp2IL detects it from the image table. The Android build wraps `global-metadata.dat` (header words 2..67 XOR `0x66666666`, bytes 4096..20479 of every 64 KiB block XOR `0x66`); `il2cpp-dump` unwraps it in memory. On the 1.7.2 Android capture the metadata loads and Cpp2IL locates both registration tables. Native initialization then fails when Cpp2IL reads the generic adjustor-thunk array using indices from its interpretation of the generic method records. Some of those indices exceed the entire remaining ELF file. Use the Windows build for the managed dump until the ARM64 records are understood.
 
 On the 1.7.2 install (GameAssembly SHA-256 `c4bc24d4…`), the default dump takes about 50 s and 3 GB of memory. It reads 62,019 types, 482,012 methods and 333,657 fields from 168 assemblies, finds CodeRegistration `0x18c6a0b90` and MetadataRegistration `0x18c6a0f20`, and matches the corpus: all 451,271 method addresses the corpus resolves, plus 30,741 shared generic bodies the corpus leaves at 0; all field offsets except 21 static `<PrivateImplementationDetails>` data fields. The schema has 5,134 mirrors and 855 unions with 7,522 tags, identical to `databases/memorypack.sqlite` (one tag inferred by elimination, as in the corpus). `memorypack-decode` decodes all 39,195 binary JsonData files exactly, and every output equals the corpus `DataDecoded` JSON. The JsonLip blocks are MemoryPack too (`LipSyncRawDataCriware`); pass the JsonData StringPool with `--string-pool`. All 22,782 English lip-sync files decode exactly.
 
@@ -113,9 +113,9 @@ The **Endfield** menu holds the same tools. Each asks for the game folder once p
 & $cli decompile-game '<GameDir>' -o (Join-Path $work 'decompiled')
 ```
 
-The command runs `il2cpp-dump`, extracts non-bundle VFS files, decodes JsonData and JsonLip, builds CAB maps, and exports bundle chunks to `assets/<block>/<block-hash>/<chunk>/`. `decompile-report.json` shows coverage. `failures.jsonl` lists unresolved failures, which cause exit code 2 and can be retried by rerunning the same command.
+The command runs `il2cpp-dump`, extracts non-bundle VFS files, decodes JsonData and JsonLip, builds CAB maps, and exports bundle chunks to `assets/<block>/<block-hash>/<chunk>/`. Bundle exports use the CAB maps and the managed dummy assemblies when present. Each successful chunk has `_export-manifest.jsonl`, which maps exported files to source Unity objects. `decompile-report.json` shows coverage. Unresolved failures, including omitted model parts, appear in `failures.jsonl` and cause exit code 2.
 
-Resume state in `_decompile/` is tied to the game binaries, VFS metadata, tool build and MD5 policy. Use a fresh output directory for a legacy run or when any of these inputs changes. `--steps` selects stages and `--max-chunks N` limits the number of bundle chunks attempted per run. A full export takes many hours and more free disk than the install itself (70 GB for 1.7.2). [Endfield coverage audit](ENDFIELD-AUDIT.md)
+Resume state in `_decompile/` is tied to the game binaries, VFS metadata, tool build, ffmpeg binary, and MD5 policy. Use a fresh output directory for a legacy run or when any of these inputs changes. `--steps` selects stages and `--max-chunks N` limits the number of bundle chunks attempted per run. Inspect `assets.chunksExported` and `assets.chunksTotal` in the report before treating a sampled run as complete. Keep staging outside the game installation. Full export can take many hours and converted assets can be much larger than the source blocks. [Endfield coverage audit](ENDFIELD-AUDIT.md)
 
 ### Exporting one chunk at a time
 
@@ -168,7 +168,7 @@ For VFS 29026241, logical resource release `12026241-3`, the corpus pipeline rec
 
 Ranked by the number of files or users affected. See [ENDFIELD-AUDIT.md](ENDFIELD-AUDIT.md) for the per-type matrix.
 
-1. `decompile-game` has run its `il2cpp` and `memorypack` steps and the InitBundle CAB map on the 1.7.2 install; the Bundle CAB map, the full bundle export and the report have not yet run to completion on the whole game.
+1. On Windows 1.7.2, all three CAB maps built and the MD5 catalogue audit covered 538,488 files in 1,247 chunks. The InitBundle export and a model sample with cross-chunk dependencies passed. Conversion of every bundle chunk remains unverified.
 2. Terrain (`TRET`, 63,692 files), Streaming and DynamicStreaming (64,535 files) and IV (302 files) are extracted byte for byte; their formats are not decoded.
 3. The GUI does not split Wwise AKPK packages or play audio and video; the CLI splits AKPK and converts USM to MP4.
 4. The code browser shows C# and ISIL only from a dump made with those outputs; it does not decompile single methods on demand.

@@ -10,6 +10,7 @@ using System.Text;
 using AnimeStudio.Endfield;
 using AnimeStudio.Il2Cpp;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace AnimeStudio.CLI
 {
@@ -73,7 +74,10 @@ namespace AnimeStudio.CLI
                             throw new ArgumentException($"Unknown step '{unknown}'; steps are {string.Join(", ", Steps)}.");
                         break;
                     case "--max-chunks":
-                        maxChunks = int.Parse(Next(args, ref i), System.Globalization.CultureInfo.InvariantCulture);
+                        if (!int.TryParse(Next(args, ref i), System.Globalization.NumberStyles.None,
+                            System.Globalization.CultureInfo.InvariantCulture, out var limit) || limit <= 0)
+                            throw new ArgumentException("--max-chunks must be a positive integer.");
+                        maxChunks = limit;
                         break;
                     case "--verify-md5":
                         verify = true;
@@ -92,6 +96,9 @@ namespace AnimeStudio.CLI
 
             game = Path.GetFullPath(game);
             output = Path.GetFullPath(output);
+            var outputFromGame = Path.GetRelativePath(game, output);
+            if (outputFromGame != ".." && !outputFromGame.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(outputFromGame))
+                throw new ArgumentException("Choose an output folder outside the game installation.");
             var roots = FindVfsRoots(game) ?? throw new FileNotFoundException($"No Endfield_Data/Persistent/VFS or StreamingAssets/VFS under {game}.");
             var loader = new EndfieldVfsLoader(roots.Primary, roots.Fallback);
             var catalog = loader.DiscoverCatalog();
@@ -224,10 +231,10 @@ namespace AnimeStudio.CLI
                     {
                         var target = Path.Combine(mapsDir, name + ".bin");
                         File.Delete(target);
-                        var exit = RunChild(new[] { dir, Path.Combine(stateDir, "cabmap-scratch"), "--game", "ArknightsEndfield", "--map_op", "CABMap", "--map_name", name, "--cab_map_dir", mapsDir,
+                        var child = RunChild(new[] { dir, Path.Combine(stateDir, "cabmap-scratch"), "--game", "ArknightsEndfield", "--map_op", "CABMap", "--map_name", name, "--cab_map_dir", mapsDir,
                             "--strict_export", "--silent" }, $"[cabmaps] {name}");
-                        if (exit != 0 || !File.Exists(target))
-                            Fail("cabmaps", name, $"No complete CAB map was produced (exit code {exit}).");
+                        if (!child.Complete || !File.Exists(target))
+                            Fail("cabmaps", name, $"No complete CAB map was produced. {child.Diagnostic}");
                     }
                 });
 
@@ -235,9 +242,10 @@ namespace AnimeStudio.CLI
             if (Should("assets"))
                 RunStep("assets", () =>
                 {
-                    if (state.Failures.Any(f => f.Step == "cabmaps"))
+                    if (mapPaths.Count > 0 && (!state.Done.ContainsKey("cabmaps") ||
+                        mapPaths.Any(path => !File.Exists(path) || new FileInfo(path).Length == 0)))
                     {
-                        Fail("assets", "prerequisites", "Resolve CAB map errors before exporting bundles.");
+                        Fail("assets", "prerequisites", "Build the CAB maps successfully before exporting bundles.");
                         return;
                     }
                     state.Failures.RemoveAll(f => f.Step == "assets" && f.Item is "step" or "prerequisites");
@@ -268,7 +276,11 @@ namespace AnimeStudio.CLI
                                 loader.VerifyChunkContentMd5AtPath(chunkPath, chunk);
                             DeleteChunkStaging(stateDir, staging);
                             Directory.CreateDirectory(staging);
-                            var childArgs = new List<string> { chunkPath, staging, "--game", "ArknightsEndfield", "--export_type", "Convert", "--strict_export", "--silent" };
+                            var manifest = Path.Combine(staging, "_export-manifest.jsonl");
+                            var childArgs = new List<string> { chunkPath, staging, "--game", "ArknightsEndfield", "--export_type", "Convert", "--strict_export", "--silent", "--export_manifest_jsonl", manifest };
+                            var dummyDlls = Path.Combine(il2cppDir, "DummyDll");
+                            if (state.Done.ContainsKey("il2cpp") && Directory.Exists(dummyDlls))
+                                childArgs.AddRange(new[] { "--dummy_dlls", dummyDlls });
                             if (maps.Count > 0)
                             {
                                 childArgs.AddRange(new[] { "--map_op", "CABMap,Load", "--map_name", Path.GetFileNameWithoutExtension(maps[0]), "--cab_map_dir", mapsDir });
@@ -278,15 +290,16 @@ namespace AnimeStudio.CLI
                                     childArgs.AddRange(maps.Skip(1));
                                 }
                             }
-                            var exit = RunChild(childArgs, $"[assets] {entry.CanonicalInfo!.BlockType} {chunk.FileName} ({done + 1}/{chunks.Count})");
-                            if (exit != 0)
+                            var child = RunChild(childArgs, $"[assets] {entry.CanonicalInfo!.BlockType} {chunk.FileName} ({done + 1}/{chunks.Count})");
+                            var exportIssue = child.Complete ? ReadBundleExportIssue(manifest) : child.Diagnostic;
+                            if (exportIssue != null)
                             {
-                                Fail("assets", key, $"Bundle export exited with code {exit}.");
+                                Fail("assets", key, $"Bundle export did not complete. {exportIssue}");
                                 Save();
                                 continue;
                             }
                             var files = Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories)
-                                .Select(f => Path.GetRelativePath(staging, f)).ToArray();
+                                .Select(f => new ChunkOutput(Path.GetRelativePath(staging, f), new FileInfo(f).Length)).ToArray();
                             File.WriteAllText(Path.Combine(staging, ".done"), JsonConvert.SerializeObject(files));
                             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                             if (Directory.Exists(target))
@@ -372,9 +385,10 @@ namespace AnimeStudio.CLI
 
         private static string InputIdentity(string game, (string Primary, string? Fallback) roots, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, Il2CppInputs? inputs, bool verify)
         {
-            var rows = new List<string?> { "endfield-decompile-v2", game, roots.Primary, roots.Fallback, verify.ToString() };
+            var rows = new List<string?> { "endfield-decompile-v3", game, roots.Primary, roots.Fallback, verify.ToString() };
             foreach (var assembly in new[] { typeof(EndfieldDecompileGame).Assembly, typeof(EndfieldVfsLoader).Assembly,
-                         typeof(ManagedDumper).Assembly, typeof(Cpp2IL.Core.Exceptions.LibCpp2ILInitializationException).Assembly })
+                         typeof(ModelConverter).Assembly, typeof(ManagedDumper).Assembly,
+                         typeof(Cpp2IL.Core.Exceptions.LibCpp2ILInitializationException).Assembly })
                 rows.Add(assembly.ManifestModule.ModuleVersionId.ToString());
             void AddFile(string? path)
             {
@@ -391,6 +405,7 @@ namespace AnimeStudio.CLI
             AddFile(inputs?.MetadataPath);
             AddFile(inputs?.GameDataPath is { } data ? Path.Combine(data, "globalgamemanagers") : null);
             AddFile(inputs?.UnityPlayerPath);
+            AddFile(EndfieldUsmConverter.ResolveFfmpeg());
             foreach (var entry in catalog.OrderBy(e => e.HashDirectory, StringComparer.OrdinalIgnoreCase))
             {
                 rows.Add(entry.HashDirectory);
@@ -403,6 +418,20 @@ namespace AnimeStudio.CLI
         private static string ChunkTarget(string assets, EndfieldVfsCatalogEntry entry, EndfieldVfsChunkInfo chunk) =>
             Path.Combine(assets, entry.CanonicalInfo!.BlockType.ToString(), entry.HashDirectory, Path.GetFileNameWithoutExtension(chunk.FileName));
 
+        private sealed record ChunkOutput(string Path, long Length);
+
+        internal static string? ReadBundleExportIssue(string manifest)
+        {
+            var line = File.Exists(manifest) ? File.ReadLines(manifest).LastOrDefault() : null;
+            if (line == null)
+                return "The export manifest is missing or empty.";
+            var summary = JObject.Parse(line);
+            if ((string?)summary["kind"] != "summary" || (bool?)summary["complete"] != true || summary["excludedCount"] == null)
+                return "The export manifest does not have a completion summary.";
+            var excluded = (long)summary["excludedCount"]!;
+            return excluded == 0 ? null : $"The exporter excluded {excluded} asset(s) that could not be decoded exactly.";
+        }
+
         private static bool ChunkComplete(string path)
         {
             var marker = Path.Combine(path, ".done");
@@ -410,8 +439,12 @@ namespace AnimeStudio.CLI
                 return false;
             try
             {
-                var files = JsonConvert.DeserializeObject<string[]>(File.ReadAllText(marker));
-                return files != null && files.All(f => File.Exists(EndfieldDumpProcessors.ResolveContainedPath(path, f)));
+                var files = JsonConvert.DeserializeObject<ChunkOutput[]>(File.ReadAllText(marker));
+                return files != null && files.All(f =>
+                {
+                    var file = new FileInfo(EndfieldDumpProcessors.ResolveContainedPath(path, f.Path, rejectReparsePoints: true));
+                    return file.Exists && file.Length == f.Length;
+                });
             }
             catch (Exception e) when (IsStepFailure(e) || e is ArgumentException)
             {
@@ -434,10 +467,11 @@ namespace AnimeStudio.CLI
                 foreach (var line in File.ReadLines(results))
                 {
                     var file = JsonConvert.DeserializeObject<MemoryPackFileResult>(line);
-                    if (file == null || !file.Exact)
+                    if (file == null || !file.Exact || file.OutputLength is not > 0)
                         return false;
                     var relative = file.Path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? file.Path : file.Path + ".json";
-                    if (!File.Exists(EndfieldDumpProcessors.ResolveContainedPath(path, relative)))
+                    var output = new FileInfo(EndfieldDumpProcessors.ResolveContainedPath(path, relative, rejectReparsePoints: true));
+                    if (!output.Exists || output.Length != file.OutputLength)
                         return false;
                     seen++;
                 }
@@ -491,7 +525,13 @@ namespace AnimeStudio.CLI
             }
         }
 
-        private static int RunChild(IEnumerable<string> args, string label)
+        private sealed record ChildResult(int ExitCode, string? Issue)
+        {
+            public bool Complete => ExitCode == 0 && Issue == null;
+            public string Diagnostic => Issue ?? $"Child process exited with code {ExitCode}.";
+        }
+
+        private static ChildResult RunChild(IEnumerable<string> args, string label)
         {
             Console.WriteLine(label);
             var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate the CLI executable for child exports.");
@@ -501,12 +541,25 @@ namespace AnimeStudio.CLI
             foreach (var a in args)
                 info.ArgumentList.Add(a);
             using var process = Process.Start(info) ?? throw new InvalidOperationException($"Could not start {exe}.");
-            process.OutputDataReceived += (_, e) => { if (e.Data != null && (e.Data.Contains("[Error]") || e.Data.Contains("Finished exporting"))) Console.WriteLine("    " + e.Data); };
+            string? issue = null;
+            process.OutputDataReceived += (_, e) =>
+            {
+                if (e.Data == null)
+                    return;
+                var line = e.Data.TrimStart();
+                if (line.StartsWith("[Error]", StringComparison.Ordinal) || line.StartsWith("[Warning] Model part omitted:", StringComparison.Ordinal))
+                {
+                    issue ??= line;
+                    Console.WriteLine("    " + line);
+                }
+                else if (line.Contains("Finished exporting", StringComparison.Ordinal))
+                    Console.WriteLine("    " + line);
+            };
             process.ErrorDataReceived += (_, e) => { if (!string.IsNullOrEmpty(e.Data)) Console.WriteLine("    " + e.Data); };
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             process.WaitForExit();
-            return process.ExitCode;
+            return new ChildResult(process.ExitCode, issue);
         }
 
         /// <summary>Per block and per asset type: how many files exist, were decoded, kept raw or failed.</summary>

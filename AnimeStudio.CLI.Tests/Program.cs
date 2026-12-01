@@ -1364,10 +1364,26 @@ static class Program
             AssertEqual(1, Block(second, "Terrain").Resumed, "completed raw file is resumed");
             AssertEqual(1, Block(second, "Lua").Resumed, "completed decoded file is resumed");
             AssertEqual(1, Block(second, "JsonData").Missing, "missing file is retried, not resumed");
+            var failureLines = File.ReadAllLines(Path.Combine(output, EndfieldVfsExtract.StateDirectoryName, "failures.jsonl"));
+            AssertEqual(2, failureLines.Length, "only current missing and decoder failures appear after retry");
 
-            File.Delete(Path.Combine(output, "Terrain", "Data", "Terrain", "t.bin"));
+            var raw = Path.Combine(output, "Terrain", "Data", "Terrain", "t.bin");
+            File.WriteAllBytes(raw, [0x10]);
+            File.AppendAllText(Path.Combine(output, EndfieldVfsExtract.StateDirectoryName, "ledger.jsonl"), "{\"key\":");
             var third = EndfieldVfsExtract.Extract(options, TextWriter.Null);
-            AssertEqual(1, Block(third, "Terrain").Raw, "file whose output was deleted is extracted again");
+            AssertEqual(0, Block(third, "Terrain").Resumed, "truncated payload is extracted again");
+            AssertBytesEqual([0x10, 0x20], File.ReadAllBytes(raw), "repaired raw payload");
+            var fourth = EndfieldVfsExtract.Extract(options, TextWriter.Null);
+            AssertEqual(1, Block(fourth, "Terrain").Resumed, "ledger remains appendable after a torn row");
+            AssertEqual(1, Block(fourth, "Terrain").Raw, "resumed output still counts toward raw coverage");
+
+            AssertEqual(2, EndfieldVfsExtract.Run(["vfs-extract", "-s", root, "-o", output, "--verify-md5"]),
+                "missing and decoder fallback files cause a nonzero standalone exit");
+            options.KeepContainers = true;
+            AssertThrowsWithMessage<InvalidDataException>(() => EndfieldVfsExtract.Extract(options, TextWriter.Null), "different extraction",
+                "a changed keep-containers policy requires a fresh output");
+            AssertThrowsWithMessage<InvalidDataException>(() => EndfieldVfsExtract.Run(["vfs-extract", "-s", root, "--block-hash", "DEADBEEF"]),
+                "block directories are missing", "an absent requested VFS block cannot produce a successful empty result");
         }
         finally
         {
@@ -1409,6 +1425,22 @@ static class Program
                 "unreadable block prevents a successful run");
             if (!File.ReadAllText(Path.Combine(unreadable, "decompile-report.json")).Contains("DEADBEEF", StringComparison.Ordinal))
                 throw new InvalidOperationException("Unreadable block disappeared from the report.");
+
+            WriteAuditBlock(streaming, EndfieldVfsBlockType.InitialBundle, "Data/first.ab", [1]);
+            var withoutMaps = Path.Combine(root, "without-maps");
+            AssertEqual(2, EndfieldDecompileGame.Run(["decompile-game", install, "-o", withoutMaps, "--steps", "assets,report"]),
+                "asset extraction requires a complete CAB map stage");
+            if (!File.ReadAllText(Path.Combine(withoutMaps, "failures.jsonl")).Contains("Build the CAB maps", StringComparison.Ordinal))
+                throw new InvalidOperationException("Missing CAB map prerequisite was not reported.");
+            AssertThrowsWithMessage<ArgumentException>(() => EndfieldDecompileGame.Run(["decompile-game", install, "-o", Path.Combine(install, "unsafe"), "--steps", "report"]),
+                "outside the game", "full extraction refuses to write inside the installation");
+
+            var manifest = Path.Combine(root, "exports.jsonl");
+            File.WriteAllText(manifest, "{\"kind\":\"summary\",\"complete\":true,\"excludedCount\":3}\n");
+            if (EndfieldDecompileGame.ReadBundleExportIssue(manifest)?.Contains("excluded 3", StringComparison.Ordinal) != true)
+                throw new InvalidOperationException("An exact-only exclusion was counted as a complete bundle.");
+            File.WriteAllText(manifest, "{\"kind\":\"summary\",\"complete\":true,\"excludedCount\":0}\n");
+            AssertEqual<string?>(null, EndfieldDecompileGame.ReadBundleExportIssue(manifest), "complete bundle manifest is accepted");
         }
         finally
         {

@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -71,7 +72,7 @@ namespace AnimeStudio.CLI
         {
             var options = Parse(args);
             var summary = Extract(options, Console.Out);
-            var failed = summary.Sum(block => block.Failed + (block.BlockError == null ? 0 : 1));
+            var failed = summary.Sum(block => block.Failed + block.Missing + block.DecodeFailures + (block.BlockError == null ? 0 : 1));
             return failed == 0 ? 0 : 2;
         }
 
@@ -151,22 +152,28 @@ namespace AnimeStudio.CLI
         {
             var output = Path.GetFullPath(options.Output);
             var stateDirectory = Path.Combine(output, StateDirectoryName);
-            Directory.CreateDirectory(stateDirectory);
-            var ledgerPath = Path.Combine(stateDirectory, LedgerName);
-            var completed = LoadLedger(ledgerPath);
-
             var loader = new EndfieldVfsLoader(options.Primary, options.Fallback);
             var catalog = loader.DiscoverCatalog();
+            var selected = catalog.Where(entry => options.BlockHashes.Count == 0 || options.BlockHashes.Contains(entry.HashDirectory)).ToList();
+            var absent = options.BlockHashes.Except(selected.Select(entry => entry.HashDirectory), StringComparer.OrdinalIgnoreCase).ToArray();
+            if (absent.Length > 0)
+                throw new InvalidDataException($"Requested VFS block directories are missing: {string.Join(", ", absent)}.");
+            if (selected.Count == 0)
+                throw new InvalidDataException("No VFS blocks were found in the input directories.");
+
+            Directory.CreateDirectory(stateDirectory);
+            using var runLock = new FileStream(Path.Combine(stateDirectory, "run.lock"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+            var ledgerPath = Path.Combine(stateDirectory, LedgerName);
+            BindLedger(Path.Combine(stateDirectory, "input-identity.txt"), ledgerPath, loader, catalog, options);
+            var completed = LoadLedger(ledgerPath, output);
             var coverage = new List<BlockCoverage>();
             var writeLock = new object();
-            using var ledger = new StreamWriter(new FileStream(ledgerPath, FileMode.Append, FileAccess.Write, FileShare.Read), new UTF8Encoding(false));
-            using var failures = new StreamWriter(new FileStream(Path.Combine(stateDirectory, FailuresName), FileMode.Append, FileAccess.Write, FileShare.Read), new UTF8Encoding(false));
+            var failuresPath = Path.Combine(stateDirectory, FailuresName);
+            using var ledger = OpenLedger(ledgerPath);
+            using var failures = new StreamWriter(failuresPath + ".partial", false, new UTF8Encoding(false));
 
-            foreach (var entry in catalog)
+            foreach (var entry in selected)
             {
-                if (options.BlockHashes.Count > 0 && !options.BlockHashes.Contains(entry.HashDirectory))
-                    continue;
-
                 var info = entry.CanonicalInfo;
                 var typeValue = info?.BlockTypeValue ?? (byte)0;
                 var block = new BlockCoverage
@@ -213,9 +220,14 @@ namespace AnimeStudio.CLI
                         {
                             Interlocked.Increment(ref block.Files);
                             var key = $"{entry.HashDirectory}/{file.FileName}";
-                            if (completed.TryGetValue(key, out var done) && done.All(File.Exists))
+                            if (completed.TryGetValue(key, out var done) && done.Outputs.All(IsComplete))
                             {
                                 Interlocked.Increment(ref block.Resumed);
+                                if (done.Decoded)
+                                    Interlocked.Increment(ref block.Decoded);
+                                else
+                                    Interlocked.Increment(ref block.Raw);
+                                block.Formats.AddOrUpdate(done.Format, 1, (_, n) => n + 1);
                                 return;
                             }
 
@@ -231,15 +243,20 @@ namespace AnimeStudio.CLI
                                 Interlocked.Increment(ref block.Missing);
                                 row["status"] = "missing";
                                 row["error"] = chunkError;
+                                WriteJson(failures, writeLock, row);
                                 WriteJson(ledger, writeLock, row);
                                 return;
                             }
 
-                            var result = ExtractOne(loader, chunkPath, chunk, file, typeValue, block.Decoder, blockOutput, options);
+                            var fileDecoder = block.Decoder == "compress-data" &&
+                                !Path.GetFileName(file.FileName).Equals("CompressData.bin", StringComparison.OrdinalIgnoreCase)
+                                ? "raw" : block.Decoder;
+                            var result = ExtractOne(loader, chunkPath, chunk, file, fileDecoder, blockOutput, options);
                             block.Formats.AddOrUpdate(result.Format, 1, (_, n) => n + 1);
                             row["status"] = result.Status.ToString().ToLowerInvariant();
                             row["format"] = result.Format;
                             row["outputs"] = new JArray(result.Outputs.Select(path => Path.GetRelativePath(output, path).Replace('\\', '/')));
+                            row["outputLengths"] = new JArray(result.Outputs.Select(path => new FileInfo(path).Length));
                             if (result.Error != null)
                                 row["error"] = result.Error;
                             switch (result.Status)
@@ -266,6 +283,8 @@ namespace AnimeStudio.CLI
                 log.WriteLine($"  decoded={block.Decoded} raw={block.Raw} failed={block.Failed} missing={block.Missing} resumed={block.Resumed}");
             }
 
+            failures.Close();
+            File.Move(failuresPath + ".partial", failuresPath, overwrite: true);
             WriteSummary(Path.Combine(stateDirectory, SummaryName), options, coverage);
             log.WriteLine($"Done: {coverage.Count} blocks; summary -> {Path.Combine(stateDirectory, SummaryName)}");
             return coverage;
@@ -278,7 +297,6 @@ namespace AnimeStudio.CLI
             string chunkPath,
             EndfieldVfsChunkInfo chunk,
             EndfieldVfsFileInfo file,
-            byte typeValue,
             string decoder,
             string blockOutput,
             Options options)
@@ -364,15 +382,7 @@ namespace AnimeStudio.CLI
                     outputs.AddRange(UnpackAkpk(data, EndfieldDumpProcessors.ResolveContainedPath(blockOutput, fileName + ".unpacked")));
                     break;
                 case "compress-data":
-                    if (Path.GetFileName(fileName).Equals("CompressData.bin", StringComparison.OrdinalIgnoreCase))
-                    {
-                        outputs.AddRange(WriteCompressData(data, EndfieldDumpProcessors.ResolveContainedPath(blockOutput, fileName + ".records")));
-                    }
-                    else
-                    {
-                        // Other ExtendData files are not CompressData containers; keep them byte-exact.
-                        keepContainers = true;
-                    }
+                    outputs.AddRange(WriteCompressData(data, EndfieldDumpProcessors.ResolveContainedPath(blockOutput, fileName + ".records")));
                     break;
                 default:
                     throw new InvalidOperationException($"unknown decoder {decoder}");
@@ -485,12 +495,70 @@ namespace AnimeStudio.CLI
         private static string SafeBlockDirectory(BlockCoverage block) =>
             block.KnownBlockType ? block.BlockType : $"Unknown_{block.BlockTypeValue}_{block.HashDirectory}";
 
-        private static Dictionary<string, string[]> LoadLedger(string ledgerPath)
+        private static void BindLedger(string path, string ledger, EndfieldVfsLoader loader,
+            IReadOnlyList<EndfieldVfsCatalogEntry> catalog, Options options)
         {
-            var completed = new Dictionary<string, string[]>(StringComparer.Ordinal);
+            var inputs = new List<string>
+            {
+                "vfs-extract-v2", loader.StreamingAssetsPath, loader.FallbackAssetsPath,
+                typeof(EndfieldVfsExtract).Assembly.ManifestModule.ModuleVersionId.ToString(),
+                typeof(EndfieldVfsLoader).Assembly.ManifestModule.ModuleVersionId.ToString(),
+                options.VerifyMd5.ToString(), options.KeepContainers.ToString(),
+                EndfieldUsmConverter.ResolveFfmpeg(),
+            };
+            foreach (var entry in catalog.OrderBy(e => e.HashDirectory, StringComparer.OrdinalIgnoreCase))
+            {
+                inputs.Add(entry.HashDirectory);
+                foreach (var metadata in new[] { entry.PrimaryMetadataPath, entry.FallbackMetadataPath })
+                {
+                    inputs.Add(metadata);
+                    if (metadata != null && File.Exists(metadata))
+                    {
+                        using var file = File.OpenRead(metadata);
+                        inputs.Add(Convert.ToHexString(SHA256.HashData(file)));
+                    }
+                }
+            }
+            var identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(inputs))));
+            if (File.Exists(path))
+            {
+                if (File.ReadAllText(path) == identity)
+                    return;
+            }
+            else if (!File.Exists(ledger))
+            {
+                WriteAllBytesAtomic(path, Encoding.UTF8.GetBytes(identity));
+                return;
+            }
+            throw new InvalidDataException("This VFS output contains a legacy or different extraction. Choose a fresh output folder.");
+        }
+
+        private static StreamWriter OpenLedger(string path)
+        {
+            var file = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+            if (file.Length > 0)
+            {
+                file.Position = file.Length - 1;
+                if (file.ReadByte() != '\n')
+                    file.WriteByte((byte)'\n');
+            }
+            return new StreamWriter(file, new UTF8Encoding(false));
+        }
+
+        private sealed record OutputFile(string Path, long Length);
+        private sealed record LedgerFile(bool Decoded, string Format, OutputFile[] Outputs);
+
+        private static bool IsComplete(OutputFile output)
+        {
+            var file = new FileInfo(output.Path);
+            return file.Exists && file.Length == output.Length;
+        }
+
+        private static Dictionary<string, LedgerFile> LoadLedger(string ledgerPath, string root)
+        {
+            var completed = new Dictionary<string, LedgerFile>(StringComparer.Ordinal);
             if (!File.Exists(ledgerPath))
                 return completed;
-            var root = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(ledgerPath)));
             foreach (var line in File.ReadLines(ledgerPath))
             {
                 if (string.IsNullOrWhiteSpace(line))
@@ -509,10 +577,21 @@ namespace AnimeStudio.CLI
                 var status = (string)row["status"];
                 if (key == null)
                     continue;
-                if ((status == "decoded" || status == "raw") && row["error"] == null && row["outputs"] is JArray outputs && outputs.Count > 0)
-                    completed[key] = outputs.Select(o => Path.Combine(root, (string)o)).ToArray();
-                else
-                    completed.Remove(key);
+                completed.Remove(key);
+                if ((status == "decoded" || status == "raw") && row["error"] == null && row["outputs"] is JArray outputs &&
+                    row["outputLengths"] is JArray sizes && outputs.Count > 0 && outputs.Count == sizes.Count)
+                {
+                    try
+                    {
+                        var outputFiles = outputs.Zip(sizes, (o, s) => new OutputFile(
+                            EndfieldDumpProcessors.ResolveContainedPath(root, (string)o, rejectReparsePoints: true), (long)s)).ToArray();
+                        completed[key] = new LedgerFile(status == "decoded", (string)row["format"] ?? "unknown", outputFiles);
+                    }
+                    catch (Exception e) when (e is EndfieldVfsException or ArgumentException or FormatException or OverflowException)
+                    {
+                        // Re-extract an entry whose output information is unusable.
+                    }
+                }
             }
             return completed;
         }
@@ -548,7 +627,7 @@ namespace AnimeStudio.CLI
             var summary = new JObject
             {
                 ["format"] = "animestudio-endfield-vfs-extract",
-                ["schemaVersion"] = 1,
+                ["schemaVersion"] = 2,
                 ["primaryAssets"] = options.Primary,
                 ["fallbackAssets"] = options.Fallback,
                 ["blockCount"] = coverage.Count,

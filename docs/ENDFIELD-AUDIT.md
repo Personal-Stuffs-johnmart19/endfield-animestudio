@@ -8,11 +8,11 @@ Columns: **Open** = AnimeStudio reads and lists it; **Preview** = shows its deco
 
 | Block (hash dir) | Files | Content | CLI | GUI | Status |
 | --- | ---: | --- | --- | --- | --- |
-| Bundle (`7064D8E2`) | 271,397 | Unity asset bundles (`.ab`) in 1,247 `.chk` chunks, 49 GB | Export per chunk with CAB maps (`--map_op CABMap,Load`); `decompile-game` exports all chunks | Open chunk in asset list; all Unity previews (texture, mesh, animation YAML, shader, font, text, MonoBehaviour fields) | Done |
-| JsonLip Korean/English/Japanese/Chinese | 91,129 | MemoryPack `LipSyncRawDataCriware` (lip-sync curves) | `memorypack-decode` (22,782 English files: all exact) | Decoded JSON preview and export | Done (new) |
+| Bundle (`7064D8E2`) | 271,397 | Unity asset bundles (`.ab`) in 50 `.chk` chunks, 49 GB | Export per chunk with CAB maps (`--map_op CABMap,Load`); `decompile-game` exports all chunks | Open chunk in asset list; Unity previews (texture, mesh, animation YAML, shader, font, text, MonoBehaviour fields) | All maps built; full conversion unverified |
+| JsonLip Korean/English/Japanese/Chinese | 91,129 | MemoryPack `LipSyncRawDataCriware` (lip-sync curves) | `memorypack-decode` verified all 91,129 records across four languages | Decoded JSON preview and export | Done |
 | Terrain (`F84BF5E6`) | 63,692 | Custom `TRET` terrain tiles and layers | Raw | Hex preview, raw export | Gap: format not decoded |
 | Streaming (`C3442D43`) | 61,481 | FlatBuffers-style streaming chunk data | Raw | Hex preview, raw export | Gap: schema not mapped |
-| JsonData (`775A31D1`) | 43,207 | 39,195 MemoryPack binaries, 3,932 text JSON, 79 string pool blocks | `memorypack-decode`: 39,195 of 39,195 exact, equal to the corpus | Decoded JSON preview and export (needs the Cpp2IL dump) | Done (new) |
+| JsonData (`775A31D1`) | 43,207 | 39,195 MemoryPack binaries, 3,932 text JSON, 79 string pool blocks and their index | `memorypack-decode`: 39,195 of 39,195 exact, equal to the corpus | Decoded JSON preview and export (needs the Cpp2IL dump) | Done |
 | DynamicStreaming (`23D53F5D`) | 3,054 | FlatBuffers-style scene streaming | Raw | Hex preview, raw export | Gap |
 | Lua (`19E3AE45`) | 1,567 | XXTEA Lua sources and 2 Markdown files | Decrypted source | Source preview and export | Done |
 | InitBundle (`0CE8FA57`) | 1,082 | Unity bundles of the first-run set | As Bundle | As Bundle (verified: 5,642 assets listed, 3,752 MonoBehaviours with fields) | Done |

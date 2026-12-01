@@ -216,6 +216,23 @@ internal static class Il2CppTests
 
         var failed = decoder.DecodeFile("Items/b.json", "Items", ItemBytes(truncated: true));
         Assert(!failed.Exact && failed.Error != null && failed.Value == null, "a truncated file is reported, not written");
+
+        var directory = Directory.CreateTempSubdirectory("animestudio-memorypack-tree-");
+        try
+        {
+            var input = Directory.CreateDirectory(Path.Combine(directory.FullName, "input", "Items"));
+            File.WriteAllBytes(Path.Combine(input.FullName, "a.json"), item);
+            var output = Path.Combine(directory.FullName, "output");
+            var summary = decoder.DecodeTree(input.Parent!.FullName, output);
+            Assert(summary.Decoded == 1 && summary.Failed == 0, "tree decoding succeeded");
+            using var row = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "decode-results.jsonl")));
+            Assert(row.RootElement.GetProperty("OutputLength").GetInt64() == new FileInfo(Path.Combine(output, "Items", "a.json")).Length,
+                "successful decode records the published output size");
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     private static void TestDumpOutputParsing()
