@@ -22,6 +22,8 @@ namespace AnimeStudio.Endfield
         public string? ResourcesLabel { get; set; }
         /// <summary>A base layer read under the game folder (decompile-game --fallback-assets).</summary>
         public string? FallbackAssets { get; set; }
+        /// <summary>Android APK whose player built-in resources the bundle export reads (decompile-game --apk).</summary>
+        public string? Apk { get; set; }
         public string? Tool { get; set; }
         /// <summary>Selected build: server (a launcher channel such as global or cn), platform (pc or android) and game version.</summary>
         public string? Server { get; set; }
@@ -57,6 +59,7 @@ namespace AnimeStudio.Endfield
             Add("--resources-platform", ResourcesPlatform);
             Add("--resources-label", ResourcesLabel);
             Add("--fallback-assets", FallbackAssets);
+            Add("--apk", Apk);
             Add("--server", Server);
             Add("--platform", Platform);
             Add("--game-version", GameVersion);

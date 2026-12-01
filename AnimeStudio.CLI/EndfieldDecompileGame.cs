@@ -65,6 +65,8 @@ namespace AnimeStudio.CLI
                   --resources-label <TEXT>     Version label for the repository, for example 1.7.2.
                   --fallback-assets <DIR>      A base layer (VFS directly inside) under <GAME_FOLDER>, read like StreamingAssets
                                                under Persistent; for example an Android payload's APK VFS under its device files.
+                  --apk <FILE>                 Android: the APK whose player built-in resources (unity default resources,
+                                               unity_builtin_extra) the bundle export reads.
 
             Chunks missing locally (the build being extracted, looked up on the official public CDN):
             {MissingFilesOptions.HelpLines}
@@ -84,7 +86,7 @@ namespace AnimeStudio.CLI
             if (args.Length == 3 && args[1] == "--resume")
                 return Run(EndfieldDecompileTask.Load(args[2]).Arguments(args[2]));
 
-            string? game = null, output = null, resourcesRepo = null, resourcesLabel = null, fallbackAssets = null;
+            string? game = null, output = null, resourcesRepo = null, resourcesLabel = null, fallbackAssets = null, apk = null;
             string? metadataOverride = null;
             var resourcesPlatform = "pc";
             var steps = new HashSet<string>(DefaultSteps, StringComparer.OrdinalIgnoreCase);
@@ -129,6 +131,9 @@ namespace AnimeStudio.CLI
                         break;
                     case "--resources-platform":
                         resourcesPlatform = Next(args, ref i);
+                        break;
+                    case "--apk":
+                        apk = Path.GetFullPath(Next(args, ref i));
                         break;
                     case "--fallback-assets":
                         fallbackAssets = Path.GetFullPath(Next(args, ref i));
@@ -219,6 +224,7 @@ namespace AnimeStudio.CLI
                 ResourcesPlatform = resourcesRepo == null ? null : resourcesPlatform,
                 ResourcesLabel = resourcesLabel,
                 FallbackAssets = fallbackAssets,
+                Apk = apk,
                 Server = online.Server,
                 Platform = online.Platform,
                 GameVersion = online.GameVersion,
@@ -263,6 +269,11 @@ namespace AnimeStudio.CLI
                 state.Failures.Add(new Failure(step, item, error));
                 Console.Error.WriteLine($"[{step}] {item}: {error}");
             }
+
+            // The player's built-in meshes: Resources in the player data, or (Android) inside the APK.
+            var apkBuiltins = apk == null ? Array.Empty<string>() : EndfieldApkPlayerData.Extract(apk, Path.Combine(stateDir, "apk-player-data"), Console.Out);
+            string[] BuiltinResources() => new[] { "unity default resources", "unity_builtin_extra" }
+                .Select(name => Path.Combine(gameData, "Resources", name)).Where(File.Exists).Concat(apkBuiltins).ToArray();
 
             // Persist the binding before writing outputs so an interrupted first step can resume.
             Save();
@@ -462,8 +473,7 @@ namespace AnimeStudio.CLI
                     }
                     state.Failures.RemoveAll(f => f.Step == "assets" && f.Item is "step" or "prerequisites");
                     var maps = mapPaths.Where(File.Exists).ToList();
-                    var builtinResources = new[] { "unity default resources", "unity_builtin_extra" }
-                        .Select(name => Path.Combine(gameData, "Resources", name)).Where(File.Exists).ToArray();
+                    var builtinResources = BuiltinResources();
                     var chunks = bundleBlocks.SelectMany(e => e.CanonicalInfo!.Chunks.Select(c => (Entry: e, Chunk: c))).ToList();
                     var attempts = 0;
                     var done = 0;
@@ -601,8 +611,7 @@ namespace AnimeStudio.CLI
                     }
                     state.Failures.RemoveAll(f => f.Step == "unity" && f.Item is "step" or "prerequisites");
                     var maps = mapPaths.Where(File.Exists).ToList();
-                    var dependencies = new[] { "unity default resources", "unity_builtin_extra" }
-                        .Select(name => Path.Combine(gameData, "Resources", name)).Where(File.Exists).ToArray();
+                    var dependencies = BuiltinResources();
                     var dummyDlls = Path.Combine(il2cppDir, "DummyDll");
                     var markers = Path.Combine(stateDir, "unity-chunks");
                     Directory.CreateDirectory(markers);

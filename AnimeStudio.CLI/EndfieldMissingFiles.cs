@@ -425,6 +425,11 @@ namespace AnimeStudio.CLI
             if (hasBinary && hasMetadata)
                 return null;
             var source = ResolveSource(versionFolder, options);
+            if (!source.HasPackageFiles)
+            {
+                log.WriteLine("[missing] No IL2CPP inputs in the game folder; the launcher distributes only the PC build, so for Android take libil2cpp.so and global-metadata.dat from the APK.");
+                return null;
+            }
             var cache = source.CacheFolder(options.CacheRoot);
             var folder = Path.Combine(cache, MissingFilesResolver.PackageFolderName);
             static bool Ready(string package) => File.Exists(Path.Combine(package, "GameAssembly.dll")) && Directory.Exists(package) &&

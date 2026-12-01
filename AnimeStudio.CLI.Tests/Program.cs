@@ -2229,11 +2229,25 @@ static class Program
 
             TestReleaseComparisonAndMissingMetadata(root);
 
-            var task = new EndfieldDecompileTask { GameFolder = game, Steps = new[] { "vfs" }, Server = "cn", Platform = "android", GameVersion = "1.7.2", OnlineCache = cache, DownloadMissing = true, FallbackAssets = update };
+            // Android: the player's built-in resources are read out of the APK for the bundle export.
+            var apk = Path.Combine(root, "base.apk");
+            using (var zip = System.IO.Compression.ZipFile.Open(apk, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                using (var stream = zip.CreateEntry("assets/bin/Data/unity default resources").Open())
+                    stream.Write(new byte[] { 1, 2, 3 });
+                using (var stream = zip.CreateEntry("assets/bin/Data/Resources/unity_builtin_extra").Open())
+                    stream.Write(new byte[] { 4, 5 });
+                zip.CreateEntry("assets/bin/Data/other");
+            }
+            var builtins = EndfieldApkPlayerData.Extract(apk, Path.Combine(root, "apk-player-data"), TextWriter.Null);
+            AssertEqual("unity default resources,unity_builtin_extra", string.Join(",", builtins.Select(Path.GetFileName)), "the APK's player built-in resources are extracted");
+            AssertBytesEqual(new byte[] { 4, 5 }, File.ReadAllBytes(builtins[1]), "built-in resources are copied byte-exact");
+
+            var task = new EndfieldDecompileTask { GameFolder = game, Steps = new[] { "vfs" }, Server = "cn", Platform = "android", GameVersion = "1.7.2", OnlineCache = cache, DownloadMissing = true, FallbackAssets = update, Apk = apk };
             var saved = string.Join(" ", task.Arguments(output));
             AssertEqual(true, saved.Contains($"--server cn --platform android --game-version 1.7.2 --online-cache {cache}", StringComparison.Ordinal) && saved.EndsWith("--download-missing", StringComparison.Ordinal),
                 "a saved task resumes with the same build and cache");
-            AssertEqual(true, saved.Contains($"--fallback-assets {update}", StringComparison.Ordinal), "a saved task resumes with the same base layer");
+            AssertEqual(true, saved.Contains($"--fallback-assets {update} --apk {apk}", StringComparison.Ordinal), "a saved task resumes with the same base layer and APK");
         }
         finally
         {

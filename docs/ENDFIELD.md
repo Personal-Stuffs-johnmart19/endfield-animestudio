@@ -186,6 +186,8 @@ The resource lists are those of the newest resource release of a game version. A
 
 On the 1.7.2 PC install, `--adopt-release changed --download` brought the four changed blocks (BundleManifest, Table, Bundle, JsonData) to `12286495-6`: 4 metadata files and 24 chunks, 495.7 MiB. Extracting the Table block then decoded 799 of 799 tables. `--restore-local-metadata all --prune-cache` returned the blocks and deleted the 24 chunks (457.5 MiB) from the cache. `decompile-game <device-files> --fallback-assets <bundled-vfs>` on the 1.7.2 Android payload extracted 265,831 VFS files with 0 missing, using the cached chunks.
 
+**Android player built-in resources.** Renderers in the bundles can use the player's built-in meshes (`unity default resources`, `unity_builtin_extra`). On Android these stay inside the APK, so without them the bundle export omits those model parts. `decompile-game --apk <base.apk>` copies just those two members (CRC checked) into `_decompile/apk-player-data/` and passes them to the bundle export.
+
 ### Resources repository
 
 ```powershell
