@@ -1076,7 +1076,7 @@ namespace AnimeStudio.CLI
         }
 
         /// <summary>Writes the compact JSONL VFS index (every block, Persistent over StreamingAssets) to <paramref name="output"/>.</summary>
-        internal static void WriteIndexJsonLines(string primary, string fallback, string output, bool verifyMd5)
+        internal static void WriteIndexJsonLines(string primary, string fallback, string output, bool verifyMd5, Action<int> onChunkIndexed = null)
         {
             RunVfsIndex(new VfsOptions
             {
@@ -1085,6 +1085,7 @@ namespace AnimeStudio.CLI
                 Output = output,
                 UseJsonLines = true,
                 VerifyMd5 = verifyMd5,
+                OnChunkIndexed = onChunkIndexed,
             });
         }
 
@@ -1649,6 +1650,7 @@ namespace AnimeStudio.CLI
                     totalChunks++;
                     totalFiles += selectedFiles.Count;
                     totalBytes += chunkByteCount;
+                    options.OnChunkIndexed?.Invoke(totalChunks);
                 }
             }
 
@@ -2163,6 +2165,7 @@ namespace AnimeStudio.CLI
             public string PackedGameStore { get; set; }
             public string OutputDisplay { get; set; }
             public bool VerifyMd5 { get; set; }
+            public Action<int> OnChunkIndexed { get; set; }
             public bool UseJsonLines { get; set; }
             public bool AllowMissingChunks { get; set; }
             public int BoundedByteLimit { get; set; } = EndfieldVfsCorpusClassifier.DefaultBoundedByteLimit;

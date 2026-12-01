@@ -203,6 +203,8 @@ namespace AnimeStudio.CLI
 
                 var blockOutput = Path.Combine(output, SafeBlockDirectory(block));
                 log.WriteLine($"{entry.HashDirectory} {block.BlockType}: {info.Chunks.Sum(c => c.Files.Count)} files, decoder {block.Decoder}");
+                var chunksDone = 0;
+                var updateEvery = Math.Max(1, info.Chunks.Count / 20);
                 foreach (var chunk in info.Chunks)
                 {
                     string chunkPath = null;
@@ -291,6 +293,9 @@ namespace AnimeStudio.CLI
                             }
                             WriteJson(ledger, writeLock, row);
                         });
+                    chunksDone++;
+                    if (chunksDone < info.Chunks.Count && chunksDone % updateEvery == 0)
+                        log.WriteLine($"  {block.BlockType} chunk {chunksDone:N0}/{info.Chunks.Count:N0}: decoded {block.Decoded:N0}, raw {block.Raw:N0}, failed {block.Failed:N0}, missing {block.Missing:N0}");
                 }
                 log.WriteLine($"  decoded={block.Decoded} raw={block.Raw} failed={block.Failed} missing={block.Missing} resumed={block.Resumed}");
             }

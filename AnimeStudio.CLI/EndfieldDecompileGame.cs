@@ -248,7 +248,13 @@ namespace AnimeStudio.CLI
                 RunStep("index", () =>
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(indexPath)!);
-                    EndfieldVfsCli.WriteIndexJsonLines(roots.Primary, roots.Fallback, indexPath, verify);
+                    var total = catalog.Sum(entry => entry.CanonicalInfo?.Chunks.Count ?? 0);
+                    Progress("index", 0, total);
+                    EndfieldVfsCli.WriteIndexJsonLines(roots.Primary, roots.Fallback, indexPath, verify, done =>
+                    {
+                        if (done % 8 == 0 || done == total)
+                            Progress("index", done, total);
+                    });
                 });
             var decodedDir = Path.Combine(output, "json-decoded");
             var binaryBlocks = catalog.Where(e => e.CanonicalInfo is { } info && info.Chunks.Count > 0 &&
