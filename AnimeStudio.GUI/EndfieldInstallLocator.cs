@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Microsoft.Win32;
+using AnimeStudio.Endfield;
 
 namespace AnimeStudio.GUI
 {
@@ -18,8 +19,14 @@ namespace AnimeStudio.GUI
         public static bool IsInstall(string? folder)
             => !string.IsNullOrEmpty(folder)
                && File.Exists(Path.Combine(folder, "GameAssembly.dll"))
-               && (Directory.Exists(Path.Combine(folder, "Endfield_Data", "StreamingAssets", "VFS"))
-                   || Directory.Exists(Path.Combine(folder, "Endfield_Data", "Persistent", "VFS")));
+               && FindInput(folder) != null;
+
+        public static EndfieldVfsInput? FindInput(string? folder)
+        {
+            try { return EndfieldVfsInput.Find(folder); }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
 
         /// <summary>
         /// Installs named by uninstall registry entries of the GRYPHLINK and Hypergryph launchers (or the game), and

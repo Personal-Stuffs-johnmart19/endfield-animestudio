@@ -95,6 +95,7 @@ static class Program
         TestEndfieldVfsExtractDecoderTable();
         TestFfmpegResolution();
         TestEndfieldVfsExtractCoverageAndResume();
+        TestHistoricalTrailerAndPathHash();
         TestEndfieldFullDecompileResume();
         TestEndfieldUsmStreamingExport();
         TestEndfieldJsonLipBlocks();
@@ -1390,6 +1391,30 @@ static class Program
             if (Directory.Exists(root))
                 Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static void TestHistoricalTrailerAndPathHash()
+    {
+        var metadata = BuildAuditMetadata(EndfieldVfsBlockType.Lua, writer => writer.Write(0));
+        byte[] extended = [.. metadata[..^10], 3, 0, 0, 0, .. metadata[^10..], 0, 0, 0, 0];
+        BinaryPrimitives.WriteUInt32LittleEndian(extended.AsSpan(extended.Length - 4), EndfieldCrc32.Compute(extended.AsSpan(0, extended.Length - 4)));
+        AssertEqual(14, EndfieldVfsLoader.ParseBlockInfo(extended, true).MetadataTrailer.Length, "historical VFS metadata records the protocol and trailer");
+        extended[^18] = 42;
+        BinaryPrimitives.WriteUInt32LittleEndian(extended.AsSpan(extended.Length - 4), EndfieldCrc32.Compute(extended.AsSpan(0, extended.Length - 4)));
+        AssertThrows<EndfieldVfsException>(() => EndfieldVfsLoader.ParseBlockInfo(extended, true), "unknown trailing protocol rejected");
+
+        var payload = new byte[40];
+        BinaryPrimitives.WriteInt32LittleEndian(payload, 32);
+        BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(4), 1);
+        BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(8), 12);
+        BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(12), 1);
+        BinaryPrimitives.WriteUInt64LittleEndian(payload.AsSpan(16), 7);
+        BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(32), 2);
+        payload[36] = (byte)'A';
+        using var output = new StringWriter();
+        EndfieldPathHashIndex.WriteJson(payload, output);
+        AssertEqual("{\"count\":1,\"entries\":[{\"hash\":\"0000000000000007\",\"path\":\"A\"}]}", output.ToString(), "path hash payload");
+        AssertThrows<InvalidDataException>(() => EndfieldPathHashIndex.WriteJson(payload.AsSpan(0, 39), TextWriter.Null), "truncated path hash string rejected");
     }
 
     private static void TestEndfieldFullDecompileResume()

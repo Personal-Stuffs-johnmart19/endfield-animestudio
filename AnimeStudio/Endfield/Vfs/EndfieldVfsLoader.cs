@@ -662,14 +662,18 @@ namespace AnimeStudio.Endfield
             }
             if (verifyCrc && reader.BaseStream.Position != data.Length - 4)
             {
+                if (reader.BaseStream.Position > dataLength)
+                    throw new EndfieldVfsException("invalid block data: metadata records overlap the CRC");
                 var remaining = data.AsSpan((int)reader.BaseStream.Position, data.Length - 4 - (int)reader.BaseStream.Position);
-                if (remaining.Length != 10)
+                // The 1.0.13 catalogue writes the VFS protocol word before the ten-byte trailer.
+                var legacyTrailer = remaining.Length == 14 && BinaryPrimitives.ReadInt32LittleEndian(remaining) == VfsProtoVersion;
+                if (remaining.Length != 10 && !legacyTrailer)
                 {
                     throw new EndfieldVfsException(
                         $"invalid block data: unconsumed metadata bytes before CRC ({remaining.Length}): {Convert.ToHexString(remaining)}");
                 }
                 block.MetadataTrailer = remaining.ToArray();
-                reader.BaseStream.Seek(10, SeekOrigin.Current);
+                reader.BaseStream.Seek(remaining.Length, SeekOrigin.Current);
             }
 
             return block;

@@ -12,6 +12,12 @@ internal static class Il2CppTests
         TestPlainMetadataIsReturnedUnchanged();
         TestEndfieldAndroidMetadataUnwraps();
         TestUnknownMetadataIsRejected();
+        try
+        {
+            Il2CppMetadataFile.Detect("T_T  T_T"u8);
+            throw new InvalidOperationException("historical metadata placeholder accepted");
+        }
+        catch (FormatException ex) { Assert(ex.Message.Contains("placeholder"), "historical metadata placeholder explained"); }
         TestMirrorKeys();
         TestLz4BlockAndStringPool();
         TestDecoderObjectsCollectionsEnumsAndUnions();

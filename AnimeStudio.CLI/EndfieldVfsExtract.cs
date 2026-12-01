@@ -250,9 +250,12 @@ namespace AnimeStudio.CLI
                                 return;
                             }
 
-                            var fileDecoder = block.Decoder == "compress-data" &&
-                                !Path.GetFileName(file.FileName).Equals("CompressData.bin", StringComparison.OrdinalIgnoreCase)
-                                ? "raw" : block.Decoder;
+                            var fileDecoder = block.Decoder == "compress-data" ? Path.GetFileName(file.FileName).ToLowerInvariant() switch
+                            {
+                                "compressdata.bin" => "compress-data",
+                                "stringpathhash.bin" or "initstringpathhash.bin" => "path-hash-index",
+                                _ => "raw",
+                            } : block.Decoder;
                             var result = ExtractOne(loader, chunkPath, chunk, file, fileDecoder, blockOutput, options);
                             block.Formats.AddOrUpdate(result.Format, 1, (_, n) => n + 1);
                             row["status"] = result.Status.ToString().ToLowerInvariant();
@@ -391,6 +394,15 @@ namespace AnimeStudio.CLI
                     break;
                 case "compress-data":
                     outputs.AddRange(WriteCompressData(data, EndfieldDumpProcessors.ResolveContainedPath(blockOutput, fileName + ".records")));
+                    break;
+                case "path-hash-index":
+                    var indexPath = EndfieldDumpProcessors.ResolveContainedPath(blockOutput, fileName + ".json", rejectReparsePoints: true);
+                    Directory.CreateDirectory(Path.GetDirectoryName(indexPath));
+                    var temporary = indexPath + ".partial";
+                    using (var writer = new StreamWriter(temporary, false, new UTF8Encoding(false)))
+                        EndfieldPathHashIndex.WriteJson(data, writer);
+                    File.Move(temporary, indexPath, overwrite: true);
+                    outputs.Add(indexPath);
                     break;
                 default:
                     throw new InvalidOperationException($"unknown decoder {decoder}");

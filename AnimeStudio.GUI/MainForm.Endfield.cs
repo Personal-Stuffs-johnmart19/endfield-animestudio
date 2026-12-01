@@ -28,8 +28,8 @@ namespace AnimeStudio.GUI
         private void ShowGameDecompile()
         {
             var remembered = Properties.Settings.Default.endfieldGameFolder;
-            var suggestion = EndfieldInstallLocator.IsInstall(_endfieldGameFolder) ? _endfieldGameFolder
-                : EndfieldInstallLocator.IsInstall(remembered) ? remembered : EndfieldInstallLocator.Find().FirstOrDefault();
+            var suggestion = EndfieldInstallLocator.FindInput(_endfieldGameFolder) != null ? _endfieldGameFolder
+                : EndfieldInstallLocator.FindInput(remembered) != null ? remembered : EndfieldInstallLocator.Find().FirstOrDefault();
             new DecompileGameForm(suggestion, folder =>
             {
                 _endfieldGameFolder = folder;
@@ -74,13 +74,18 @@ namespace AnimeStudio.GUI
 
         private void BrowseEndfieldData()
         {
-            var folder = AskGameFolder();
-            if (folder == null)
-                return;
-            if (EndfieldDataBrowserForm.FindVfsRoots(folder) == null)
+            var suggested = _endfieldGameFolder ?? Properties.Settings.Default.endfieldGameFolder;
+            using var dialog = new FolderBrowserDialog
             {
-                MessageBox.Show(this, $"{folder} has no Endfield_Data\\Persistent\\VFS or StreamingAssets\\VFS. Pick the game folder.", "Endfield", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                _endfieldGameFolder = null;
+                Description = "Choose an Endfield package or resource version folder",
+                SelectedPath = Directory.Exists(suggested) ? suggested : "",
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+            var folder = dialog.SelectedPath;
+            if (EndfieldInstallLocator.FindInput(folder) == null)
+            {
+                MessageBox.Show(this, "Choose one extracted package or prepared resource version containing VFS.", "Endfield", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             new EndfieldDataBrowserForm(this, folder).Show(this);

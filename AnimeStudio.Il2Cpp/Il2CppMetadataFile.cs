@@ -32,6 +32,8 @@ namespace AnimeStudio.Il2Cpp
         /// <summary>Identifies the storage of <paramref name="data"/> without changing it.</summary>
         public static Il2CppMetadataWrapping Detect(ReadOnlySpan<byte> data)
         {
+            if (data.SequenceEqual("T_T  T_T"u8))
+                throw new FormatException("This package contains an eight-byte global-metadata.dat placeholder. A matching IL2CPP metadata dump is required for managed decompilation.");
             if (data.Length < EndfieldHeaderWords * 4)
                 throw new FormatException($"Metadata is {data.Length} bytes, shorter than an IL2CPP header.");
 

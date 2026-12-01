@@ -118,16 +118,8 @@ namespace AnimeStudio.GUI
         /// <summary>Endfield_Data/Persistent is primary and StreamingAssets the fallback, as the game loads them.</summary>
         public static (string Primary, string? Fallback)? FindVfsRoots(string folder)
         {
-            var data = Directory.Exists(Path.Combine(folder, "Endfield_Data")) ? Path.Combine(folder, "Endfield_Data") : folder;
-            var persistent = Path.Combine(data, "Persistent");
-            var streaming = Path.Combine(data, "StreamingAssets");
-            var hasPersistent = Directory.Exists(Path.Combine(persistent, "VFS"));
-            var hasStreaming = Directory.Exists(Path.Combine(streaming, "VFS"));
-            if (hasPersistent)
-                return (persistent, hasStreaming ? streaming : null);
-            if (hasStreaming)
-                return (streaming, null);
-            return Directory.Exists(Path.Combine(folder, "VFS")) ? (folder, null) : null;
+            var input = EndfieldVfsInput.Find(folder);
+            return input == null ? null : (input.Primary, input.Fallback);
         }
 
         private async Task LoadCatalogAsync()

@@ -34,7 +34,7 @@ namespace AnimeStudio.GUI
         private readonly CheckBox _vfs = new() { Text = "Game files", Checked = true, AutoSize = true };
         private readonly CheckBox _json = new() { Text = "Gameplay and lip-sync JSON", Checked = true, AutoSize = true };
         private readonly CheckBox _assets = new() { Text = "Unity assets", Checked = true, AutoSize = true };
-        private readonly CheckBox _loose = new() { Text = "Loose Unity files", Checked = true, AutoSize = true };
+        private readonly CheckBox _loose = new() { Text = "Preserve loose files", AutoSize = true };
         private readonly FlowLayoutPanel _selection = new() { AutoSize = true, Dock = DockStyle.Fill };
         private readonly Button _start = new() { Text = "Start / resume", AutoSize = true };
         private readonly Button _cancel = new() { Text = "Stop", AutoSize = true, Enabled = false };
@@ -100,9 +100,11 @@ namespace AnimeStudio.GUI
             Controls.Add(layout);
 
             _chooseGame.Click += (_, _) => ChooseFolder(_game, false);
+            _game.Validated += (_, _) => UpdateNativeChoices();
             _chooseOutput.Click += (_, _) => ChooseFolder(_output, true);
             _output.TextChanged += (_, _) => _openOutput.Enabled = Directory.Exists(_output.Text);
             _openOutput.Enabled = Directory.Exists(_output.Text);
+            UpdateNativeChoices();
             _start.Click += async (_, _) => await StartAsync();
             _cancel.Click += (_, _) => Cancel();
             _openOutput.Click += (_, _) => Process.Start(new ProcessStartInfo(_output.Text) { UseShellExecute = true });
@@ -136,6 +138,19 @@ namespace AnimeStudio.GUI
             field.Text = dialog.SelectedPath;
             if (!output && suggested)
                 _output.Text = SuggestedOutput(field.Text);
+            if (!output)
+                UpdateNativeChoices();
+        }
+
+        private void UpdateNativeChoices()
+        {
+            var folder = _game.Text.Trim();
+            var input = EndfieldInstallLocator.FindInput(folder);
+            var enabled = input != null && File.Exists(Path.Combine(folder, "GameAssembly.dll")) &&
+                File.Exists(Path.Combine(input.DataDirectory, "il2cpp_data", "Metadata", "global-metadata.dat"));
+            if (_managed.Enabled == enabled) return;
+            _managed.Enabled = _json.Enabled = enabled;
+            _managed.Checked = _json.Checked = enabled;
         }
 
         private List<string> SelectedSteps()
@@ -178,11 +193,12 @@ namespace AnimeStudio.GUI
                 return;
             }
             var game = _game.Text.Trim();
-            if (!EndfieldInstallLocator.IsInstall(game) || string.IsNullOrWhiteSpace(_output.Text))
+            if (EndfieldInstallLocator.FindInput(game) == null || string.IsNullOrWhiteSpace(_output.Text))
             {
-                _status.Text = "Choose an Endfield installation and an output folder.";
+                _status.Text = "Choose an extracted package or a resource version folder and an output folder.";
                 return;
             }
+            UpdateNativeChoices();
             _activeSteps = SelectedSteps();
             if (_activeSteps.Count == 0)
             {
@@ -305,7 +321,8 @@ namespace AnimeStudio.GUI
                 var failedSteps = (report["state"]?["Failures"] as JArray)?.Count ?? 0;
                 _results.Text = $"VFS decoded {Count(vfs, "decoded"):N0}   Raw {Count(vfs, "raw"):N0}   JSON decoded {json:N0}   Bundles {Count(bundle, "chunksExported"):N0}/{Count(bundle, "chunksTotal"):N0}   Loose files {Count(report["loose"] as JObject, "raw"):N0}\r\n"
                     + $"Missing {Count(vfs, "missing"):N0}   Read failures {Count(vfs, "failed"):N0}   Decode failures {Count(vfs, "decodeFailures"):N0}   Decryption failures {Count(vfs, "decryptionFailures"):N0}   Unresolved issues {failedSteps:N0}";
-                _status.Text = (bool?)report["fullRunComplete"] == true ? "Full workflow completed. See the report for coverage."
+                _status.Text = (bool?)report["fullyDecoded"] == true ? "All tracked decoder stages completed. See the report for coverage."
+                    : (bool?)report["fullRunComplete"] == true ? "The workflow finished with formats that still need decoders. See the coverage report."
                     : failedSteps > 0 ? "Extraction has unresolved issues. See failures.jsonl and decompile-report.json."
                     : "Selected stages completed. See decompile-report.json for coverage.";
                 if ((bool?)report["selectionComplete"] == true)

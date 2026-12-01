@@ -24,6 +24,7 @@ namespace AnimeStudio.CLI
     {
         internal const string Command = "decompile-game";
         internal static readonly string[] Steps = { "il2cpp", "vfs", "memorypack", "cabmaps", "assets", "loose", "report" };
+        private static readonly string[] DefaultSteps = Steps.Where(step => step != "loose").ToArray();
 
         internal const string Help = """
             Usage: AnimeStudio.CLI.exe decompile-game <GAME_FOLDER> -o <OUTPUT> [OPTIONS]
@@ -41,7 +42,7 @@ namespace AnimeStudio.CLI
 
             Options:
               -o, --output <OUTPUT>    Output folder (required).
-                  --steps <LIST>       Comma list of the steps above to run. [default: all]
+                  --steps <LIST>       Comma list of steps. Defaults to decoding; loose copies are opt-in.
                   --max-chunks <N>     Export at most N more bundle chunks in this run (for sampling).
                   --verify-md5         Explicitly request the default MD5 verification.
             """;
@@ -58,7 +59,8 @@ namespace AnimeStudio.CLI
         public static int Run(string[] args)
         {
             string? game = null, output = null;
-            var steps = new HashSet<string>(Steps, StringComparer.OrdinalIgnoreCase);
+            var steps = new HashSet<string>(DefaultSteps, StringComparer.OrdinalIgnoreCase);
+            var explicitSteps = false;
             int? maxChunks = null;
             var verify = true;
             for (var i = 1; i < args.Length; i++)
@@ -70,6 +72,7 @@ namespace AnimeStudio.CLI
                         output = Next(args, ref i);
                         break;
                     case "--steps":
+                        explicitSteps = true;
                         steps = new HashSet<string>(Next(args, ref i).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
                         if (steps.Count == 0)
                             throw new ArgumentException("Select at least one extraction step.");
@@ -93,7 +96,7 @@ namespace AnimeStudio.CLI
                 }
             }
             if (game == null || !Directory.Exists(game))
-                throw new ArgumentException("Give the game folder: the one that contains Endfield_Data and GameAssembly.dll.");
+                throw new ArgumentException("Give an extracted game package or a resource folder containing VFS.");
             if (output == null)
                 throw new ArgumentException("Give the output folder with -o.");
             steps.Add("report");
@@ -103,15 +106,24 @@ namespace AnimeStudio.CLI
             var outputFromGame = Path.GetRelativePath(game, output);
             if (outputFromGame != ".." && !outputFromGame.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(outputFromGame))
                 throw new ArgumentException("Choose an output folder outside the game installation.");
-            var roots = FindVfsRoots(game) ?? throw new FileNotFoundException($"No Endfield_Data/Persistent/VFS or StreamingAssets/VFS under {game}.");
-            var gameData = Directory.Exists(Path.Combine(game, "Endfield_Data")) ? Path.Combine(game, "Endfield_Data") : game;
+            var roots = EndfieldVfsInput.Find(game) ?? throw new FileNotFoundException($"No VFS folder in {game}. Open one extracted package or prepared resource version.");
+            var gameData = roots.DataDirectory;
             var looseFiles = FindLooseFiles(gameData).ToList();
             var loader = new EndfieldVfsLoader(roots.Primary, roots.Fallback);
             var catalog = loader.DiscoverCatalog();
             var bundleBlocks = catalog.Where(IsBundle).ToList();
             Il2CppInputs? inputs = null;
-            try { inputs = Il2CppInputs.Locate(game); }
-            catch (FileNotFoundException) when (!steps.Contains("il2cpp")) { }
+            var metadata = Path.Combine(gameData, "il2cpp_data", "Metadata", "global-metadata.dat");
+            if (File.Exists(Path.Combine(game, "GameAssembly.dll")) && File.Exists(metadata))
+                inputs = Il2CppInputs.Locate(game, metadata);
+            else if (explicitSteps && steps.Contains("il2cpp"))
+                throw new FileNotFoundException("The managed stage needs GameAssembly.dll and the matching VFS data folder's IL2CPP metadata.");
+            if (inputs == null && !explicitSteps)
+            {
+                steps.Remove("il2cpp");
+                steps.Remove("memorypack");
+                Console.WriteLine("Resource-only input. The managed dump and binary JSON decoding require the matching game package.");
+            }
             var identity = InputIdentity(game, roots, catalog, inputs, looseFiles, verify);
             Directory.CreateDirectory(output);
             var stateDir = Path.Combine(output, "_decompile");
@@ -402,7 +414,7 @@ namespace AnimeStudio.CLI
             }
         }
 
-        private static bool IsStepFailure(Exception e) => e is IOException or UnauthorizedAccessException or JsonException or
+        private static bool IsStepFailure(Exception e) => e is IOException or UnauthorizedAccessException or JsonException or FormatException or
             InvalidDataException or InvalidOperationException or EndfieldVfsException or
             Cpp2IL.Core.Exceptions.LibCpp2ILInitializationException or System.ComponentModel.Win32Exception;
 
@@ -426,7 +438,7 @@ namespace AnimeStudio.CLI
             throw new InvalidDataException("This output contains a legacy or different decompile run (game, VFS metadata, tool build, or MD5 policy changed). Choose a fresh output folder.");
         }
 
-        private static string InputIdentity(string game, (string Primary, string? Fallback) roots, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, Il2CppInputs? inputs, IReadOnlyList<string> looseFiles, bool verify)
+        private static string InputIdentity(string game, EndfieldVfsInput roots, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, Il2CppInputs? inputs, IReadOnlyList<string> looseFiles, bool verify)
         {
             var rows = new List<string?> { "endfield-decompile-v3", game, roots.Primary, roots.Fallback, verify.ToString() };
             foreach (var assembly in new[] { typeof(EndfieldDecompileGame).Assembly, typeof(EndfieldVfsLoader).Assembly,
@@ -542,20 +554,8 @@ namespace AnimeStudio.CLI
             File.Move(temp, path, overwrite: true);
         }
 
-        private static (string Primary, string? Fallback)? FindVfsRoots(string folder)
-        {
-            var data = Directory.Exists(Path.Combine(folder, "Endfield_Data")) ? Path.Combine(folder, "Endfield_Data") : folder;
-            var persistent = Path.Combine(data, "Persistent");
-            var streaming = Path.Combine(data, "StreamingAssets");
-            var hasPersistent = Directory.Exists(Path.Combine(persistent, "VFS"));
-            var hasStreaming = Directory.Exists(Path.Combine(streaming, "VFS"));
-            if (hasPersistent)
-                return (persistent, hasStreaming ? streaming : null);
-            return hasStreaming ? (streaming, null) : null;
-        }
-
         /// <summary>The three roots docs/ENDFIELD.md names: StreamingAssets Bundle (main), InitBundle and the Persistent Bundle overlay.</summary>
-        private static IEnumerable<(string Name, string Dir)> CabMapRoots((string Primary, string? Fallback) roots, List<EndfieldVfsCatalogEntry> bundleBlocks)
+        private static IEnumerable<(string Name, string Dir)> CabMapRoots(EndfieldVfsInput roots, List<EndfieldVfsCatalogEntry> bundleBlocks)
         {
             var streaming = roots.Fallback ?? roots.Primary;
             foreach (var entry in bundleBlocks)
@@ -616,14 +616,15 @@ namespace AnimeStudio.CLI
                 hashDirectory = e.HashDirectory,
                 files = e.CanonicalInfo?.Chunks.Sum(c => c.Files.Count),
                 chunks = e.CanonicalInfo?.Chunks.Count,
+                vfsVersion = e.CanonicalInfo?.Version,
                 primaryError = e.PrimaryError,
                 fallbackError = e.FallbackError,
             }).ToList();
 
-            object? vfs = null;
+            JObject? vfs = null;
             var vfsSummary = Path.Combine(output, "vfs", "_extract", "summary.json");
             if (File.Exists(vfsSummary))
-                vfs = JsonConvert.DeserializeObject(File.ReadAllText(vfsSummary));
+                vfs = JObject.Parse(File.ReadAllText(vfsSummary));
 
             var memoryPack = new SortedDictionary<string, object?>(StringComparer.Ordinal);
             var decoded = Path.Combine(output, "json-decoded");
@@ -662,12 +663,20 @@ namespace AnimeStudio.CLI
             if (File.Exists(manifest))
                 il2cpp = JsonConvert.DeserializeObject(File.ReadAllText(manifest));
 
+            var undecoded = (vfs?["blocks"] as JArray)?.OfType<JObject>().Where(block =>
+                (int?)block["raw"] > 0 &&
+                (!memoryPack.ContainsKey((string?)block["blockType"] ?? "") || !state.Done.ContainsKey("memorypack")))
+                .Select(block => new { block = (string?)block["blockType"], files = (int?)block["raw"] }).ToArray();
+            var fullRunComplete = DefaultSteps.All(state.Done.ContainsKey) && state.Failures.Count == 0;
+
             return new
             {
                 generatedUtc = DateTime.UtcNow.ToString("o"),
                 selectedSteps = Steps.Where(selected.Contains),
                 selectionComplete = Steps.Where(selected.Contains).All(state.Done.ContainsKey) && !state.Failures.Any(f => selected.Contains(f.Step)),
-                fullRunComplete = Steps.All(state.Done.ContainsKey) && state.Failures.Count == 0,
+                fullRunComplete,
+                fullyDecoded = fullRunComplete && undecoded?.Length == 0,
+                undecodedVfsBlocks = undecoded,
                 state,
                 il2cpp,
                 blocks,
