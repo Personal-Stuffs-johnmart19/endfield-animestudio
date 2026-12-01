@@ -73,6 +73,14 @@ Current prebuilt libraries (built with VS Build Tools 18.12.1 / v145, MSVC 14.52
 | `AnimeStudio.FBXNative.dll` | FBX SDK 2020.3.11 (static -mt libraries) | build-native.ps1 at `65886ac` | `2fec622c10348ef73d710e4d8ab917c4fe82fd33c54eb0b787a965fb5e1dc834` |
 | `AnimeStudio.FMOD.dll` | FMOD Engine 1.7.16 (build 78421) | Firelight binary | `cad8c684b8f45573ffda50bfdb92208cade53d2a7ec9eb2bb2b7d2d575f9aaba` |
 
+Managed third-party source is vendored under `ThirdParty` and built with the solution:
+
+| Component | Upstream | Pinned commit | Local changes |
+| --- | --- | --- | --- |
+| Cpp2IL (`LibCpp2IL`, `Cpp2IL.Core`, `StableNameDotNet`, `WasmDisassembler`) | [SamboyCoding/Cpp2IL](https://github.com/SamboyCoding/Cpp2IL) `development`, after 2022.1.0-pre-release.21 | `e57e5d5f1ccf7e59ee8e6ef90c4d267a2ab84d5b` | Endfield 92-byte v29 type definitions (detected from the image table), x86 jump-table detection that needs three consecutive targets, shortened over-long ISIL file names, exposed registration addresses. See `ThirdParty/Cpp2IL/UPSTREAM.json` and `git log -- ThirdParty/Cpp2IL` |
+
+Cpp2IL is MIT licensed (`ThirdParty/Cpp2IL/LICENSE`). Its ARM64 disassembler `Disarm` comes from the author's NuGet feed, which `nuget.config` maps for that one package.
+
 Contributions are welcome, whether it's a new game, a fix for an existing one or anything else. Open a PR and it'll get looked at.
 
 ---
@@ -143,5 +151,6 @@ The native side is built on other people's work :
 - [3Dmigoto](https://github.com/bo3b/3Dmigoto) and [HLSLcc](https://github.com/Unity-Technologies/HLSLcc) by Unity - shader decompilation
 - [ACL](https://github.com/nfrechette/acl) and [RTM](https://github.com/nfrechette/rtm) by Nicholas Frechette, wrappers by Razmoth - animation decompression
 - [FMOD Engine](https://www.fmod.com/) by Firelight Technologies - audio preview and export
+- [Cpp2IL](https://github.com/SamboyCoding/Cpp2IL) by Samboy063 - IL2CPP metadata, dummy assemblies, ISIL and the MemoryPack schemas
 
 FMOD is used under Firelight's free license for non commercial use, and the FBX SDK under Autodesk's terms. Everything else is MIT or similar, see each project for details.

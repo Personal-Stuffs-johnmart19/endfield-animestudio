@@ -33,12 +33,19 @@
       <Build Project="false" />
     </Project>
   </Folder>
+  <Folder Name="/ThirdParty/">
+    <Project Path="ThirdParty/Cpp2IL/Cpp2IL.Core/Cpp2IL.Core.csproj" />
+    <Project Path="ThirdParty/Cpp2IL/LibCpp2IL/LibCpp2IL.csproj" />
+    <Project Path="ThirdParty/Cpp2IL/StableNameDotNet/StableNameDotNet.csproj" />
+    <Project Path="ThirdParty/Cpp2IL/WasmDisassembler/WasmDisassembler.csproj" />
+  </Folder>
   <Folder Name="/Misc/">
     <Project Path="AnimeStudio.Patcher/AnimeStudio.Patcher.csproj" />
     <Project Path="AnimeStudio.PInvoke/AnimeStudio.PInvoke.csproj" />
   </Folder>
   <Project Path="AnimeStudio.CLI/AnimeStudio.CLI.csproj" />
   <Project Path="AnimeStudio.GUI/AnimeStudio.GUI.csproj" />
+  <Project Path="AnimeStudio.Il2Cpp/AnimeStudio.Il2Cpp.csproj" />
   <Project Path="AnimeStudio.Utility/AnimeStudio.Utility.csproj" />
   <Project Path="AnimeStudio/AnimeStudio.csproj" />
 </Solution>

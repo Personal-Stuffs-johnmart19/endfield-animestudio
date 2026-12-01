@@ -13,6 +13,7 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\AnimeStudio.Utility\AnimeStudio.Utility.csproj" />
+		<ProjectReference Include="..\AnimeStudio.Il2Cpp\AnimeStudio.Il2Cpp.csproj" />
 		<ProjectReference Include="..\AnimeStudio\AnimeStudio.csproj" />
 	</ItemGroup>
 

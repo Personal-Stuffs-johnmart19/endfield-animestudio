@@ -110,6 +110,7 @@ static class Program
         NativeLibraryTests.Run();
         CabMapFallbackTests.Run();
         DocumentStoreTests.Run();
+        Il2CppTests.Run();
         Console.WriteLine("Managed-reference and VFS recovery tests passed.");
         return 0;
     }

@@ -72,7 +72,28 @@ A file whose decoder rejects it is still written byte for byte, and the error go
 
 The run state lives in `<output>/_extract/`. `ledger.jsonl` records each finished file, and a repeated run skips files whose outputs still exist, so an interrupted run continues where it stopped. `failures.jsonl` lists decoder and read failures. `summary.json` reports per block the decoder, the counts of decoded, raw, failed, missing and resumed files, and the payload signatures found (`unityfs`, `json`, `akpk`, `binary` and so on). The command exits with code 2 when any file or block failed.
 
-JsonData `.json` files are MemoryPack binaries, not JSON text. Their schemas come from the client's IL2CPP metadata, so the corpus pipeline in `Decompiled/scripts` (`memorypack_decode.py`) decodes them from the extracted files. AnimeStudio does not ship those schemas, so the files are extracted byte for byte.
+JsonData `.json` files are MemoryPack binaries, not JSON text. `vfs-extract` writes them byte for byte; their schemas come from the client's IL2CPP metadata, which `il2cpp-dump` reads (next section), and `memorypack-decode` turns them into JSON.
+
+## Managed code (IL2CPP) and MemoryPack data
+
+`il2cpp-dump` runs the vendored Cpp2IL over the game folder (or a `GameAssembly.dll` / `libil2cpp.so`, with `--metadata` when the metadata is elsewhere). It needs no .NET 9 runtime of its own: Cpp2IL is built into the CLI and GUI.
+
+```powershell
+& $cli il2cpp-dump D:\Games\Endfield -o (Join-Path $work 'il2cpp')
+& $cli memorypack-decode (Join-Path $work 'vfs\JsonData\Data\Json') --schema (Join-Path $work 'il2cpp\memorypack-schema.json') -o (Join-Path $work 'json-decoded')
+```
+
+| Output | Content |
+| --- | --- |
+| `DummyDll/` | Stub assemblies with types, fields and attributes. Use them as the Assembly Folder for MonoBehaviour fields. |
+| `il2cpp-map.json` | Every type definition with its assembly, sizes, fields (offsets) and methods (token, RVA, VA, signature). |
+| `memorypack-schema.json` | MemoryPack mirrors with members and parents, union tag tables, enum underlying types, struct layouts. |
+| `cs/`, `isil/` | With `--outputs all` (or `cs`, `isil`): diffable C# and per-type ISIL. ISIL takes much longer. |
+| `dump-manifest.json` | Input hashes, Cpp2IL commit, counts, CodeRegistration/MetadataRegistration, timings. |
+
+Endfield 1.7.2 uses a reordered 92-byte v29 type definition record; Cpp2IL detects it from the image table. The Android build wraps `global-metadata.dat` (header words 2..67 XOR `0x66666666`, bytes 4096..20479 of every 64 KiB block XOR `0x66`); `il2cpp-dump` unwraps it in memory. On the 1.7.2 Android capture the unwrapped metadata loads with the same layout, but the ARM64 `libil2cpp.so` does not initialize yet: Cpp2IL finds CodeRegistration `0x1BCBC5E0` and MetadataRegistration `0x1C5E15C8`, then reading the registration arrays runs past the end of the file. Use the Windows build for the managed dump.
+
+On the 1.7.2 install (GameAssembly SHA-256 `c4bc24d4…`), the default dump takes about 50 s and 3 GB of memory. It reads 62,019 types, 482,012 methods and 333,657 fields from 168 assemblies, finds CodeRegistration `0x18c6a0b90` and MetadataRegistration `0x18c6a0f20`, and matches the corpus: all 451,271 method addresses the corpus resolves, plus 30,741 shared generic bodies the corpus leaves at 0; all field offsets except 21 static `<PrivateImplementationDetails>` data fields. The schema has 5,134 mirrors and 855 unions with 7,522 tags, identical to `databases/memorypack.sqlite` (one tag inferred by elimination, as in the corpus). `memorypack-decode` decodes all 39,195 binary JsonData files exactly, and every output equals the corpus `DataDecoded` JSON.
 
 ### Exporting one chunk at a time
 

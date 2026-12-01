@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net9.0;net10.0;net8.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <DebugType>embedded</DebugType>
+    <Copyright>Copyright © Escartem 2024-2026</Copyright>
+    <Description>IL2CPP managed dump (Cpp2IL), address maps and MemoryPack schemas for AnimeStudio.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ThirdParty\Cpp2IL\Cpp2IL.Core\Cpp2IL.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AnimeStudio.CLI.Tests" />
+  </ItemGroup>
+
+</Project>

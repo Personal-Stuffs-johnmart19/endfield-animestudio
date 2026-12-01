@@ -19,6 +19,11 @@ namespace AnimeStudio.CLI
                 Environment.ExitCode = recoveryExitCode;
                 return;
             }
+            if (Il2CppCli.TryRun(args, out var il2CppExitCode))
+            {
+                Environment.ExitCode = il2CppExitCode;
+                return;
+            }
             if (EndfieldVfsCli.TryRun(args, out var exitCode))
             {
                 Environment.ExitCode = exitCode;

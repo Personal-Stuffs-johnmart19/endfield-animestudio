@@ -71,6 +71,7 @@ foreach ($app in 'CLI', 'GUI') {
     target = 'win-x64'
     frameworks = $frameworks
     native_sha256 = $nativeHashes
+    third_party = [ordered]@{ cpp2il = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'ThirdParty/Cpp2IL/UPSTREAM.json') -Raw | ConvertFrom-Json) }
 } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $package 'release-build.json') -Encoding utf8
 
 $zipPath = Join-Path $output "AnimeStudio-Endfield-$Tag-win-x64.zip"
