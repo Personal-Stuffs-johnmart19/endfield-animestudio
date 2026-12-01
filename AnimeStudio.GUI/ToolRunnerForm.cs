@@ -41,6 +41,8 @@ namespace AnimeStudio.GUI
                 "-s <STREAMING_OR_PERSISTENT_ROOT> -o <OUTPUT> -l all -f flac -b all"),
             new("game-version", "Workflows", "Detect game version", "Find the game version of a local install, extracted package or decompile output, offline.",
                 "<GAME_OR_OUTPUT_FOLDER>"),
+            new("missing-files", "Workflows", "Find missing files online", "Chunks the local VFS metadata lists but the folder lacks, and which of them the official CDN serves for the chosen server, platform and version. --download fetches them (MD5 and size verified) into a cache outside the game folder.",
+                "<GAME_FOLDER> --server global --platform pc --game-version <VERSION>"),
             new("inspect-extraction", "Workflows", "Inspect existing extraction", "Find saved game versions and search their local files.",
                 "<FOLDER> --find <TEXT> --limit 100"),
             new("", "Unity assets", "Export Unity assets", "Convert, dump, index or map Unity assets using the main CLI command.",

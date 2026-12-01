@@ -1,4 +1,6 @@
 #nullable enable
+using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
@@ -7,6 +9,12 @@ namespace AnimeStudio.Endfield
     /// <summary>A versioned VFS snapshot or an extracted game directory.</summary>
     public sealed record EndfieldVfsInput(string DataDirectory, string Primary, string? Fallback)
     {
+        /// <summary>Read-only folders of separately downloaded chunks (each holding VFS), searched after Primary and Fallback.</summary>
+        public IReadOnlyList<string> Supplements { get; init; } = Array.Empty<string>();
+
+        /// <summary>A loader over these folders, including the supplements.</summary>
+        public EndfieldVfsLoader CreateLoader() => new(Primary, Fallback, Supplements);
+
         public static EndfieldVfsInput? Find(string? folder)
         {
             if (folder == null || !Directory.Exists(folder)) return null;

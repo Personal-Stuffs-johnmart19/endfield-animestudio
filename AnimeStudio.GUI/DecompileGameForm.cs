@@ -67,6 +67,7 @@ namespace AnimeStudio.GUI
             Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false,
             Font = new System.Drawing.Font(FontFamily.GenericMonospace, 9f),
         };
+        private readonly GameSourcePanel _source = new();
         private readonly Action<string> _rememberGame;
         private List<string> _activeSteps = new();
         private string? _activeStep;
@@ -129,6 +130,8 @@ namespace AnimeStudio.GUI
             layout.Controls.Add(_log, 0, 11);
             layout.SetColumnSpan(_log, 3);
             Controls.Add(layout);
+            // Docked above the fill layout: the build being extracted and its missing-file download.
+            Controls.Add(_source);
 
             _chooseGame.Click += (_, _) => ChooseFolder(_game, false);
             _game.Validated += (_, _) => UpdateNativeChoices();
@@ -180,6 +183,7 @@ namespace AnimeStudio.GUI
         private void ProposeVersion()
         {
             var detected = EndfieldGameVersion.Detect(_game.Text);
+            _source.GameFolder = _game.Text;
             _resourcesLabel.PlaceholderText = detected?.Version ?? "Version";
             if (_resourcesLabel.Text.Length == 0 || _resourcesLabel.Text == _proposedLabel)
                 _resourcesLabel.Text = detected?.Version ?? "";
@@ -301,6 +305,7 @@ namespace AnimeStudio.GUI
                 _cs.Checked = task.ManagedOutputs?.Split(',').Contains("cs") == true;
                 _isil.Checked = task.ManagedOutputs?.Split(',').Contains("isil") == true;
                 _strict.Checked = task.RequireFullyDecoded;
+                _source.Load(task);
                 await StartAsync(task);
             }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException)
@@ -331,6 +336,8 @@ namespace AnimeStudio.GUI
                 return;
             }
 
+            if (task == null && !await OfferMissingFilesAsync())
+                return;
             var output = _output.Text.Trim();
             var arguments = task == null ? SelectedArguments(game, output) : new[] { "decompile-game", "--resume", output };
             var info = new ProcessStartInfo(cli) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
@@ -379,6 +386,20 @@ namespace AnimeStudio.GUI
             }
         }
 
+        /// <summary>
+        /// Before a new run: finds chunks missing locally and, when the official CDN of the selected build serves them,
+        /// shows their count and size and downloads them on yes. False only while a check is already running.
+        /// </summary>
+        private async Task<bool> OfferMissingFilesAsync()
+        {
+            if (_source.Busy)
+                return false;
+            _status.Text = "Checking for missing files…";
+            if (await _source.CheckAsync() is { Available.Count: > 0 })
+                await _source.OfferDownloadAsync();
+            return !IsDisposed;
+        }
+
         private IReadOnlyList<string> SelectedArguments(string game, string output)
         {
             var args = new List<string> { "decompile-game", game, "-o", output, "--steps", string.Join(",", _activeSteps.Where(step => step != "resources")) };
@@ -398,6 +419,7 @@ namespace AnimeStudio.GUI
                 if (_resourcesLabel.Text.Trim() is { Length: > 0 } label)
                     args.AddRange(new[] { "--resources-label", label });
             }
+            args.AddRange(_source.Arguments());
             return args;
         }
 
@@ -408,6 +430,7 @@ namespace AnimeStudio.GUI
             _resumeTask.Enabled = !running;
             _game.ReadOnly = _output.ReadOnly = _repository.ReadOnly = _metadata.ReadOnly = running;
             _cancel.Enabled = running;
+            _source.SetRunning(running);
             _openOutput.Enabled = Directory.Exists(_output.Text);
         }
 
@@ -493,6 +516,7 @@ namespace AnimeStudio.GUI
 
         private void Cancel()
         {
+            _source.Cancel();
             if (_process == null)
                 return;
             _cancelled = true;

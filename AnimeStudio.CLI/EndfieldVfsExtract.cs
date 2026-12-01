@@ -42,6 +42,9 @@ namespace AnimeStudio.CLI
         {
             public string Primary { get; set; }
             public string Fallback { get; set; }
+            /// <summary>Read-only folders of downloaded chunks (the missing-file cache), searched after Primary and Fallback.</summary>
+            public IReadOnlyList<string> Supplements { get; set; } = Array.Empty<string>();
+            public MissingFilesOptions Online { get; } = new();
             public string Output { get; set; } = "./vfs_extract";
             public bool VerifyMd5 { get; set; }
             public bool KeepContainers { get; set; }
@@ -74,6 +77,15 @@ namespace AnimeStudio.CLI
         public static int Run(string[] args)
         {
             var options = Parse(args);
+            if (options.Online.Online)
+            {
+                var primary = Path.GetFullPath(options.Primary);
+                var data = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(primary)) ?? primary;
+                // A *_Data parent is the player data folder (version detection, write protection); otherwise only the inputs are.
+                var dataDirectory = Path.GetFileName(data).EndsWith("_Data", StringComparison.OrdinalIgnoreCase) ? data : primary;
+                var roots = EndfieldMissingFiles.Prepare(data, new EndfieldVfsInput(dataDirectory, primary, options.Fallback), options.Online, Console.Out);
+                options.Supplements = roots.Supplements;
+            }
             var summary = Extract(options, Console.Out);
             var failed = summary.Sum(block => block.Failed + block.Missing + block.DecodeFailures + (block.BlockError == null ? 0 : 1));
             return failed == 0 ? 0 : 2;
@@ -91,6 +103,8 @@ namespace AnimeStudio.CLI
                         throw new ArgumentException($"{token} requires a value");
                     return args[++i];
                 }
+                if (options.Online.TryParse(args, ref i))
+                    continue;
                 switch (token)
                 {
                     case "-s":
@@ -159,7 +173,7 @@ namespace AnimeStudio.CLI
         {
             var output = Path.GetFullPath(options.Output);
             var stateDirectory = Path.Combine(output, StateDirectoryName);
-            var loader = new EndfieldVfsLoader(options.Primary, options.Fallback);
+            var loader = new EndfieldVfsLoader(options.Primary, options.Fallback, options.Supplements);
             var catalog = loader.DiscoverCatalog();
             var selected = catalog.Where(entry => options.BlockHashes.Count == 0 || options.BlockHashes.Contains(entry.HashDirectory)).ToList();
             var absent = options.BlockHashes.Except(selected.Select(entry => entry.HashDirectory), StringComparer.OrdinalIgnoreCase).ToArray();
@@ -727,6 +741,9 @@ namespace AnimeStudio.CLI
                 "  -j, --jobs <JOBS>                         Files decoded in parallel per chunk. [default: min(8, CPUs)]",
                 "      --block-hash <8-HEX-DIRECTORY>        Repeatable: only these block directories.",
                 "      --file-regex <REGEX>                  Repeatable: match logical VFS paths (forward slashes).",
+                "",
+                "Chunks missing locally (the build being extracted, looked up on the official public CDN):",
+                MissingFilesOptions.HelpLines.TrimEnd(),
                 "",
                 "State: <OUTPUT>/_extract/ledger.jsonl (resume), failures.jsonl, summary.json.",
                 "Exit code 2 when any file or block failed."));

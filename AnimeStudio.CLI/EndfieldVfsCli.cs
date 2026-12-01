@@ -155,7 +155,7 @@ namespace AnimeStudio.CLI
 
         private static void RunDump(VfsOptions options)
         {
-            var loader = new EndfieldVfsLoader(options.StreamingAssets, options.FallbackAssets);
+            var loader = new EndfieldVfsLoader(options.StreamingAssets, options.FallbackAssets, options.SupplementAssets);
             using var packedStore = UnityDocumentStoreWriter.Open(
                 options.PackedGameStore == null ? null : new FileInfo(options.PackedGameStore),
                 "endfield.game-file-store.v1");
@@ -172,7 +172,7 @@ namespace AnimeStudio.CLI
 
         private static void RunStream(VfsOptions options)
         {
-            var loader = new EndfieldVfsLoader(options.StreamingAssets, options.FallbackAssets);
+            var loader = new EndfieldVfsLoader(options.StreamingAssets, options.FallbackAssets, options.SupplementAssets);
             var emittedCount = 0;
             var errorCount = 0;
             var enforceErrors = false;
@@ -284,7 +284,7 @@ namespace AnimeStudio.CLI
             var temporarySummary = CreateSiblingTemporaryPath(finalSummary);
             try
             {
-                var loader = new EndfieldVfsLoader(options.StreamingAssets, options.FallbackAssets);
+                var loader = new EndfieldVfsLoader(options.StreamingAssets, options.FallbackAssets, options.SupplementAssets);
                 var catalog = loader.DiscoverCatalog();
                 var inputs = new List<EndfieldVfsCorpusFile>();
                 var presentRawIds = new HashSet<byte>();
@@ -467,7 +467,7 @@ namespace AnimeStudio.CLI
             var failureDiagnostics = new JArray();
             try
             {
-                var loader = new EndfieldVfsLoader(options.StreamingAssets, options.FallbackAssets);
+                var loader = new EndfieldVfsLoader(options.StreamingAssets, options.FallbackAssets, options.SupplementAssets);
                 var game = GameManager.GetGame(GameType.ArknightsEndfield)
                     ?? throw new InvalidOperationException("Arknights Endfield game profile is unavailable");
                 using (var compressedLedger = File.Create(temporaryLedger))
@@ -1076,12 +1076,16 @@ namespace AnimeStudio.CLI
         }
 
         /// <summary>Writes the compact JSONL VFS index (every block, Persistent over StreamingAssets) to <paramref name="output"/>.</summary>
-        internal static void WriteIndexJsonLines(string primary, string fallback, string output, bool verifyMd5, Action<int> onChunkIndexed = null)
+        internal static void WriteIndexJsonLines(string primary, string fallback, string output, bool verifyMd5, Action<int> onChunkIndexed = null) =>
+            WriteIndexJsonLines(primary, fallback, null, output, verifyMd5, onChunkIndexed);
+
+        internal static void WriteIndexJsonLines(string primary, string fallback, IReadOnlyList<string> supplements, string output, bool verifyMd5, Action<int> onChunkIndexed = null)
         {
             RunVfsIndex(new VfsOptions
             {
                 StreamingAssets = primary,
                 FallbackAssets = fallback,
+                SupplementAssets = supplements ?? Array.Empty<string>(),
                 Output = output,
                 UseJsonLines = true,
                 VerifyMd5 = verifyMd5,
@@ -1123,7 +1127,7 @@ namespace AnimeStudio.CLI
         private static void RunVfsIndexJson(VfsOptions options)
         {
 
-            var loader = new EndfieldVfsLoader(options.StreamingAssets, options.FallbackAssets);
+            var loader = new EndfieldVfsLoader(options.StreamingAssets, options.FallbackAssets, options.SupplementAssets);
             var blocks = new JArray();
             var flatFiles = new JArray();
             var missingBlocks = new JArray();
@@ -1472,7 +1476,7 @@ namespace AnimeStudio.CLI
                 Directory.CreateDirectory(outputParent);
             }
 
-            var loader = new EndfieldVfsLoader(options.StreamingAssets, options.FallbackAssets);
+            var loader = new EndfieldVfsLoader(options.StreamingAssets, options.FallbackAssets, options.SupplementAssets);
             var totalBlocks = 0;
             var totalChunks = 0;
             var totalFiles = 0;
@@ -2163,6 +2167,7 @@ namespace AnimeStudio.CLI
         {
             public string StreamingAssets { get; set; }
             public string FallbackAssets { get; set; }
+            public IReadOnlyList<string> SupplementAssets { get; set; } = Array.Empty<string>();
             public string Output { get; set; }
             public string PackedGameStore { get; set; }
             public string OutputDisplay { get; set; }

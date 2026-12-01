@@ -149,6 +149,7 @@ static class Program
         WwiseIndexTests.Run();
         DocumentStoreTests.Run();
         Il2CppTests.Run();
+        TestMissingChunksFromSupplementCache();
         Console.WriteLine("Managed-reference and VFS recovery tests passed.");
         return 0;
     }
@@ -1730,7 +1731,7 @@ static class Program
         foreach (var blockType in Enum.GetValues<EndfieldVfsBlockType>())
         {
             var decoder = EndfieldVfsExtract.DecoderFor((byte)blockType);
-            if (decoder is not ("raw" or "sparkbuffer-json" or "lua" or "usm" or "akpk" or "compress-data"))
+            if (decoder is not ("raw" or "sparkbuffer-json" or "lua" or "usm" or "akpk" or "compress-data" or "bundle-manifest"))
                 throw new InvalidOperationException($"unexpected decoder {decoder} for {blockType}");
         }
         AssertEqual("raw", EndfieldVfsExtract.DecoderFor(23), "unknown block type 23 is extracted raw");
@@ -2131,6 +2132,81 @@ static class Program
         using var gzip = new GZipStream(input, CompressionMode.Decompress);
         using var reader = new StreamReader(gzip, new System.Text.UTF8Encoding(false));
         return reader.ReadToEnd();
+    }
+
+    /// <summary>
+    /// A chunk the metadata lists but the folder lacks is reported with its VFS path and length, is read from the
+    /// missing-file cache (a supplement searched after the local folders), and the online options round-trip through
+    /// a saved task. No network: the cache is filled by hand.
+    /// </summary>
+    private static void TestMissingChunksFromSupplementCache()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"animestudio-missing-{Guid.NewGuid():N}");
+        var game = Path.Combine(root, "game");
+        var cache = Path.Combine(root, "cache");
+        Directory.CreateDirectory(game);
+        try
+        {
+            PrepareAuditCatalog(game);
+            var payload = "{\"hello\":1}"u8.ToArray();
+            WriteAuditBlock(game, EndfieldVfsBlockType.JsonData, "Data/Json/a.json", payload, writeChunk: false);
+            var hash = EndfieldVfsHash.VfsBlockHash(EndfieldVfsBlockType.JsonData.GetName(), EndfieldVfsKeys.UnityHashSecret);
+            const string chunk = "00000000000000000000000000000000.chk";
+            var input = new EndfieldVfsInput(game, game, null);
+            var missing = EndfieldVfsMissingChunks.Find(input);
+            AssertEqual(1, missing.Count, "one listed chunk is missing");
+            AssertEqual($"VFS/{hash}/{chunk}", missing[0].RelativePath, "missing chunk path below the assets folder");
+            AssertEqual((long)payload.Length, missing[0].Length, "missing chunk length from the metadata");
+            AssertEqual("game", missing[0].Layer, "missing chunk layer");
+            AssertEqual("JsonData", missing[0].BlockType, "missing chunk block type");
+
+            var log = new StringWriter();
+            var unchanged = EndfieldMissingFiles.Prepare(game, input, new MissingFilesOptions(), log);
+            AssertEqual(0, unchanged.Supplements.Count, "without online options no cache is used");
+            AssertEqual(true, log.ToString().Contains("--check-missing", StringComparison.Ordinal), "the local report names the online options");
+
+            Directory.CreateDirectory(Path.Combine(cache, "VFS", hash));
+            File.WriteAllBytes(Path.Combine(cache, "VFS", hash, chunk), payload);
+            var withCache = input with { Supplements = new[] { cache } };
+            AssertEqual(0, EndfieldVfsMissingChunks.Find(withCache).Count, "the cached chunk is found");
+            var loader = withCache.CreateLoader();
+            var entry = loader.DiscoverCatalog().Single(e => e.HashDirectory == hash);
+            AssertEqual(Path.Combine(cache, "VFS", hash, chunk), loader.ResolveChunkPath(entry, entry.CanonicalInfo!.Chunks[0]), "the cache supplies the chunk");
+            var output = Path.Combine(root, "out");
+            var extracted = EndfieldVfsExtract.Extract(new EndfieldVfsExtract.Options { Primary = game, Supplements = withCache.Supplements, Output = output, VerifyMd5 = true, Jobs = 1 }, TextWriter.Null)
+                .Single(b => b.BlockType == "JsonData");
+            AssertEqual(0, extracted.Missing, "vfs-extract reads the cached chunk");
+            AssertBytesEqual(payload, File.ReadAllBytes(Directory.EnumerateFiles(Path.Combine(output, "JsonData"), "a.json", SearchOption.AllDirectories).Single()), "cached chunk extracts byte-exact");
+
+            var local = Path.Combine(game, "VFS", hash, chunk);
+            File.WriteAllBytes(local, payload);
+            AssertEqual(local, loader.ResolveChunkPath(entry, entry.CanonicalInfo.Chunks[0]), "local chunks win over the cache");
+
+            var options = new MissingFilesOptions();
+            var args = new[] { "x", "--server", "cn", "--platform", "android", "--game-version", "1.7.2", "--online-cache", cache, "--download-missing", "--other" };
+            var consumed = new List<string>();
+            for (var i = 1; i < args.Length; i++)
+                if (!options.TryParse(args, ref i))
+                    consumed.Add(args[i]);
+            AssertEqual("--other", string.Join(",", consumed), "only the online options are consumed");
+            AssertEqual(("cn", "android", "1.7.2", cache, true, true), (options.Server, options.Platform, options.GameVersion, options.CacheRoot, options.Download, options.Online), "online options parse");
+            var source = EndfieldMissingFiles.ResolveSource(game, new MissingFilesOptions { GameVersion = "1.7.2" });
+            AssertEqual(("global", "pc", "1.7.2"), (source.Server, source.Platform, source.Version), "the build defaults to global pc");
+            AssertThrowsWithMessage<ArgumentException>(() => EndfieldMissingFiles.ResolveSource(game, new MissingFilesOptions()), "--game-version",
+                "an undetectable version asks for --game-version");
+            AssertThrowsWithMessage<ArgumentException>(() => EndfieldMissingFiles.Resolve(game, input, new MissingFilesOptions { GameVersion = "1.7.2", CacheRoot = Path.Combine(game, "cache") }, TextWriter.Null),
+                "inside the game folder", "a cache inside the game folder is refused");
+
+            var task = new EndfieldDecompileTask { GameFolder = game, Steps = new[] { "vfs" }, Server = "cn", Platform = "android", GameVersion = "1.7.2", OnlineCache = cache, DownloadMissing = true };
+            var saved = string.Join(" ", task.Arguments(output));
+            AssertEqual(true, saved.Contains($"--server cn --platform android --game-version 1.7.2 --online-cache {cache}", StringComparison.Ordinal) && saved.EndsWith("--download-missing", StringComparison.Ordinal),
+                "a saved task resumes with the same build and cache");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
     }
 
     private static void PrepareAuditCatalog(string root)

@@ -26,7 +26,7 @@ namespace AnimeStudio.CLI
         internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "memorypack", "cabmaps", "assets", "loose", "report", "resources" };
         private static readonly string[] DefaultSteps = Steps.Where(step => step is not ("loose" or "resources")).ToArray();
 
-        internal const string Help = """
+        internal const string Help = $"""
             Usage: AnimeStudio.CLI.exe decompile-game <GAME_FOLDER> -o <OUTPUT> [OPTIONS]
                    AnimeStudio.CLI.exe decompile-game --resume <OUTPUT>
 
@@ -55,6 +55,9 @@ namespace AnimeStudio.CLI
                   --resources-repo <DIR>       Also export the text and data repository tree (adds the resources step).
                   --resources-platform <NAME>  Platform folder in that repository (default: pc).
                   --resources-label <TEXT>     Version label for the repository, for example 1.7.2.
+
+            Chunks missing locally (the build being extracted, looked up on the official public CDN):
+            {MissingFilesOptions.HelpLines}
             """;
 
         private sealed class State
@@ -80,8 +83,11 @@ namespace AnimeStudio.CLI
             var managedOutputs = ManagedDumpOutputs.Default;
             int? maxChunks = null;
             var verify = true;
+            var online = new MissingFilesOptions();
             for (var i = 1; i < args.Length; i++)
             {
+                if (online.TryParse(args, ref i))
+                    continue;
                 switch (args[i])
                 {
                     case "-o":
@@ -150,9 +156,10 @@ namespace AnimeStudio.CLI
             if (outputFromGame != ".." && !outputFromGame.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(outputFromGame))
                 throw new ArgumentException("Choose an output folder outside the game installation.");
             var roots = EndfieldVfsInput.Find(game) ?? throw new FileNotFoundException($"No VFS folder in {game}. Open one extracted package or prepared resource version.");
+            roots = EndfieldMissingFiles.Prepare(game, roots, online, Console.Out);
             var gameData = roots.DataDirectory;
             var looseFiles = FindLooseFiles(gameData).ToList();
-            var loader = new EndfieldVfsLoader(roots.Primary, roots.Fallback);
+            var loader = roots.CreateLoader();
             var catalog = loader.DiscoverCatalog();
             var bundleBlocks = catalog.Where(IsBundle).ToList();
             Il2CppInputs? inputs = null;
@@ -189,6 +196,11 @@ namespace AnimeStudio.CLI
                 ResourcesRepository = resourcesRepo == null ? null : Path.GetFullPath(resourcesRepo),
                 ResourcesPlatform = resourcesRepo == null ? null : resourcesPlatform,
                 ResourcesLabel = resourcesLabel,
+                Server = online.Server,
+                Platform = online.Platform,
+                GameVersion = online.GameVersion,
+                OnlineCache = online.CacheRoot == null ? null : Path.GetFullPath(online.CacheRoot),
+                DownloadMissing = online.Download,
                 Tool = typeof(EndfieldDecompileGame).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
             }.Save(output);
 
@@ -252,7 +264,7 @@ namespace AnimeStudio.CLI
                         Fail("vfs", "catalog", "No VFS blocks found.");
                         return;
                     }
-                    var options = new EndfieldVfsExtract.Options { Primary = roots.Primary, Fallback = roots.Fallback, Output = vfsDir, VerifyMd5 = verify };
+                    var options = new EndfieldVfsExtract.Options { Primary = roots.Primary, Fallback = roots.Fallback, Supplements = roots.Supplements, Output = vfsDir, VerifyMd5 = verify };
                     foreach (var entry in catalog.Where(e => !IsBundle(e)))
                         options.BlockHashes.Add(entry.HashDirectory);
                     if (options.BlockHashes.Count == 0)
@@ -276,7 +288,7 @@ namespace AnimeStudio.CLI
                     Directory.CreateDirectory(Path.GetDirectoryName(indexPath)!);
                     var total = catalog.Sum(entry => entry.CanonicalInfo?.Chunks.Count ?? 0);
                     Progress("index", 0, total);
-                    EndfieldVfsCli.WriteIndexJsonLines(roots.Primary, roots.Fallback, indexPath, verify, done =>
+                    EndfieldVfsCli.WriteIndexJsonLines(roots.Primary, roots.Fallback, roots.Supplements, indexPath, verify, done =>
                     {
                         if (done % 8 == 0 || done == total)
                             Progress("index", done, total);
@@ -701,6 +713,7 @@ namespace AnimeStudio.CLI
                 var overlay = roots.Fallback == null ? null : Path.GetFullPath(Path.Combine(roots.Primary, "VFS", entry.HashDirectory));
                 var inStreaming = new List<BundleSlot>();
                 var inOverlay = new List<BundleSlot>();
+                var inSupplement = new Dictionary<string, List<BundleSlot>>(StringComparer.OrdinalIgnoreCase);
                 foreach (var chunk in entry.CanonicalInfo.Chunks)
                 {
                     string path;
@@ -708,13 +721,20 @@ namespace AnimeStudio.CLI
                     catch (EndfieldVfsChunkNotFoundException) { continue; }
                     var folder = Path.GetDirectoryName(path)!;
                     var target = string.Equals(folder, dir, StringComparison.OrdinalIgnoreCase) ? inStreaming
-                        : overlay != null && string.Equals(folder, overlay, StringComparison.OrdinalIgnoreCase) ? inOverlay : null;
+                        : overlay != null && string.Equals(folder, overlay, StringComparison.OrdinalIgnoreCase) ? inOverlay
+                        : roots.Supplements.Any(s => string.Equals(folder, Path.GetFullPath(Path.Combine(s, "VFS", entry.HashDirectory)), StringComparison.OrdinalIgnoreCase))
+                            ? (inSupplement.TryGetValue(folder, out var list) ? list : inSupplement[folder] = new List<BundleSlot>()) : null;
                     target?.AddRange(chunk.Files.Select(file => new BundleSlot(path, file.Offset)));
                 }
                 if (inStreaming.Count > 0)
                     yield return (name, dir, inStreaming);
                 if (inOverlay.Count > 0)
                     yield return (entry.CanonicalInfo.BlockType == EndfieldVfsBlockType.Bundle ? "endfield-persistent" : "endfield-init-persistent", overlay!, inOverlay);
+                // Chunks downloaded for the missing-file cache map under their own names, after the local maps.
+                var supplementIndex = 0;
+                foreach (var (folder, slots) in inSupplement.OrderBy(s => s.Key, StringComparer.OrdinalIgnoreCase))
+                    yield return ((entry.CanonicalInfo.BlockType == EndfieldVfsBlockType.Bundle ? "endfield-online" : "endfield-init-online") +
+                        (supplementIndex++ == 0 ? "" : "-" + supplementIndex), folder, slots);
             }
         }
 

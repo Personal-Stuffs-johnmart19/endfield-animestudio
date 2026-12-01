@@ -21,6 +21,13 @@ namespace AnimeStudio.Endfield
         public string? ResourcesPlatform { get; set; }
         public string? ResourcesLabel { get; set; }
         public string? Tool { get; set; }
+        /// <summary>Selected build: server (global or cn), platform (pc or android) and game version.</summary>
+        public string? Server { get; set; }
+        public string? Platform { get; set; }
+        public string? GameVersion { get; set; }
+        /// <summary>Cache root of files downloaded from the official CDN for chunks missing locally.</summary>
+        public string? OnlineCache { get; set; }
+        public bool DownloadMissing { get; set; }
 
         public static string ReceiptPath(string output) => Path.Combine(output, "_decompile", "task.json");
 
@@ -47,8 +54,14 @@ namespace AnimeStudio.Endfield
             Add("--resources-repo", ResourcesRepository);
             Add("--resources-platform", ResourcesPlatform);
             Add("--resources-label", ResourcesLabel);
+            Add("--server", Server);
+            Add("--platform", Platform);
+            Add("--game-version", GameVersion);
+            Add("--online-cache", OnlineCache);
             if (RequireFullyDecoded)
                 args.Add("--require-fully-decoded");
+            if (DownloadMissing)
+                args.Add("--download-missing");
             return args.ToArray();
 
             void Add(string flag, string? value)

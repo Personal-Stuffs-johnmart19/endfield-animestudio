@@ -106,6 +106,11 @@ package folder in `file_path`, e.g. `1.7.2_<rand_str>`).
 - `{path}/patch.json`: plain JSON in the patch.json schema above; diffs are served
   at `{path}/Patch/{patch}`.
 
+Older game versions are still answered (for example `version=1.6.4` with that package's
+`rand_str` returned the final 1.6 resource release `11944529-13`, observed 2026-12-01), as is
+`platform=Android` with the Windows package's `rand_str`. `missing-files` uses this to look up chunks
+of an exact server, platform and version.
+
 This is the same hot-update CDN the client uses after launch. The client's
 `get_server_list` style config belongs to the game server login flow and is not
 called.

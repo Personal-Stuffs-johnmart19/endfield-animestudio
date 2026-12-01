@@ -6,6 +6,7 @@ using AnimeStudio.GUI.PackageBrowser;
 // GUI smoke test: opens every Endfield window, lets its start-up work finish, checks the controls a user needs are
 // there and working (menu entries, tool help, video list, package tabs), and renders each window to a PNG for review.
 //   AnimeStudio.GUI.Tests <screenshot-folder> [--decompile-output DIR] [--game DIR] [--offscreen] [--export-test-video]
+//                         [--missing-test-input PARTIAL_VFS_DIR [--missing-test-version 1.7.2] [--missing-test-server global] [--missing-test-platform pc]]
 internal static class Program
 {
     private static readonly List<string> Failures = new();
@@ -95,6 +96,7 @@ internal static class Program
                        Field<TextBox>(decompile, "_output").Text.Contains(gameVersion.Version, StringComparison.Ordinal),
                     "decompile proposes the detected game version for the label and output folder");
             Expect(Field<Button>(decompile, "_resumeTask").Enabled, "the saved task picker is available");
+            TestGameSource(decompile, args, game);
             var extractionInput = Option(args, "--extract-test-input");
             if (extractionInput != null)
             {
@@ -310,6 +312,71 @@ internal static class Program
         File.WriteAllLines(report, Failures.Count == 0 ? new[] { "GUI smoke test passed." } : Failures);
         Console.WriteLine(Failures.Count == 0 ? "GUI smoke test passed." : string.Join(Environment.NewLine, Failures));
         return Failures.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// The build selector and missing-file download of the decompile window. Offline: the server, platform and version
+    /// choices and the CLI options they produce. With --missing-test-input DIR (a partial VFS folder) and network: the
+    /// check finds missing chunks on the official CDN, a declined prompt downloads nothing, an accepted prompt downloads
+    /// and verifies them into a cache below the screenshot folder, and a second check finds nothing missing.
+    /// </summary>
+    private static void TestGameSource(DecompileGameForm decompile, string[] args, string? game)
+    {
+        var source = Field<GameSourcePanel>(decompile, "_source");
+        var server = Field<ComboBox>(source, "_server");
+        var platform = Field<ComboBox>(source, "_platform");
+        var version = Field<ComboBox>(source, "_version");
+        Expect(source.Visible && server.Visible && platform.Visible && version.Visible, "decompile shows the server, platform and version of the build");
+        Expect(server.Items.Cast<string>().SequenceEqual(new[] { "global", "cn" }), "the server choice lists global and cn");
+        Expect(platform.Items.Cast<string>().SequenceEqual(new[] { "pc", "android" }), "the platform choice lists pc and android");
+        Expect(Field<Button>(source, "_check").Visible && Field<Button>(source, "_listVersions").Visible, "decompile offers the missing-file check and the online version list");
+        if (AnimeStudio.Endfield.EndfieldGameVersion.Detect(game) is { } detected)
+        {
+            Expect(version.Text == detected.Version, "the build version is proposed from the game folder");
+            Expect(source.Arguments().SequenceEqual(new[] { "--server", "global", "--platform", "pc", "--game-version", detected.Version, "--online-cache", Path.GetFullPath(source.CacheRoot) }),
+                "the selected build is passed to decompile-game");
+        }
+        if (Option(args, "--missing-test-input") is not { } partial)
+            return;
+
+        var cacheRoot = Path.Combine(_shots, "missing-files-cache");
+        if (Directory.Exists(cacheRoot))
+            Directory.Delete(cacheRoot, recursive: true);
+        Field<TextBox>(decompile, "_game").Text = partial;
+        source.CacheRoot = cacheRoot;
+        server.SelectedItem = Option(args, "--missing-test-server") ?? "global";
+        platform.SelectedItem = Option(args, "--missing-test-platform") ?? "pc";
+        version.Text = Option(args, "--missing-test-version") ?? "1.7.2";
+        var plan = Await(source.CheckAsync(), 600_000);
+        var label = Field<Label>(source, "_missing");
+        Expect(plan is { Available.Count: > 0 } && label.Text.Contains("available online", StringComparison.Ordinal) && Field<Button>(source, "_download").Visible,
+            $"the check finds missing chunks the CDN serves and offers the download ({label.Text})");
+        Capture(decompile, "decompile-missing-files-offer");
+        if (plan is not { Available.Count: > 0 })
+            return;
+
+        string? question = null;
+        source.Confirm = text => { question = text; return false; };
+        Expect(!Await(source.OfferDownloadAsync(), 10_000) && !Directory.Exists(Path.Combine(source.Source!.CacheFolder(cacheRoot), "VFS")),
+            "declining the prompt downloads nothing");
+        Expect(question != null && question.Contains($"{plan.Available.Count:N0} missing files", StringComparison.Ordinal) &&
+               question.Contains(AnimeStudio.Packages.Download.Format.Bytes(plan.AvailableBytes), StringComparison.Ordinal),
+            "the prompt states the file count and size before downloading");
+        source.Confirm = _ => true;
+        Expect(Await(source.OfferDownloadAsync(), 1_800_000), $"the accepted download completes with every file verified ({label.Text})");
+        Expect(plan.Available.All(f => new FileInfo(f.Destination).Length == f.Entry.Size) &&
+               File.Exists(Path.Combine(plan.CacheFolder, AnimeStudio.Packages.Online.MissingFilesResolver.ReceiptName)),
+            "downloads land in the cache with the published sizes and a receipt");
+        Expect(!Path.GetFullPath(plan.CacheFolder).StartsWith(Path.GetFullPath(partial), StringComparison.OrdinalIgnoreCase), "the cache is outside the input folder");
+        var recheck = Await(source.CheckAsync(), 600_000);
+        Expect(recheck is { Available.Count: 0, Unavailable.Count: 0 }, $"after the download nothing is missing ({label.Text})");
+        Capture(decompile, "decompile-missing-files-done");
+    }
+
+    private static T Await<T>(Task<T> task, int timeoutMs)
+    {
+        WaitFor(() => task.IsCompleted, timeoutMs);
+        return task.IsCompletedSuccessfully ? task.Result : default!;
     }
 
     private static string? Option(string[] args, string name)

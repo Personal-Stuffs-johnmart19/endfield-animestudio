@@ -22,7 +22,16 @@ namespace AnimeStudio.Endfield
         private readonly string fallbackVfsPath;
         private readonly ConcurrentDictionary<(string Path, EndfieldVfsChunkDigestRule Rule), Lazy<ChunkDigest>> chunkDigests = new(ChunkDigestKeyComparer.Instance);
 
-        public EndfieldVfsLoader(string streamingAssetsPath, string fallbackAssetsPath = null)
+        private readonly string[] supplementVfsPaths;
+
+        /// <param name="streamingAssetsPath">Primary folder holding VFS (Persistent overlay or StreamingAssets).</param>
+        /// <param name="fallbackAssetsPath">Optional StreamingAssets folder under a Persistent overlay.</param>
+        /// <param name="supplementAssetsPaths">
+        /// Optional read-only folders holding a VFS tree of separately downloaded chunks (the online missing-file cache).
+        /// They are searched for a chunk only after the primary and fallback folders; block metadata always comes from
+        /// the primary and fallback folders, so a supplement never changes which game version is read.
+        /// </param>
+        public EndfieldVfsLoader(string streamingAssetsPath, string fallbackAssetsPath = null, IEnumerable<string> supplementAssetsPaths = null)
         {
             vfsPath = Path.Combine(streamingAssetsPath, VfsDirectoryName);
             if (!string.IsNullOrEmpty(fallbackAssetsPath))
@@ -33,6 +42,28 @@ namespace AnimeStudio.Endfield
                     fallbackVfsPath = candidate;
                 }
             }
+            supplementVfsPaths = (supplementAssetsPaths ?? Enumerable.Empty<string>())
+                .Where(path => !string.IsNullOrEmpty(path))
+                .Select(path => Path.Combine(Path.GetFullPath(path), VfsDirectoryName))
+                .Where(Directory.Exists)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+
+        /// <summary>Folders (each holding VFS) searched for chunks missing from the primary and fallback folders.</summary>
+        public IReadOnlyList<string> SupplementAssetsPaths => supplementVfsPaths.Select(path => Directory.GetParent(path)?.FullName ?? path).ToArray();
+
+        private string FindSupplementChunk(string hashDirectory, string chunkName)
+        {
+            foreach (var root in supplementVfsPaths)
+            {
+                var path = Path.Combine(root, hashDirectory, chunkName);
+                if (File.Exists(path))
+                {
+                    return path;
+                }
+            }
+            return null;
         }
 
         public string BlockDirectoryName(EndfieldVfsBlockType blockType) =>
@@ -170,7 +201,8 @@ namespace AnimeStudio.Endfield
                     return path;
                 }
             }
-            throw new EndfieldVfsChunkNotFoundException(chunk.FileName);
+            return FindSupplementChunk(entry.HashDirectory, chunk.FileName)
+                ?? throw new EndfieldVfsChunkNotFoundException(chunk.FileName);
         }
 
         private static void AddDirectoryNames(string root, HashSet<string> names)
@@ -309,7 +341,8 @@ namespace AnimeStudio.Endfield
                 }
             }
 
-            throw new EndfieldVfsChunkNotFoundException(chunkName);
+            return FindSupplementChunk(blockDirName, chunkName)
+                ?? throw new EndfieldVfsChunkNotFoundException(chunkName);
         }
 
         public byte[] ExtractFileToBytes(
