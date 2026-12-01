@@ -1,0 +1,11 @@
+{
+  "name": "Cpp2IL",
+  "repository": "https://github.com/SamboyCoding/Cpp2IL",
+  "branch": "development",
+  "commit": "e57e5d5f1ccf7e59ee8e6ef90c4d267a2ab84d5b",
+  "commitDate": "2026-11-28",
+  "latestRelease": "2022.1.0-pre-release.21",
+  "license": "MIT (LICENSE in this directory)",
+  "vendoredProjects": ["LibCpp2IL", "Cpp2IL.Core", "StableNameDotNet", "WasmDisassembler"],
+  "localChanges": "git log -- ThirdParty/Cpp2IL after the vendoring commit"
+}
