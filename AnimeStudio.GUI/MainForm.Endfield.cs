@@ -20,9 +20,22 @@ namespace AnimeStudio.GUI
             menu.DropDownItems.Add(new ToolStripMenuItem("Open managed dump...", null, (_, _) => OpenManagedDump()));
             menu.DropDownItems.Add(new ToolStripMenuItem("Code browser", null, (_, _) => ShowCodeBrowser()));
             menu.DropDownItems.Add(new ToolStripSeparator());
-            menu.DropDownItems.Add(new ToolStripMenuItem("Decompile full game...", null, (_, _) => new DecompileGameForm(AskGameFolder()).Show(this)));
+            menu.DropDownItems.Add(new ToolStripMenuItem("Decompile game...", null, (_, _) => ShowGameDecompile()));
             menuStrip1.Items.Insert(Math.Max(0, menuStrip1.Items.IndexOf(miscToolStripMenuItem)), menu);
             Il2CppSession.RestoreLast();
+        }
+
+        private void ShowGameDecompile()
+        {
+            var remembered = Properties.Settings.Default.endfieldGameFolder;
+            var suggestion = EndfieldInstallLocator.IsInstall(_endfieldGameFolder) ? _endfieldGameFolder
+                : EndfieldInstallLocator.IsInstall(remembered) ? remembered : EndfieldInstallLocator.Find().FirstOrDefault();
+            new DecompileGameForm(suggestion, folder =>
+            {
+                _endfieldGameFolder = folder;
+                Properties.Settings.Default.endfieldGameFolder = folder;
+                Properties.Settings.Default.Save();
+            }).Show(this);
         }
 
         /// <summary>

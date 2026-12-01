@@ -23,7 +23,7 @@ namespace AnimeStudio.CLI
     internal static class EndfieldDecompileGame
     {
         internal const string Command = "decompile-game";
-        internal static readonly string[] Steps = { "il2cpp", "vfs", "memorypack", "cabmaps", "assets", "report" };
+        internal static readonly string[] Steps = { "il2cpp", "vfs", "memorypack", "cabmaps", "assets", "loose", "report" };
 
         internal const string Help = """
             Usage: AnimeStudio.CLI.exe decompile-game <GAME_FOLDER> -o <OUTPUT> [OPTIONS]
@@ -33,7 +33,8 @@ namespace AnimeStudio.CLI
               vfs         vfs-extract of every block except Bundle and InitBundle           -> vfs/
               memorypack  JsonData and JsonLip* MemoryPack binaries to JSON                  -> json-decoded/
               cabmaps     CAB maps for Bundle, InitBundle and the Persistent overlay         -> cabmaps/
-              assets      every bundle chunk exported (Convert) with the CAB maps            -> assets/<block>/<chunk>/
+              assets      every bundle chunk exported (Convert) with the CAB maps           -> assets/<block>/<block-hash>/<chunk>/
+              loose       byte-exact standalone Unity data and resources                    -> loose/
               report      decompile-report.json (per-type coverage) and failures.jsonl
 
             Run the same command again to resume; finished steps and chunks are skipped.
@@ -42,7 +43,7 @@ namespace AnimeStudio.CLI
               -o, --output <OUTPUT>    Output folder (required).
                   --steps <LIST>       Comma list of the steps above to run. [default: all]
                   --max-chunks <N>     Export at most N more bundle chunks in this run (for sampling).
-                  --verify-md5         Verify chunk and file MD5s during vfs-extract.
+                  --verify-md5         Explicitly request the default MD5 verification.
             """;
 
         private sealed class State
@@ -59,7 +60,7 @@ namespace AnimeStudio.CLI
             string? game = null, output = null;
             var steps = new HashSet<string>(Steps, StringComparer.OrdinalIgnoreCase);
             int? maxChunks = null;
-            var verify = false;
+            var verify = true;
             for (var i = 1; i < args.Length; i++)
             {
                 switch (args[i])
@@ -70,6 +71,8 @@ namespace AnimeStudio.CLI
                         break;
                     case "--steps":
                         steps = new HashSet<string>(Next(args, ref i).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
+                        if (steps.Count == 0)
+                            throw new ArgumentException("Select at least one extraction step.");
                         if (steps.FirstOrDefault(s => !Steps.Contains(s, StringComparer.OrdinalIgnoreCase)) is { } unknown)
                             throw new ArgumentException($"Unknown step '{unknown}'; steps are {string.Join(", ", Steps)}.");
                         break;
@@ -93,6 +96,7 @@ namespace AnimeStudio.CLI
                 throw new ArgumentException("Give the game folder: the one that contains Endfield_Data and GameAssembly.dll.");
             if (output == null)
                 throw new ArgumentException("Give the output folder with -o.");
+            steps.Add("report");
 
             game = Path.GetFullPath(game);
             output = Path.GetFullPath(output);
@@ -100,13 +104,15 @@ namespace AnimeStudio.CLI
             if (outputFromGame != ".." && !outputFromGame.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(outputFromGame))
                 throw new ArgumentException("Choose an output folder outside the game installation.");
             var roots = FindVfsRoots(game) ?? throw new FileNotFoundException($"No Endfield_Data/Persistent/VFS or StreamingAssets/VFS under {game}.");
+            var gameData = Directory.Exists(Path.Combine(game, "Endfield_Data")) ? Path.Combine(game, "Endfield_Data") : game;
+            var looseFiles = FindLooseFiles(gameData).ToList();
             var loader = new EndfieldVfsLoader(roots.Primary, roots.Fallback);
             var catalog = loader.DiscoverCatalog();
             var bundleBlocks = catalog.Where(IsBundle).ToList();
             Il2CppInputs? inputs = null;
             try { inputs = Il2CppInputs.Locate(game); }
             catch (FileNotFoundException) when (!steps.Contains("il2cpp")) { }
-            var identity = InputIdentity(game, roots, catalog, inputs, verify);
+            var identity = InputIdentity(game, roots, catalog, inputs, looseFiles, verify);
             Directory.CreateDirectory(output);
             var stateDir = Path.Combine(output, "_decompile");
             Directory.CreateDirectory(stateDir);
@@ -175,7 +181,7 @@ namespace AnimeStudio.CLI
                         options.BlockHashes.Add(entry.HashDirectory);
                     if (options.BlockHashes.Count == 0)
                         return;
-                    foreach (var block in EndfieldVfsExtract.Extract(options, Console.Out))
+                    foreach (var block in EndfieldVfsExtract.Extract(options, Console.Out, (done, total) => Progress("vfs", done, total)))
                     {
                         if (block.BlockError != null)
                             Fail("vfs", block.HashDirectory, block.BlockError);
@@ -206,8 +212,10 @@ namespace AnimeStudio.CLI
                         return;
                     }
                     var decoder = new MemoryPackDataDecoder(new MemoryPackDecoder(MemoryPackSchema.Load(schemaPath), MemoryPackStringPool.Load(poolDir)));
+                    var processed = 0;
                     foreach (var block in binaryBlocks)
                     {
+                        Progress("memorypack", processed++, binaryBlocks.Length);
                         var json = Path.Combine(vfsDir, block, "Data", "Json");
                         if (!Directory.Exists(json))
                         {
@@ -218,6 +226,7 @@ namespace AnimeStudio.CLI
                         if (summary.Failed > 0)
                             Fail("memorypack", block, $"{summary.Failed} files did not decode exactly; see json-decoded/{block}/decode-results.jsonl");
                     }
+                    Progress("memorypack", processed, binaryBlocks.Length);
                 });
 
             var mapsDir = Path.Combine(output, "cabmaps");
@@ -227,8 +236,10 @@ namespace AnimeStudio.CLI
                 RunStep("cabmaps", () =>
                 {
                     Directory.CreateDirectory(mapsDir);
+                    var processed = 0;
                     foreach (var (name, dir) in mapSources)
                     {
+                        Progress("cabmaps", processed++, mapSources.Count);
                         var target = Path.Combine(mapsDir, name + ".bin");
                         File.Delete(target);
                         var child = RunChild(new[] { dir, Path.Combine(stateDir, "cabmap-scratch"), "--game", "ArknightsEndfield", "--map_op", "CABMap", "--map_name", name, "--cab_map_dir", mapsDir,
@@ -236,6 +247,7 @@ namespace AnimeStudio.CLI
                         if (!child.Complete || !File.Exists(target))
                             Fail("cabmaps", name, $"No complete CAB map was produced. {child.Diagnostic}");
                     }
+                    Progress("cabmaps", processed, mapSources.Count);
                 });
 
             var assetsDir = Path.Combine(output, "assets");
@@ -253,6 +265,8 @@ namespace AnimeStudio.CLI
                     var chunks = bundleBlocks.SelectMany(e => e.CanonicalInfo!.Chunks.Select(c => (Entry: e, Chunk: c))).ToList();
                     var attempts = 0;
                     var done = 0;
+                    var reused = 0;
+                    Progress("assets", 0, chunks.Count);
                     foreach (var (entry, chunk) in chunks)
                     {
                         var key = entry.HashDirectory + "/" + chunk.FileName;
@@ -261,6 +275,7 @@ namespace AnimeStudio.CLI
                         {
                             state.Failures.RemoveAll(f => f.Step == "assets" && f.Item == key);
                             done++;
+                            Progress("assets", attempts + ++reused, chunks.Count);
                             continue;
                         }
                         if (maxChunks.HasValue && attempts >= maxChunks.Value)
@@ -323,6 +338,7 @@ namespace AnimeStudio.CLI
                         {
                             DeleteChunkStaging(stateDir, staging);
                             DeleteChunkStaging(stateDir, Path.Combine(stateDir, "chunk-retired"));
+                            Progress("assets", attempts + reused, chunks.Count);
                         }
                     }
                     if (done < chunks.Count)
@@ -334,11 +350,36 @@ namespace AnimeStudio.CLI
                         Complete("assets");
                 }, mark: false);
 
+            var looseDir = Path.Combine(output, "loose");
+            var looseCopies = looseFiles.Select(source => (Source: source, Relative: Path.GetRelativePath(gameData, source))).ToList();
+            if (Should("loose", outputExists: false))
+                RunStep("loose", () =>
+                {
+                    var processed = 0;
+                    foreach (var file in looseCopies)
+                    {
+                        Progress("loose", processed++, looseCopies.Count);
+                        var target = EndfieldDumpProcessors.ResolveContainedPath(looseDir, file.Relative, rejectReparsePoints: true);
+                        if (SameFileBytes(file.Source, target))
+                            continue;
+                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                        var temporary = EndfieldDumpProcessors.ResolveContainedPath(looseDir, file.Relative + ".partial", rejectReparsePoints: true);
+                        File.Copy(file.Source, temporary, overwrite: true);
+                        if (!SameFileBytes(file.Source, temporary))
+                        {
+                            Fail("loose", file.Relative, "The copied Unity file does not match its source.");
+                            continue;
+                        }
+                        File.Move(temporary, target, overwrite: true);
+                    }
+                    Progress("loose", processed, looseCopies.Count);
+                });
+
             if (Should("report"))
                 RunStep("report", () =>
                 {
                     Complete("report");
-                    var report = BuildReport(output, catalog, state);
+                    var report = BuildReport(output, catalog, state, steps, looseCopies.Select(file => file.Relative).ToArray());
                     WriteAtomic(Path.Combine(output, "decompile-report.json"), JsonConvert.SerializeObject(report, Formatting.Indented));
                     Console.WriteLine($"[report] decompile-report.json written; {state.Failures.Count} current failures in failures.jsonl.");
                 }, mark: false);
@@ -365,6 +406,8 @@ namespace AnimeStudio.CLI
             InvalidDataException or InvalidOperationException or EndfieldVfsException or
             Cpp2IL.Core.Exceptions.LibCpp2ILInitializationException or System.ComponentModel.Win32Exception;
 
+        private static void Progress(string step, int done, int total) => Console.WriteLine($"[progress] {step} {done} {total}");
+
         private static bool IsBundle(EndfieldVfsCatalogEntry entry) =>
             entry.CanonicalInfo?.BlockType is EndfieldVfsBlockType.Bundle or EndfieldVfsBlockType.InitialBundle;
 
@@ -376,14 +419,14 @@ namespace AnimeStudio.CLI
                 if (state != null && string.Equals(state.InputIdentity, identity, StringComparison.Ordinal))
                     return state;
             }
-            else if (!new[] { "il2cpp", "vfs", "json-decoded", "cabmaps", "assets", "decompile-report.json", "failures.jsonl" }
+            else if (!new[] { "il2cpp", "vfs", "json-decoded", "cabmaps", "assets", "loose", "decompile-report.json", "failures.jsonl" }
                 .Any(name => File.Exists(Path.Combine(output, name)) || Directory.Exists(Path.Combine(output, name))))
                 return new State { InputIdentity = identity };
 
             throw new InvalidDataException("This output contains a legacy or different decompile run (game, VFS metadata, tool build, or MD5 policy changed). Choose a fresh output folder.");
         }
 
-        private static string InputIdentity(string game, (string Primary, string? Fallback) roots, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, Il2CppInputs? inputs, bool verify)
+        private static string InputIdentity(string game, (string Primary, string? Fallback) roots, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, Il2CppInputs? inputs, IReadOnlyList<string> looseFiles, bool verify)
         {
             var rows = new List<string?> { "endfield-decompile-v3", game, roots.Primary, roots.Fallback, verify.ToString() };
             foreach (var assembly in new[] { typeof(EndfieldDecompileGame).Assembly, typeof(EndfieldVfsLoader).Assembly,
@@ -406,6 +449,8 @@ namespace AnimeStudio.CLI
             AddFile(inputs?.GameDataPath is { } data ? Path.Combine(data, "globalgamemanagers") : null);
             AddFile(inputs?.UnityPlayerPath);
             AddFile(EndfieldUsmConverter.ResolveFfmpeg());
+            foreach (var path in looseFiles)
+                AddFile(path);
             foreach (var entry in catalog.OrderBy(e => e.HashDirectory, StringComparer.OrdinalIgnoreCase))
             {
                 rows.Add(entry.HashDirectory);
@@ -563,7 +608,7 @@ namespace AnimeStudio.CLI
         }
 
         /// <summary>Per block and per asset type: how many files exist, were decoded, kept raw or failed.</summary>
-        internal static object BuildReport(string output, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, object state)
+        private static object BuildReport(string output, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, State state, HashSet<string> selected, string[] looseFiles)
         {
             var blocks = catalog.Select(e => new
             {
@@ -620,13 +665,38 @@ namespace AnimeStudio.CLI
             return new
             {
                 generatedUtc = DateTime.UtcNow.ToString("o"),
+                selectedSteps = Steps.Where(selected.Contains),
+                selectionComplete = Steps.Where(selected.Contains).All(state.Done.ContainsKey) && !state.Failures.Any(f => selected.Contains(f.Step)),
+                fullRunComplete = Steps.All(state.Done.ContainsKey) && state.Failures.Count == 0,
                 state,
                 il2cpp,
                 blocks,
                 vfs,
                 memoryPack,
                 assets = new { chunksExported = chunksDone, chunksTotal = catalog.Where(IsBundle).Sum(e => e.CanonicalInfo!.Chunks.Count), filesByType = assetTypes },
+                loose = new { total = looseFiles.Length, raw = state.Done.ContainsKey("loose") ? looseFiles.Length : 0, files = looseFiles },
             };
+        }
+
+        private static IEnumerable<string> FindLooseFiles(string gameData)
+        {
+            return Directory.EnumerateFiles(gameData).Where(path =>
+            {
+                var name = Path.GetFileName(path);
+                return Path.GetExtension(name).ToLowerInvariant() is ".assets" or ".ress" or ".resource" ||
+                    name is "globalgamemanagers" or "boot.config" or "app.info" ||
+                    (name.StartsWith("level", StringComparison.Ordinal) && name.Length > 5 && name[5..].All(char.IsAsciiDigit));
+            }).OrderBy(path => path, StringComparer.Ordinal);
+        }
+
+        private static bool SameFileBytes(string source, string target)
+        {
+            var output = new FileInfo(target);
+            if (!output.Exists || output.Length != new FileInfo(source).Length)
+                return false;
+            using var original = File.OpenRead(source);
+            using var copy = File.OpenRead(target);
+            return SHA256.HashData(original).AsSpan().SequenceEqual(SHA256.HashData(copy));
         }
 
         private static string Next(string[] args, ref int i)

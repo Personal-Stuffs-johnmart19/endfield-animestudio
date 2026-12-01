@@ -1409,6 +1409,12 @@ static class Program
             File.WriteAllBytes(Path.Combine(streaming, "VFS", hash, new string('0', 32) + ".chk"), content);
             AssertEqual(0, EndfieldDecompileGame.Run(args), "same metadata resumes when its payload arrives");
             AssertEqual("", File.ReadAllText(Path.Combine(output, "failures.jsonl")), "resolved failures clear");
+            using (var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "decompile-report.json"))))
+            {
+                AssertEqual(true, report.RootElement.GetProperty("selectionComplete").GetBoolean(), "requested coverage is complete");
+                AssertEqual(false, report.RootElement.GetProperty("fullRunComplete").GetBoolean(), "selected output is not a full game extraction");
+                AssertEqual(0, report.RootElement.GetProperty("vfs").GetProperty("decryptionFailures").GetInt32(), "raw payload reports no crypto failure");
+            }
             var file = Path.Combine(output, "vfs", "Terrain", "Data", "terrain.bin");
             File.Delete(file);
             AssertEqual(0, EndfieldDecompileGame.Run(args), "deleted extraction output can be restored");

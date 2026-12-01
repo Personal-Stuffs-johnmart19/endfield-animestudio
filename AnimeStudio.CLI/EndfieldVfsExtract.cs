@@ -63,6 +63,7 @@ namespace AnimeStudio.CLI
             public int Failed;
             public int Missing;
             public int DecodeFailures;
+            public int DecryptionFailures;
             public int Resumed;
             public string BlockError { get; set; }
             public ConcurrentDictionary<string, int> Formats { get; } = new(StringComparer.Ordinal);
@@ -148,7 +149,7 @@ namespace AnimeStudio.CLI
             };
         }
 
-        internal static List<BlockCoverage> Extract(Options options, TextWriter log)
+        internal static List<BlockCoverage> Extract(Options options, TextWriter log, Action<int, int> progress = null)
         {
             var output = Path.GetFullPath(options.Output);
             var stateDirectory = Path.Combine(output, StateDirectoryName);
@@ -174,6 +175,7 @@ namespace AnimeStudio.CLI
 
             foreach (var entry in selected)
             {
+                progress?.Invoke(coverage.Count, selected.Count);
                 var info = entry.CanonicalInfo;
                 var typeValue = info?.BlockTypeValue ?? (byte)0;
                 var block = new BlockCoverage
@@ -275,6 +277,11 @@ namespace AnimeStudio.CLI
                             {
                                 if (result.Status == FileStatus.Raw)
                                     Interlocked.Increment(ref block.DecodeFailures);
+                                if (result.DecryptionFailure)
+                                {
+                                    Interlocked.Increment(ref block.DecryptionFailures);
+                                    row["errorKind"] = "decryption";
+                                }
                                 WriteJson(failures, writeLock, row);
                             }
                             WriteJson(ledger, writeLock, row);
@@ -286,11 +293,12 @@ namespace AnimeStudio.CLI
             failures.Close();
             File.Move(failuresPath + ".partial", failuresPath, overwrite: true);
             WriteSummary(Path.Combine(stateDirectory, SummaryName), options, coverage);
+            progress?.Invoke(coverage.Count, selected.Count);
             log.WriteLine($"Done: {coverage.Count} blocks; summary -> {Path.Combine(stateDirectory, SummaryName)}");
             return coverage;
         }
 
-        internal readonly record struct ExtractResult(FileStatus Status, string Format, IReadOnlyList<string> Outputs, string Error);
+        internal readonly record struct ExtractResult(FileStatus Status, string Format, IReadOnlyList<string> Outputs, string Error, bool DecryptionFailure = false);
 
         private static ExtractResult ExtractOne(
             EndfieldVfsLoader loader,
@@ -318,9 +326,9 @@ namespace AnimeStudio.CLI
                 loader.ExtractFileFromPath(chunkPath, chunk, file, buffer, options.VerifyMd5);
                 data = buffer.ToArray();
             }
-            catch (Exception e) when (e is EndfieldVfsException or IOException or UnauthorizedAccessException or InvalidDataException)
+            catch (Exception e) when (e is EndfieldVfsException or IOException or UnauthorizedAccessException or InvalidDataException or CryptographicException)
             {
-                return new ExtractResult(FileStatus.Failed, "unread", Array.Empty<string>(), e.Message);
+                return new ExtractResult(FileStatus.Failed, "unread", Array.Empty<string>(), e.Message, e is CryptographicException);
             }
 
             try
@@ -335,11 +343,11 @@ namespace AnimeStudio.CLI
                 {
                     var rawPath = EndfieldDumpProcessors.ResolveContainedPath(blockOutput, file.FileName);
                     WriteAllBytesAtomic(rawPath, data);
-                    return new ExtractResult(FileStatus.Raw, SniffFormat(data), new[] { rawPath }, $"{decoder}: {e.Message}");
+                    return new ExtractResult(FileStatus.Raw, SniffFormat(data), new[] { rawPath }, $"{decoder}: {e.Message}", e is CryptographicException);
                 }
                 catch (Exception writeError) when (writeError is IOException or UnauthorizedAccessException)
                 {
-                    return new ExtractResult(FileStatus.Failed, decoder, Array.Empty<string>(), $"{decoder}: {e.Message}; raw write: {writeError.Message}");
+                    return new ExtractResult(FileStatus.Failed, decoder, Array.Empty<string>(), $"{decoder}: {e.Message}; raw write: {writeError.Message}", e is CryptographicException);
                 }
             }
         }
@@ -360,7 +368,7 @@ namespace AnimeStudio.CLI
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                return new ExtractResult(FileStatus.Raw, format, new[] { rawPath }, $"usm: {e.Message}");
+                return new ExtractResult(FileStatus.Raw, format, new[] { rawPath }, $"usm: {e.Message}", e is CryptographicException);
             }
         }
 
@@ -619,6 +627,7 @@ namespace AnimeStudio.CLI
                 ["raw"] = block.Raw,
                 ["failed"] = block.Failed,
                 ["decodeFailures"] = block.DecodeFailures,
+                ["decryptionFailures"] = block.DecryptionFailures,
                 ["missing"] = block.Missing,
                 ["resumed"] = block.Resumed,
                 ["blockError"] = block.BlockError,
@@ -637,6 +646,7 @@ namespace AnimeStudio.CLI
                 ["raw"] = coverage.Sum(block => block.Raw),
                 ["failed"] = coverage.Sum(block => block.Failed),
                 ["decodeFailures"] = coverage.Sum(block => block.DecodeFailures),
+                ["decryptionFailures"] = coverage.Sum(block => block.DecryptionFailures),
                 ["missing"] = coverage.Sum(block => block.Missing),
                 ["resumed"] = coverage.Sum(block => block.Resumed),
                 ["blocks"] = blocks,

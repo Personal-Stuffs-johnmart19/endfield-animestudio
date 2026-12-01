@@ -105,15 +105,19 @@ The **Endfield** menu holds the same tools. Each asks for the game folder once p
 - **Dump managed code (Cpp2IL)** runs `il2cpp-dump` in the background with progress, and opens the result. *Open managed dump* reopens an earlier one; the last one is reopened at start.
 - **Code browser** lists assemblies, namespaces and types with field offsets, method RVAs and addresses, and the C# and ISIL of a dump made with those outputs. Search by type, member name or address.
 - MonoBehaviour previews name the script class and assembly and say whether the fields came from the bundle's type tree or the dump's dummy assemblies.
-- **Decompile full game** runs `decompile-game` (below) with step and chunk progress. Cancel stops it; Start resumes it.
+- **Decompile game** opens the Windows extraction workflow. Browse for the installation and output folder, leave all content choices checked for the complete workflow, and select **Start / resume**. Gameplay and lip-sync JSON includes its managed-code and VFS prerequisites. **Stop** leaves the output available to resume. The progress bars show overall stages and the current stage. The final counters show decoded, raw, missing, unreadable, and decryption-failure results. Use **Browse game data (VFS)** to pick individual files.
 
-### Decompile the whole game
+### Decompile the whole game from the CLI
 
 ```powershell
 & $cli decompile-game '<GameDir>' -o (Join-Path $work 'decompiled')
 ```
 
-The command runs `il2cpp-dump`, extracts non-bundle VFS files, decodes JsonData and JsonLip, builds CAB maps, and exports bundle chunks to `assets/<block>/<block-hash>/<chunk>/`. Bundle exports use the CAB maps and the managed dummy assemblies when present. Each successful chunk has `_export-manifest.jsonl`, which maps exported files to source Unity objects. `decompile-report.json` shows coverage. Unresolved failures, including omitted model parts, appear in `failures.jsonl` and cause exit code 2.
+The GUI and CLI use this same command. MD5 verification is enabled by default. The command runs `il2cpp-dump`, extracts non-bundle VFS files, decodes JsonData and JsonLip, builds CAB maps, and exports bundle chunks to `assets/<block>/<block-hash>/<chunk>/`. Bundle exports use the CAB maps and the managed dummy assemblies when present. Each successful chunk has `_export-manifest.jsonl`, which maps exported files to source Unity objects. `decompile-report.json` distinguishes completed selections from a complete workflow. Unresolved failures, including omitted model parts, appear in `failures.jsonl` and cause exit code 2.
+
+For selected stages, pass `--steps` with a comma-separated list. For example, `--steps cabmaps,assets` exports Unity bundles and their dependencies. Each run writes a report. `[progress]` lines give the stage, processed units, and total units.
+
+The `loose` stage retains the original Unity serialized files, their resource streams, and the startup data in `loose/`. The report counts those copies as raw. They can be inspected independently with AnimeStudio's standard file loader.
 
 Resume state in `_decompile/` is tied to the game binaries, VFS metadata, tool build, ffmpeg binary, and MD5 policy. Use a fresh output directory for a legacy run or when any of these inputs changes. `--steps` selects stages and `--max-chunks N` limits the number of bundle chunks attempted per run. Inspect `assets.chunksExported` and `assets.chunksTotal` in the report before treating a sampled run as complete. Keep staging outside the game installation. Full export can take many hours and converted assets can be much larger than the source blocks. [Endfield coverage audit](ENDFIELD-AUDIT.md)
 

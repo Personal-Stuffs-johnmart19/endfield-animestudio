@@ -1,92 +1,161 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace AnimeStudio.GUI
 {
-    /// <summary>
-    /// Runs "AnimeStudio.CLI decompile-game" as a child process with live progress. Cancel stops the process; running
-    /// again with the same output folder resumes, because every step and bundle chunk records its completion.
-    /// </summary>
     internal sealed class DecompileGameForm : Form
     {
-        private static readonly Regex ChunkProgress = new(@"\((\d+)/(\d+)\)\s*$", RegexOptions.Compiled);
-        private static readonly string[] StepNames = { "il2cpp", "vfs", "memorypack", "cabmaps", "assets", "report" };
+        private static readonly Dictionary<string, string> StepNames = new(StringComparer.Ordinal)
+        {
+            ["il2cpp"] = "Managed code",
+            ["vfs"] = "Game files",
+            ["memorypack"] = "Gameplay and lip-sync JSON",
+            ["cabmaps"] = "Bundle dependencies",
+            ["assets"] = "Unity assets",
+            ["loose"] = "Loose Unity files",
+            ["report"] = "Report",
+        };
 
         private readonly TextBox _game = new() { Dock = DockStyle.Fill };
         private readonly TextBox _output = new() { Dock = DockStyle.Fill };
-        private readonly NumericUpDown _maxChunks = new() { Minimum = 0, Maximum = 100000, Value = 0, Width = 90 };
+        private readonly Button _chooseGame = new() { Text = "Browse…", AutoSize = true };
+        private readonly Button _chooseOutput = new() { Text = "Browse…", AutoSize = true };
+        private readonly CheckBox _managed = new() { Text = "Managed code", Checked = true, AutoSize = true };
+        private readonly CheckBox _vfs = new() { Text = "Game files", Checked = true, AutoSize = true };
+        private readonly CheckBox _json = new() { Text = "Gameplay and lip-sync JSON", Checked = true, AutoSize = true };
+        private readonly CheckBox _assets = new() { Text = "Unity assets", Checked = true, AutoSize = true };
+        private readonly CheckBox _loose = new() { Text = "Loose Unity files", Checked = true, AutoSize = true };
+        private readonly FlowLayoutPanel _selection = new() { AutoSize = true, Dock = DockStyle.Fill };
         private readonly Button _start = new() { Text = "Start / resume", AutoSize = true };
-        private readonly Button _cancel = new() { Text = "Cancel", AutoSize = true, Enabled = false };
-        private readonly Button _openOutput = new() { Text = "Open output folder", AutoSize = true };
-        private readonly ProgressBar _steps = new() { Dock = DockStyle.Fill, Maximum = StepNames.Length };
-        private readonly ProgressBar _chunks = new() { Dock = DockStyle.Fill };
-        private readonly Label _status = new() { Dock = DockStyle.Fill, AutoEllipsis = true, Text = "Choose the game folder and an empty (or previous) output folder." };
-        private readonly TextBox _log = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = new System.Drawing.Font(FontFamily.GenericMonospace, 9f) };
+        private readonly Button _cancel = new() { Text = "Stop", AutoSize = true, Enabled = false };
+        private readonly Button _openOutput = new() { Text = "Open output folder", AutoSize = true, Enabled = false };
+        private readonly ProgressBar _steps = new() { Dock = DockStyle.Fill };
+        private readonly ProgressBar _progress = new() { Dock = DockStyle.Fill };
+        private readonly Label _status = new() { AutoSize = true, Text = "Choose the folders and select what to extract." };
+        private readonly Label _results = new() { AutoSize = true };
+        private readonly TextBox _log = new()
+        {
+            Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false,
+            Font = new System.Drawing.Font(FontFamily.GenericMonospace, 9f),
+        };
+        private readonly Action<string> _rememberGame;
+        private List<string> _activeSteps = new();
+        private string? _activeStep;
         private Process? _process;
         private bool _cancelled;
 
-        public DecompileGameForm(string? gameFolder)
+        public DecompileGameForm(string? gameFolder, Action<string> rememberGame)
         {
-            Text = "Decompile full game";
-            Size = new Size(1000, 680);
+            _rememberGame = rememberGame;
+            Text = "Decompile Endfield";
+            Size = new Size(1000, 660);
+            MinimumSize = new Size(710, 490);
             StartPosition = FormStartPosition.CenterParent;
             _game.Text = gameFolder ?? "";
-            _output.Text = string.IsNullOrEmpty(gameFolder) ? "" : Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(gameFolder)) ?? gameFolder, "Endfield-decompiled");
+            _output.Text = SuggestedOutput(_game.Text);
 
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 8, Padding = new Padding(8) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 9, Padding = new Padding(10) };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (var i = 0; i < 6; i++)
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            for (var row = 0; row < 8; row++)
                 layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.Controls.Add(new Label { Text = "Game folder", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
+            layout.Controls.Add(RowLabel("Game folder"), 0, 0);
             layout.Controls.Add(_game, 1, 0);
-            layout.Controls.Add(new Label { Text = "Output folder", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
+            layout.Controls.Add(_chooseGame, 2, 0);
+            layout.Controls.Add(RowLabel("Output folder"), 0, 1);
             layout.Controls.Add(_output, 1, 1);
-            var options = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-            options.Controls.AddRange(new Control[] { new Label { Text = "Bundle chunks per run (0 = all):", AutoSize = true, Margin = new Padding(0, 6, 4, 0) }, _maxChunks, _start, _cancel, _openOutput });
-            layout.Controls.Add(options, 1, 2);
-            layout.Controls.Add(new Label { Text = "Steps", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 3);
-            layout.Controls.Add(_steps, 1, 3);
-            layout.Controls.Add(new Label { Text = "Bundle chunks", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 4);
-            layout.Controls.Add(_chunks, 1, 4);
-            layout.Controls.Add(new Label
-            {
-                Text = "Steps: Cpp2IL dump, VFS extraction (all blocks but bundles), MemoryPack JsonData and lip sync to JSON, CAB maps, every bundle chunk exported, coverage report. "
-                    + "The whole game takes many hours and more free disk than the install itself; cancel any time and press Start again to resume.",
-                AutoSize = true, MaximumSize = new Size(900, 0),
-            }, 1, 5);
-            layout.Controls.Add(_log, 0, 6);
-            layout.SetColumnSpan(_log, 2);
-            layout.Controls.Add(_status, 0, 7);
-            layout.SetColumnSpan(_status, 2);
+            layout.Controls.Add(_chooseOutput, 2, 1);
+            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _json, _assets, _loose });
+            layout.Controls.Add(RowLabel("Extract"), 0, 2);
+            layout.Controls.Add(_selection, 1, 2);
+            layout.SetColumnSpan(_selection, 2);
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+            actions.Controls.AddRange(new Control[] { _start, _cancel, _openOutput });
+            layout.Controls.Add(actions, 1, 3);
+            layout.SetColumnSpan(actions, 2);
+            layout.Controls.Add(RowLabel("Overall"), 0, 4);
+            layout.Controls.Add(_steps, 1, 4);
+            layout.SetColumnSpan(_steps, 2);
+            layout.Controls.Add(RowLabel("Current step"), 0, 5);
+            layout.Controls.Add(_progress, 1, 5);
+            layout.SetColumnSpan(_progress, 2);
+            layout.Controls.Add(_status, 0, 6);
+            layout.SetColumnSpan(_status, 3);
+            layout.Controls.Add(_results, 0, 7);
+            layout.SetColumnSpan(_results, 3);
+            layout.Controls.Add(_log, 0, 8);
+            layout.SetColumnSpan(_log, 3);
             Controls.Add(layout);
 
+            _chooseGame.Click += (_, _) => ChooseFolder(_game, false);
+            _chooseOutput.Click += (_, _) => ChooseFolder(_output, true);
+            _output.TextChanged += (_, _) => _openOutput.Enabled = Directory.Exists(_output.Text);
+            _openOutput.Enabled = Directory.Exists(_output.Text);
             _start.Click += async (_, _) => await StartAsync();
             _cancel.Click += (_, _) => Cancel();
-            _openOutput.Click += (_, _) =>
-            {
-                if (Directory.Exists(_output.Text))
-                    Process.Start(new ProcessStartInfo("explorer.exe", _output.Text) { UseShellExecute = true });
-            };
+            _openOutput.Click += (_, _) => Process.Start(new ProcessStartInfo(_output.Text) { UseShellExecute = true });
             FormClosing += (_, e) =>
             {
-                if (_process != null && MessageBox.Show(this, "The job is running. Stop it? It resumes the next time you start it with the same output folder.", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                if (_process != null && MessageBox.Show(this, "Stop the extraction? You can resume from the same output folder.", Text,
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                     e.Cancel = true;
                 else
                     Cancel();
             };
         }
 
-        /// <summary>The CLI next to the GUI: CLI/ beside GUI/ in the portable package, or the matching build output.</summary>
+        private static Label RowLabel(string text) => new() { Text = text, AutoSize = true, Anchor = AnchorStyles.Left };
+
+        private static string SuggestedOutput(string folder) => !Directory.Exists(folder) ? "" :
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + "-decompiled";
+
+        private void ChooseFolder(TextBox field, bool output)
+        {
+            using var dialog = new FolderBrowserDialog
+            {
+                Description = output ? "Choose the extraction output folder" : "Choose the Endfield installation",
+                UseDescriptionForTitle = true,
+                SelectedPath = Directory.Exists(field.Text) ? field.Text : "",
+                ShowNewFolderButton = output,
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+            var suggested = _output.Text.Length == 0 || _output.Text == SuggestedOutput(_game.Text);
+            field.Text = dialog.SelectedPath;
+            if (!output && suggested)
+                _output.Text = SuggestedOutput(field.Text);
+        }
+
+        private List<string> SelectedSteps()
+        {
+            var selected = new List<string>();
+            if (_managed.Checked || _json.Checked)
+                selected.Add("il2cpp");
+            if (_vfs.Checked || _json.Checked)
+                selected.Add("vfs");
+            if (_json.Checked)
+                selected.Add("memorypack");
+            if (_assets.Checked)
+                selected.AddRange(new[] { "cabmaps", "assets" });
+            if (_loose.Checked)
+                selected.Add("loose");
+            if (selected.Count > 0)
+                selected.Add("report");
+            return selected;
+        }
+
         internal static string? FindCli()
         {
             var baseDir = AppContext.BaseDirectory;
@@ -94,7 +163,8 @@ namespace AnimeStudio.GUI
             {
                 Path.Combine(baseDir, "AnimeStudio.CLI.exe"),
                 Path.GetFullPath(Path.Combine(baseDir, "..", "CLI", "AnimeStudio.CLI.exe")),
-                baseDir.Replace(Path.DirectorySeparatorChar + "AnimeStudio.GUI" + Path.DirectorySeparatorChar, Path.DirectorySeparatorChar + "AnimeStudio.CLI" + Path.DirectorySeparatorChar) + "AnimeStudio.CLI.exe",
+                Path.Combine(baseDir.Replace(Path.DirectorySeparatorChar + "AnimeStudio.GUI" + Path.DirectorySeparatorChar,
+                    Path.DirectorySeparatorChar + "AnimeStudio.CLI" + Path.DirectorySeparatorChar), "AnimeStudio.CLI.exe"),
             };
             return candidates.FirstOrDefault(File.Exists);
         }
@@ -104,77 +174,150 @@ namespace AnimeStudio.GUI
             var cli = FindCli();
             if (cli == null)
             {
-                MessageBox.Show(this, "AnimeStudio.CLI.exe was not found next to the GUI. Use the complete portable package (GUI and CLI folders side by side).", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _status.Text = "The extraction engine is missing. Keep the CLI and GUI folders from the portable package together.";
                 return;
             }
-            if (!Directory.Exists(_game.Text) || string.IsNullOrWhiteSpace(_output.Text))
+            var game = _game.Text.Trim();
+            if (!EndfieldInstallLocator.IsInstall(game) || string.IsNullOrWhiteSpace(_output.Text))
             {
-                MessageBox.Show(this, "Choose the game folder (the one with Endfield_Data and GameAssembly.dll) and an output folder.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _status.Text = "Choose an Endfield installation and an output folder.";
+                return;
+            }
+            _activeSteps = SelectedSteps();
+            if (_activeSteps.Count == 0)
+            {
+                _status.Text = "Select at least one kind of content to extract.";
                 return;
             }
 
+            var output = _output.Text.Trim();
             var info = new ProcessStartInfo(cli) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
-            info.ArgumentList.Add("decompile-game");
-            info.ArgumentList.Add(_game.Text);
-            info.ArgumentList.Add("-o");
-            info.ArgumentList.Add(_output.Text);
-            if (_maxChunks.Value > 0)
-            {
-                info.ArgumentList.Add("--max-chunks");
-                info.ArgumentList.Add(((int)_maxChunks.Value).ToString(System.Globalization.CultureInfo.InvariantCulture));
-            }
+            foreach (var arg in new[] { "decompile-game", game, "-o", output, "--steps", string.Join(",", _activeSteps) })
+                info.ArgumentList.Add(arg);
             info.Environment["DOTNET_ROLL_FORWARD"] = "Major";
 
             _cancelled = false;
-            _start.Enabled = false;
-            _cancel.Enabled = true;
+            _activeStep = null;
+            _steps.Maximum = _activeSteps.Count;
             _steps.Value = 0;
+            _progress.Style = ProgressBarStyle.Marquee;
             _log.Clear();
-            _status.Text = "Running...";
-            _process = Process.Start(info);
-            if (_process == null)
+            _results.Text = "";
+            _status.Text = "Checking inputs…";
+            SetRunning(true);
+            using var process = new Process { StartInfo = info };
+            try
             {
-                _status.Text = "Could not start " + cli;
-                _start.Enabled = true;
-                _cancel.Enabled = false;
-                return;
+                if (!process.Start())
+                    throw new InvalidOperationException("Could not start the extraction engine.");
+                _process = process;
+                try { _rememberGame(game); }
+                catch (Exception error) when (error is IOException or System.Configuration.ConfigurationErrorsException) { }
+                process.OutputDataReceived += (_, e) => QueueLine(e.Data);
+                process.ErrorDataReceived += (_, e) => QueueLine(e.Data);
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+                await process.WaitForExitAsync();
+                if (!IsDisposed && !Disposing)
+                    ShowResult(output, process.ExitCode);
             }
-            _process.OutputDataReceived += (_, e) => { if (e.Data != null) BeginInvoke(() => OnLine(e.Data)); };
-            _process.ErrorDataReceived += (_, e) => { if (e.Data != null) BeginInvoke(() => OnLine(e.Data)); };
-            _process.BeginOutputReadLine();
-            _process.BeginErrorReadLine();
-            await _process.WaitForExitAsync();
-            var exit = _process.ExitCode;
-            _process.Dispose();
-            _process = null;
-            _start.Enabled = true;
-            _cancel.Enabled = false;
-            _status.Text = _cancelled
-                ? "Cancelled. Press Start / resume to continue where it stopped."
-                : exit == 0 ? "Finished. See decompile-report.json in the output folder."
-                : exit == 2 ? "Finished with failures: see failures.jsonl and decompile-report.json in the output folder."
-                : $"Stopped with exit code {exit}; the log above says why.";
+            catch (Exception e) when (e is IOException or Win32Exception or InvalidOperationException)
+            {
+                if (!IsDisposed && !Disposing)
+                    _status.Text = e.Message;
+            }
+            finally
+            {
+                _process = null;
+                if (!IsDisposed && !Disposing)
+                {
+                    _progress.Style = ProgressBarStyle.Blocks;
+                    SetRunning(false);
+                }
+            }
+        }
+
+        private void SetRunning(bool running)
+        {
+            _start.Enabled = _selection.Enabled = _chooseGame.Enabled = _chooseOutput.Enabled = !running;
+            _game.ReadOnly = _output.ReadOnly = running;
+            _cancel.Enabled = running;
+            _openOutput.Enabled = Directory.Exists(_output.Text);
+        }
+
+        private void QueueLine(string? line)
+        {
+            if (line == null || !IsHandleCreated || IsDisposed || Disposing)
+                return;
+            try
+            {
+                BeginInvoke(() => { if (!IsDisposed && !Disposing && _process != null) OnLine(line); });
+            }
+            catch (InvalidOperationException) when (!IsHandleCreated || IsDisposed || Disposing) { }
         }
 
         private void OnLine(string line)
         {
+            if (line.StartsWith("[progress] ", StringComparison.Ordinal))
+            {
+                var fields = line.Split(' ');
+                if (fields.Length == 4 && fields[1] == _activeStep && int.TryParse(fields[2], out var done) && int.TryParse(fields[3], out var total) && total > 0)
+                {
+                    _progress.Style = ProgressBarStyle.Blocks;
+                    _progress.Maximum = total;
+                    _progress.Value = Math.Clamp(done, 0, total);
+                    _status.Text = $"{StepNames[fields[1]]} · {done:N0} / {total:N0}";
+                }
+                return;
+            }
             if (_log.TextLength > 4_000_000)
                 _log.Text = _log.Text[^1_000_000..];
             _log.AppendText(line + Environment.NewLine);
-            var step = Array.FindIndex(StepNames, s => line.StartsWith($"[{s}] starting", StringComparison.Ordinal) || line.StartsWith($"[{s}] already done", StringComparison.Ordinal));
-            if (step >= 0)
+            var index = _activeSteps.FindIndex(step => line.StartsWith($"[{step}] starting", StringComparison.Ordinal) || line.StartsWith($"[{step}] already done", StringComparison.Ordinal));
+            if (index >= 0)
             {
-                _steps.Value = Math.Max(_steps.Value, step);
-                _status.Text = $"Step {step + 1} of {StepNames.Length}: {StepNames[step]}";
+                _activeStep = _activeSteps[index];
+                _steps.Value = index;
+                _progress.Style = ProgressBarStyle.Marquee;
+                _status.Text = $"{index + 1} / {_activeSteps.Count} · {StepNames[_activeStep]}";
             }
-            if (line.StartsWith("[assets]", StringComparison.Ordinal) && ChunkProgress.Match(line) is { Success: true } m)
+        }
+
+        private void ShowResult(string output, int exit)
+        {
+            if (_cancelled)
             {
-                _chunks.Maximum = int.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
-                _chunks.Value = Math.Min(_chunks.Maximum, int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
-                _status.Text = $"Exporting bundle chunk {m.Groups[1].Value} of {m.Groups[2].Value}";
+                _status.Text = "Stopped. Use Start / resume with the same output folder.";
+                return;
             }
-            if (line.StartsWith("[report] decompile-report.json", StringComparison.Ordinal))
-                _steps.Value = StepNames.Length;
+            if (exit != 0 && exit != 2)
+            {
+                _status.Text = $"Extraction stopped with exit code {exit}. See the log for details.";
+                return;
+            }
+            try
+            {
+                var report = JObject.Parse(File.ReadAllText(Path.Combine(output, "decompile-report.json")));
+                var vfs = report["vfs"] as JObject;
+                var bundle = report["assets"] as JObject;
+                var json = (report["memoryPack"] as JObject)?.Properties().Sum(block => (int?)block.Value["Decoded"] ?? 0) ?? 0;
+                int Count(JObject? section, string name) => (int?)section?[name] ?? 0;
+                var failedSteps = (report["state"]?["Failures"] as JArray)?.Count ?? 0;
+                _results.Text = $"VFS decoded {Count(vfs, "decoded"):N0}   Raw {Count(vfs, "raw"):N0}   JSON decoded {json:N0}   Bundles {Count(bundle, "chunksExported"):N0}/{Count(bundle, "chunksTotal"):N0}   Loose files {Count(report["loose"] as JObject, "raw"):N0}\r\n"
+                    + $"Missing {Count(vfs, "missing"):N0}   Read failures {Count(vfs, "failed"):N0}   Decode failures {Count(vfs, "decodeFailures"):N0}   Decryption failures {Count(vfs, "decryptionFailures"):N0}   Unresolved issues {failedSteps:N0}";
+                _status.Text = (bool?)report["fullRunComplete"] == true ? "Full workflow completed. See the report for coverage."
+                    : failedSteps > 0 ? "Extraction has unresolved issues. See failures.jsonl and decompile-report.json."
+                    : "Selected stages completed. See decompile-report.json for coverage.";
+                if ((bool?)report["selectionComplete"] == true)
+                {
+                    _steps.Value = _steps.Maximum;
+                    _progress.Value = _progress.Maximum;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+            {
+                _status.Text = $"Could not read the extraction report. {e.Message}";
+            }
         }
 
         private void Cancel()
@@ -182,14 +325,9 @@ namespace AnimeStudio.GUI
             if (_process == null)
                 return;
             _cancelled = true;
-            try
-            {
-                _process.Kill(entireProcessTree: true);
-            }
-            catch (InvalidOperationException)
-            {
-                // The process exited between the check and the kill.
-            }
+            try { _process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+            catch (Win32Exception e) { if (!IsDisposed) _status.Text = e.Message; }
         }
     }
 }
