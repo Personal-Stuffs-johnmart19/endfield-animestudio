@@ -220,9 +220,10 @@ namespace AnimeStudio.CLI
                 using var api = new LauncherApiClient();
                 using var store = new CacheStore(CacheStore.DefaultPath(DownloadLayout.DefaultRoot));
                 var resolver = MissingFilesResolver.CreateDefault(api, store);
-                plan = resolver.ResolveAsync(source, layers => NeededFiles(roots, layers), cache).GetAwaiter().GetResult();
+                plan = resolver.ResolveAsync(source, layers => NeededFiles(roots, layers), cache,
+                    localVersion: EndfieldGameVersion.Detect(versionFolder)?.Version).GetAwaiter().GetResult();
             }
-            catch (Exception e) when (e is LauncherApiException or HttpRequestException or JsonException or IOException or TaskCanceledException)
+            catch (Exception e) when (e is LauncherApiException or HttpRequestException or JsonException or IOException or InvalidDataException or UnauthorizedAccessException or TaskCanceledException)
             {
                 log.WriteLine($"[missing] The official CDN could not be checked: {e.Message}");
                 return new Result(source, cache, missing, null, null, current, missing.Count);
@@ -258,6 +259,14 @@ namespace AnimeStudio.CLI
             try
             {
                 download = MissingFilesResolver.DownloadAsync(plan, protectedRoots, progress, cancel.Token).GetAwaiter().GetResult();
+            }
+            catch (Exception e) when (e is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException or TaskCanceledException)
+            {
+                // Out of disk space, a protected cache folder or a lost connection: extraction goes on with what is on disk.
+                log.WriteLine($"[missing] The download stopped: {e.Message}");
+                current = WithCache();
+                return new Result(source, cache, missing, plan, new MissingFilesDownload([], plan.Available.Select(f => new UnavailableFile(f.Needed, e.Message)).ToList(), false),
+                    current, EndfieldVfsMissingChunks.Find(current).Count);
             }
             finally
             {

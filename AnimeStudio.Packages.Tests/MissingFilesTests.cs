@@ -207,10 +207,36 @@ public class MissingFilesTests : IDisposable
             Assert.Equal(fresh, await File.ReadAllBytesAsync(Path.Combine(cache, "VFS", "AAAA0001", "NEW.chk")));
             Assert.Single(cdn.Requested, u => u.EndsWith("AAAA0001.blc", StringComparison.Ordinal));
 
+            Assert.False(Directory.Exists(MissingFilesResolver.StagingFolder(cache)), "staged copies are removed once moved in");
+
             asked.Clear();
             var again = await resolver.ResolveAsync(new GameSource("global", "android", "1.7.2"), FindMissing, cache);
             Assert.Empty(again.Available);
             Assert.Empty(again.Unavailable);
+        }
+    }
+
+    [Fact]
+    public async Task ReplacedChunksOfAnotherBuildAreNotResolved()
+    {
+        var metadata = Bytes(4_000, 6);
+        _served[ResourcePath + "/VFS/AAAA0001/AAAA0001.blc"] = metadata;
+        var (resolver, cdn, http, api, store) = await CreateAsync([new FileEntry("VFS/AAAA0001/AAAA0001.blc", metadata.Length, Hashing.Md5Hex(metadata))], []);
+        using (http)
+        using (api)
+        using (store)
+        {
+            var cache = Path.Combine(_dir, "missing", "global", "pc", "1.7.2");
+            var stale = Path.Combine(MissingFilesResolver.StagingFolder(cache), "VFS", "BBBB0002", "BBBB0002.blc");
+            Directory.CreateDirectory(Path.GetDirectoryName(stale)!);
+            await File.WriteAllTextAsync(stale, "stale");
+            var plan = await resolver.ResolveAsync(new GameSource("global", "pc", "1.7.2"),
+                _ => [new NeededFile("VFS/AAAA0001/OLD.chk", 50, "StreamingAssets")], cache, localVersion: "1.6.4");
+            Assert.Empty(plan.Available);
+            Assert.StartsWith("Replaced", plan.Unavailable.Single().Reason, StringComparison.Ordinal);
+            Assert.Contains(plan.Notes, n => n.Contains("not mixed", StringComparison.Ordinal));
+            Assert.DoesNotContain(cdn.Requested, u => u.EndsWith(".blc", StringComparison.Ordinal));
+            Assert.False(File.Exists(stale), "metadata staged by an earlier check is discarded");
         }
     }
 

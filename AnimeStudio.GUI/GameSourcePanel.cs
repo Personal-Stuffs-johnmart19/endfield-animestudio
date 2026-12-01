@@ -202,7 +202,8 @@ namespace AnimeStudio.GUI
                 // metadata (staged, applied on download), the way the game's hot update resolves them.
                 _plan = await Task.Run(() => MissingFilesResolver.CreateDefault(api, store).ResolveAsync(source, layers =>
                     EndfieldVfsMissingChunks.Find(input with { Supplements = layers.Where(l => Directory.Exists(Path.Combine(l, EndfieldVfsLoader.VfsDirectoryName))).ToArray() })
-                        .Select(m => new NeededFile(m.RelativePath, m.Length, m.Layer)).ToList(), cache, _cancel.Token));
+                        .Select(m => new NeededFile(m.RelativePath, m.Length, m.Layer)).ToList(), cache, _cancel.Token,
+                    EndfieldGameVersion.Detect(_gameFolder)?.Version));
                 ShowPlan(_plan);
                 return _plan;
             }

@@ -177,14 +177,22 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
     /// <param name="findMissing">Missing files of the local input read with the given extra layers (each holding <c>VFS/</c>; the first wins).</param>
     /// <param name="cacheFolder">Cache folder of the build.</param>
     /// <param name="cancellationToken">Cancellation.</param>
+    /// <param name="localVersion">
+    /// The version detected in the local files, or null when it cannot be detected. Block metadata is taken from the
+    /// release only when it is null or equals the selected version, so blocks of two builds are never mixed.
+    /// </param>
     public async Task<MissingFilesPlan> ResolveAsync(GameSource source, Func<IReadOnlyList<string>, IReadOnlyCollection<NeededFile>> findMissing,
-        string cacheFolder, CancellationToken cancellationToken = default)
+        string cacheFolder, CancellationToken cancellationToken = default, string? localVersion = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(findMissing);
         ArgumentNullException.ThrowIfNull(cacheFolder);
         cacheFolder = Path.GetFullPath(cacheFolder);
         var staging = StagingFolder(cacheFolder);
+        // Metadata staged by an earlier check is stale: each resolution starts from the local files and the cache.
+        if (Directory.Exists(staging))
+            Directory.Delete(staging, recursive: true);
+        var updateMetadata = localVersion == null || localVersion == source.Version;
         var staged = new Dictionary<string, OnlineFile>(StringComparer.OrdinalIgnoreCase);
         var notes = new List<string>();
         for (var round = 0; ; round++)
@@ -192,6 +200,12 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
             var needed = findMissing(staged.Count > 0 ? [staging, cacheFolder] : [cacheFolder]);
             var plan = await PlanAsync(source, needed, cacheFolder, cancellationToken).ConfigureAwait(false);
             var fresh = plan.ReplacedBlockMetadata.Where(m => !staged.ContainsKey(m.Entry.Path)).ToList();
+            if (fresh.Count > 0 && !updateMetadata)
+            {
+                notes.Add($"The local files are version {localVersion}, not {source.Version}: the replaced chunks are left unresolved so that blocks of two builds are not mixed. " +
+                    $"Select version {localVersion} to resolve them.");
+                fresh.Clear();
+            }
             if (fresh.Count == 0 || round == 4)
             {
                 // Staged metadata that the cache already holds, verified, needs no download.
@@ -203,7 +217,7 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
                 {
                     Source = plan.Source, CacheFolder = plan.CacheFolder, ResourceVersion = plan.ResourceVersion,
                     Available = [.. metadata, .. plan.Available], Unavailable = plan.Unavailable, Notes = [.. notes, .. plan.Notes],
-                    ReplacedBlockMetadata = [.. staged.Values, .. fresh],
+                    ReplacedBlockMetadata = updateMetadata ? [.. staged.Values, .. fresh] : plan.ReplacedBlockMetadata,
                 };
             }
             foreach (var file in fresh)
@@ -341,6 +355,10 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
         }
         using var engine = new DownloadEngine(options, http);
         var results = await engine.RunAsync(plan.Requests, progress, cancellationToken).ConfigureAwait(false);
+        // The staged copies have been moved in (or failed and are fetched again next time).
+        var stagingFolder = StagingFolder(plan.CacheFolder);
+        if (Directory.Exists(stagingFolder))
+            Directory.Delete(stagingFolder, recursive: true);
 
         var verified = new List<OnlineFile>();
         var failed = new List<UnavailableFile>();
