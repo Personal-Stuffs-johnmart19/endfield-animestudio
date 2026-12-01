@@ -365,8 +365,23 @@ public class Il2CppTypeDefinition : ReadableClass
         return $"Il2CppTypeDefinition[namespace='{Namespace}', name='{Name}', parentType={BaseType?.ToString() ?? "null"}, assembly={DeclaringAssembly}]";
     }
 
+    /// <summary>Size of one record in Unity's v29 type definition table.</summary>
+    public const int StandardV29RecordSize = 88;
+
+    /// <summary>Size of one record in the Arknights: Endfield v29 type definition table.</summary>
+    public const int EndfieldV29RecordSize = 92;
+
+    /// <summary>Endfield-specific int32 that follows the interface offsets start in the 92-byte v29 layout.</summary>
+    public int EndfieldExtraField { get; private set; }
+
     public override void Read(ClassReadingBinaryReader reader)
     {
+        if (reader is Il2CppMetadata { TypeDefinitionLayout: Il2CppTypeDefinitionLayout.EndfieldV29 })
+        {
+            ReadEndfieldV29(reader);
+            return;
+        }
+
         NameIndex = reader.ReadInt32();
         NamespaceIndex = reader.ReadInt32();
 
@@ -411,6 +426,42 @@ public class Il2CppTypeDefinition : ReadableClass
         InterfacesCount = reader.ReadUInt16();
         InterfaceOffsetsCount = reader.ReadUInt16();
 
+        Bitfield = reader.ReadUInt32();
+        Token = reader.ReadUInt32();
+    }
+
+    /// <summary>
+    /// Endfield 1.7.2 stores declaring, parent, element, generic container and flags after the byval type, and an
+    /// extra int32 after the interface offsets start. The order was recovered from the value ranges of all 62,019
+    /// records: declaring is -1 when not nested, parent -1 for interfaces, generic container below the container count.
+    /// </summary>
+    private void ReadEndfieldV29(ClassReadingBinaryReader reader)
+    {
+        NameIndex = reader.ReadInt32();
+        NamespaceIndex = reader.ReadInt32();
+        ByvalTypeIndex = Il2CppVariableWidthIndex<Il2CppType>.Read(reader);
+        DeclaringTypeIndex = Il2CppVariableWidthIndex<Il2CppType>.Read(reader);
+        ParentIndex = Il2CppVariableWidthIndex<Il2CppType>.Read(reader);
+        ElementTypeIndex = reader.ReadInt32();
+        GenericContainerIndex = Il2CppVariableWidthIndex<Il2CppGenericContainer>.Read(reader);
+        Flags = reader.ReadUInt32();
+        FirstFieldIdx = Il2CppVariableWidthIndex<Il2CppFieldDefinition>.Read(reader);
+        FirstMethodIdx = Il2CppVariableWidthIndex<Il2CppMethodDefinition>.Read(reader);
+        FirstEventId = Il2CppVariableWidthIndex<Il2CppEventDefinition>.Read(reader);
+        FirstPropertyId = Il2CppVariableWidthIndex<Il2CppPropertyDefinition>.Read(reader);
+        NestedTypesStart = Il2CppVariableWidthIndex<Il2CppNestedTypeIndex>.Read(reader);
+        InterfacesStart = Il2CppVariableWidthIndex<Il2CppInterfaceOffset>.Read(reader);
+        VtableStart = reader.ReadInt32();
+        InterfaceOffsetsStart = Il2CppVariableWidthIndex<Il2CppInterfaceOffset>.Read(reader);
+        EndfieldExtraField = reader.ReadInt32();
+        MethodCount = reader.ReadUInt16();
+        PropertyCount = reader.ReadUInt16();
+        FieldCount = reader.ReadUInt16();
+        EventCount = reader.ReadUInt16();
+        NestedTypeCount = reader.ReadUInt16();
+        VtableCount = reader.ReadUInt16();
+        InterfacesCount = reader.ReadUInt16();
+        InterfaceOffsetsCount = reader.ReadUInt16();
         Bitfield = reader.ReadUInt32();
         Token = reader.ReadUInt32();
     }

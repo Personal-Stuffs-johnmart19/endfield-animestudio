@@ -1,0 +1,7 @@
+<Project>
+  <!-- AnimeStudio consumes the vendored Cpp2IL projects as project references; packing them into NuGet packages
+       on every build (their upstream default) is not needed. -->
+  <PropertyGroup>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+  </PropertyGroup>
+</Project>

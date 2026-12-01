@@ -29,6 +29,15 @@ public abstract class Il2CppBinary(Stream input) : ClassReadingBinaryReader(inpu
     private Il2CppMetadataRegistration _metadataRegistration = null!;
     private Il2CppCodeRegistration _codeRegistration = null!;
 
+    /// <summary>Virtual address of the code registration struct the binary was initialized with.</summary>
+    public ulong CodeRegistrationAddress { get; private set; }
+
+    /// <summary>Virtual address of the metadata registration struct the binary was initialized with.</summary>
+    public ulong MetadataRegistrationAddress { get; private set; }
+
+    /// <summary>The metadata registration struct, which locates field offsets and type definition sizes.</summary>
+    public Il2CppMetadataRegistration MetadataRegistration => _metadataRegistration;
+
     private ulong[] _methodPointers = [];
 
     private ulong[] _genericMethodPointers = [];
@@ -117,6 +126,8 @@ public abstract class Il2CppBinary(Stream input) : ClassReadingBinaryReader(inpu
 
         _codeRegistration = cr;
         _metadataRegistration = mr;
+        CodeRegistrationAddress = pCodeRegistration;
+        MetadataRegistrationAddress = pMetadataRegistration;
         
         InBinaryMetadataSize += GetNumBytesReadSinceLastCallAndClear();
 

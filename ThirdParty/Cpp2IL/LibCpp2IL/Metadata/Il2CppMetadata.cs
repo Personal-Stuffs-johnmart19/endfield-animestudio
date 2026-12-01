@@ -22,6 +22,11 @@ public class Il2CppMetadata : ClassReadingBinaryReader
     public Il2CppAssemblyDefinition[] AssemblyDefinitions;
     public Il2CppImageDefinition[] imageDefinitions;
     public Il2CppTypeDefinition[] typeDefs;
+
+    /// <summary>
+    /// Record layout of the type definition table, detected from the image definitions before the table is read.
+    /// </summary>
+    public Il2CppTypeDefinitionLayout TypeDefinitionLayout { get; private set; } = Il2CppTypeDefinitionLayout.Standard;
     private Il2CppInterfaceOffset[] interfaceOffsets;
     public uint[] VTableMethodIndices;
     public Il2CppMethodDefinition[] methodDefs;
@@ -369,6 +374,10 @@ public class Il2CppMetadata : ClassReadingBinaryReader
             AssemblyDefinitions = ReadMetadataClassArray<Il2CppAssemblyDefinition>(metadataHeader.assemblies);
             LibLogger.VerboseNewline($"OK ({(DateTime.Now - start).TotalMilliseconds} ms)");
 
+            TypeDefinitionLayout = DetectTypeDefinitionLayout();
+            if (TypeDefinitionLayout != Il2CppTypeDefinitionLayout.Standard)
+                LibLogger.InfoNewline($"\tType definitions use the {TypeDefinitionLayout} record layout");
+
             LibLogger.Verbose("\tReading type definitions...");
             start = DateTime.Now;
             typeDefs = ReadMetadataClassArray<Il2CppTypeDefinition>(metadataHeader.typeDefinitions);
@@ -650,6 +659,29 @@ public class Il2CppMetadata : ClassReadingBinaryReader
     {
         foreach (var item in items)
             item.OwningContext = context;
+    }
+
+    /// <summary>
+    /// The images name the exact number of type definitions. A v29 table whose byte size matches that count at
+    /// 92 bytes per record, but not at the standard 88, is the reordered layout shipped by Arknights: Endfield.
+    /// </summary>
+    private Il2CppTypeDefinitionLayout DetectTypeDefinitionLayout()
+    {
+        if (MetadataVersion is < 29f or >= 30f || imageDefinitions.Length == 0)
+            return Il2CppTypeDefinitionLayout.Standard;
+
+        long typeCount = 0;
+        foreach (var image in imageDefinitions)
+            typeCount = Math.Max(typeCount, (long)image.firstTypeIndex.Value + image.typeCount);
+
+        long size = metadataHeader.typeDefinitions.Size;
+        if (typeCount == 0 || size == typeCount * Il2CppTypeDefinition.StandardV29RecordSize)
+            return Il2CppTypeDefinitionLayout.Standard;
+
+        if (size == typeCount * Il2CppTypeDefinition.EndfieldV29RecordSize)
+            return Il2CppTypeDefinitionLayout.EndfieldV29;
+
+        throw new FormatException($"Type definition table is {size} bytes for {typeCount} types; no known v29 record layout matches");
     }
 
     private T[] ReadMetadataClassArray<T>(Il2CppGlobalMetadataSectionHeader section) where T : ReadableClass, new()

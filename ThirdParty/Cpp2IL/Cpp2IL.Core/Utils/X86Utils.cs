@@ -125,29 +125,45 @@ public static class X86Utils
         return new BinarySlice(binary, (int)rawAddr, span.Length);
     }
 
+    /// <summary>
+    /// The smallest run of consecutive in-function targets accepted as a jump table. MSVC only emits tables for
+    /// switches with several cases, while a lone dword that happens to look like an in-function RVA is common in
+    /// code: the displacement of <c>mov ecx, [r15+rax*4+table]</c> with r15 = image base is exactly such a value,
+    /// and treating it as the table start cut methods off in front of their own dispatch.
+    /// </summary>
+    private const int MinJumpTableEntries = 3;
+
     private static bool TryFindJumpTableStart(ReadOnlySpan<byte> methodBytes, ulong methodPtr, ulong nextMethodPtr, out int startIndex, out List<ulong> jumpTableElements)
     {
-        bool foundTable = false;
         startIndex = 0;
         jumpTableElements = [];
-        for (int i = (int)(methodPtr % 4); i < methodBytes.Length; i += 4)
+        for (int i = (int)(methodPtr % 4); i + 4 <= methodBytes.Length; i += 4)
         {
-            var result = (ulong)methodBytes.ReadUInt(i);
-            var possibleJumpAddress = result + 0x180000000; // image base
-            if (possibleJumpAddress > methodPtr && possibleJumpAddress < nextMethodPtr)
-            {
-                // Sound the alarms, we've more than likely ran into a jump table  
-                if (!foundTable)
-                {
-                    startIndex = i;
-                    foundTable = true;
-                }
+            var run = 0;
+            while (i + 4 * (run + 1) <= methodBytes.Length && IsTarget(methodBytes.ReadUInt(i + 4 * run)))
+                run++;
 
-                jumpTableElements.Add(result);
+            if (run < MinJumpTableEntries)
+                continue;
+
+            startIndex = i;
+            for (var j = i; j + 4 <= methodBytes.Length; j += 4)
+            {
+                var value = (ulong)methodBytes.ReadUInt(j);
+                if (IsTarget((uint)value))
+                    jumpTableElements.Add(value);
             }
+
+            return true;
         }
 
-        return foundTable;
+        return false;
+
+        bool IsTarget(uint value)
+        {
+            var possibleJumpAddress = value + 0x180000000UL; // image base
+            return possibleJumpAddress > methodPtr && possibleJumpAddress < nextMethodPtr;
+        }
     }
 
     public static InstructionList GetMethodBodyAtVirtAddressNew(ulong addr, bool peek, ApplicationAnalysisContext appContext, int peekLength = DefaultPeekLength) => GetMethodBodyAtVirtAddressNew(addr, peek, appContext, out _, peekLength);

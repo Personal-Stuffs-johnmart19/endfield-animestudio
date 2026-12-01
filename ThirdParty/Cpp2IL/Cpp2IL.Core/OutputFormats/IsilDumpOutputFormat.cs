@@ -132,7 +132,23 @@ public class IsilDumpOutputFormat : Cpp2IlOutputFormat
 
     private static void WriteTypeDump(string outputRoot, TypeAnalysisContext type, string typeDump, string assemblyNameClean)
     {
-        var file = GetFilePathForType(outputRoot, type, assemblyNameClean);
+        var file = ShortenLongTypeFilePath(GetFilePathForType(outputRoot, type, assemblyNameClean));
         File.WriteAllText(file, typeDump);
+    }
+
+    /// <summary>
+    /// Nested generic type names can exceed the Windows name and path limits. Such a file keeps an 80-character
+    /// prefix of its name followed by 16 hex digits of the SHA-256 of the full path, so names stay unique and stable.
+    /// </summary>
+    internal static string ShortenLongTypeFilePath(string file)
+    {
+        var name = Path.GetFileNameWithoutExtension(file);
+        if (name.Length <= 120 && file.Length <= 240)
+            return file;
+
+        using var sha256 = System.Security.Cryptography.SHA256.Create();
+        var hash = sha256.ComputeHash(System.Text.Encoding.UTF8.GetBytes(file));
+        var hex = BitConverter.ToString(hash, 0, 8).Replace("-", string.Empty);
+        return Path.Combine(Path.GetDirectoryName(file)!, name.Substring(0, Math.Min(80, name.Length)) + "_" + hex + Path.GetExtension(file));
     }
 }
