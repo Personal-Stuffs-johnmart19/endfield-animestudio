@@ -2197,6 +2197,25 @@ static class Program
             AssertThrowsWithMessage<ArgumentException>(() => EndfieldMissingFiles.Resolve(game, input, new MissingFilesOptions { GameVersion = "1.7.2", CacheRoot = Path.Combine(game, "cache") }, TextWriter.Null),
                 "inside the game folder", "a cache inside the game folder is refused");
 
+            // A block's own metadata in the cache is its update layer: it replaces the base layer's metadata, as a
+            // resource release does, and its chunks resolve from every layer.
+            var update = Path.Combine(root, "update-cache");
+            var updated = "{\"updated\":2}"u8.ToArray();
+            WriteAuditBlock(update, EndfieldVfsBlockType.JsonData, "Data/Json/b.json", updated);
+            var withUpdate = new EndfieldVfsInput(game, game, null) { Supplements = new[] { update, cache } };
+            File.Delete(local);
+            var updateEntry = withUpdate.CreateLoader().DiscoverCatalog().Single(e => e.HashDirectory == hash);
+            AssertEqual(Path.Combine(update, "VFS", hash, hash + ".blc"), updateEntry.UpdateMetadataPath, "cached block metadata is the update layer");
+            AssertEqual("Data/Json/b.json", updateEntry.CanonicalInfo!.Chunks.Single().Files.Single().FileName.Replace('\\', '/'), "the update layer's metadata replaces the base layer's");
+            AssertEqual(0, EndfieldVfsMissingChunks.Find(withUpdate).Count, "the update layer's chunk is found");
+            AssertEqual(0, EndfieldVfsMissingChunks.Find(new EndfieldVfsInput(game, game, null) { Supplements = new[] { cache } })
+                .Count(m => m.Layer == "Persistent"), "without block metadata in the cache the base layer's metadata stays");
+            var updateOutput = Path.Combine(root, "out-update");
+            var updatedBlock = EndfieldVfsExtract.Extract(new EndfieldVfsExtract.Options { Primary = game, Supplements = withUpdate.Supplements, Output = updateOutput, VerifyMd5 = true, Jobs = 1 }, TextWriter.Null)
+                .Single(b => b.BlockType == "JsonData");
+            AssertEqual((0, 1), (updatedBlock.Missing, updatedBlock.Files), "vfs-extract reads the block through its update layer");
+            AssertBytesEqual(updated, File.ReadAllBytes(Directory.EnumerateFiles(Path.Combine(updateOutput, "JsonData"), "b.json", SearchOption.AllDirectories).Single()), "update layer file extracts byte-exact");
+
             var task = new EndfieldDecompileTask { GameFolder = game, Steps = new[] { "vfs" }, Server = "cn", Platform = "android", GameVersion = "1.7.2", OnlineCache = cache, DownloadMissing = true };
             var saved = string.Join(" ", task.Arguments(output));
             AssertEqual(true, saved.Contains($"--server cn --platform android --game-version 1.7.2 --online-cache {cache}", StringComparison.Ordinal) && saved.EndsWith("--download-missing", StringComparison.Ordinal),

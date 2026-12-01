@@ -39,7 +39,9 @@ namespace AnimeStudio.Endfield
             {
                 if (entry.CanonicalInfo is not { } info)
                     continue;
-                var layer = LayerName(entry.CanonicalIsPrimary || input.Fallback == null ? input.Primary : input.Fallback);
+                // Metadata from a resource release (the cached update layer) names hot-update files.
+                var layer = entry.UpdateMetadataPath != null ? "Persistent"
+                    : LayerName(entry.CanonicalIsPrimary || input.Fallback == null ? input.Primary : input.Fallback);
                 var blockType = EndfieldVfsBlockTypes.GetName(info.BlockTypeValue);
                 foreach (var chunk in info.Chunks)
                 {

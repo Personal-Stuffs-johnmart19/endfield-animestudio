@@ -291,6 +291,10 @@ namespace AnimeStudio.Endfield
         public string FallbackError { get; internal set; }
         public bool PrimaryDirectoryPresent { get; internal set; }
         public bool FallbackDirectoryPresent { get; internal set; }
+        /// <summary>Block metadata from the missing-file cache (a newer resource release's) used in place of the local metadata.</summary>
+        public string UpdateMetadataPath { get; internal set; }
+        /// <summary>Why the cached update metadata could not be read (the local metadata is then used).</summary>
+        public string UpdateError { get; internal set; }
     }
 
     public class EndfieldVfsException : Exception

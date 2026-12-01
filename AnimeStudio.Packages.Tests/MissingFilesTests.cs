@@ -165,6 +165,56 @@ public class MissingFilesTests : IDisposable
     }
 
     [Fact]
+    public async Task ReplacedChunksResolveThroughTheReleaseBlockMetadata()
+    {
+        var metadata = Bytes(4_000, 4);
+        var fresh = Bytes(60_000, 5);
+        _served[ResourcePath + "/VFS/AAAA0001/AAAA0001.blc"] = metadata;
+        _served[ResourcePath + "/VFS/AAAA0001/NEW.chk"] = fresh;
+        var (resolver, cdn, http, api, store) = await CreateAsync(
+            [new FileEntry("VFS/AAAA0001/AAAA0001.blc", metadata.Length, Hashing.Md5Hex(metadata)), new FileEntry("VFS/AAAA0001/NEW.chk", fresh.Length, Hashing.Md5Hex(fresh))], []);
+        using (http)
+        using (api)
+        using (store)
+        {
+            var cache = Path.Combine(_dir, "missing", "global", "android", "1.7.2");
+            var cachedMetadata = Path.Combine(cache, "VFS", "AAAA0001", "AAAA0001.blc");
+            var asked = new List<string>();
+            // Stands in for the extractor: the base layer names OLD.chk; with the release's block metadata (staged or
+            // cached) the block names NEW.chk instead, which is missing until it is downloaded.
+            IReadOnlyCollection<NeededFile> FindMissing(IReadOnlyList<string> layers)
+            {
+                asked.Add(string.Join("|", layers.Select(Path.GetFileName)));
+                var withMetadata = layers.FirstOrDefault(l => File.Exists(Path.Combine(l, "VFS", "AAAA0001", "AAAA0001.blc")));
+                if (withMetadata == null)
+                    return [new NeededFile("VFS/AAAA0001/OLD.chk", 50, "StreamingAssets")];
+                return File.Exists(Path.Combine(cache, "VFS", "AAAA0001", "NEW.chk")) ? [] : [new NeededFile("VFS/AAAA0001/NEW.chk", fresh.Length, "Persistent")];
+            }
+
+            var plan = await resolver.ResolveAsync(new GameSource("global", "android", "1.7.2"), FindMissing, cache);
+            Assert.Equal(["1.7.2", ".staging|1.7.2"], asked);
+            Assert.Empty(plan.Unavailable);
+            Assert.Equal(["VFS/AAAA0001/AAAA0001.blc", "VFS/AAAA0001/NEW.chk"], plan.Available.Select(f => f.Entry.Path));
+            Assert.Equal(1, plan.MetadataFiles);
+            Assert.Contains("update block metadata", plan.Summary, StringComparison.Ordinal);
+            Assert.Contains(plan.Notes, n => n.StartsWith("Block AAAA0001:", StringComparison.Ordinal));
+            Assert.True(File.Exists(Path.Combine(MissingFilesResolver.StagingFolder(cache), "VFS", "AAAA0001", "AAAA0001.blc")));
+            Assert.False(File.Exists(cachedMetadata), "nothing enters the cache before the download is accepted");
+
+            var result = await MissingFilesResolver.DownloadAsync(plan, [Path.Combine(_dir, "game")], http: http);
+            Assert.True(result.Complete);
+            Assert.Equal(metadata, await File.ReadAllBytesAsync(cachedMetadata));
+            Assert.Equal(fresh, await File.ReadAllBytesAsync(Path.Combine(cache, "VFS", "AAAA0001", "NEW.chk")));
+            Assert.Single(cdn.Requested, u => u.EndsWith("AAAA0001.blc", StringComparison.Ordinal));
+
+            asked.Clear();
+            var again = await resolver.ResolveAsync(new GameSource("global", "android", "1.7.2"), FindMissing, cache);
+            Assert.Empty(again.Available);
+            Assert.Empty(again.Unavailable);
+        }
+    }
+
+    [Fact]
     public async Task UnlistedVersionIsReportedWithoutDownloading()
     {
         var (resolver, cdn, http, api, store) = await CreateAsync([], []);

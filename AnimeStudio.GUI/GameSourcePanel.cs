@@ -198,8 +198,11 @@ namespace AnimeStudio.GUI
                 _missing.Text = $"Missing files: {missing.Count:N0} chunks are not on disk; checking the official CDN for {source}…";
                 using var api = new LauncherApiClient();
                 using var store = new CacheStore(CacheStore.DefaultPath(DownloadLayout.DefaultRoot));
-                var needed = missing.Select(m => new NeededFile(m.RelativePath, m.Length, m.Layer)).ToList();
-                _plan = await MissingFilesResolver.CreateDefault(api, store).PlanAsync(source, needed, cache, _cancel.Token);
+                // Blocks whose local metadata names chunks the build's resource release replaced get that release's
+                // metadata (staged, applied on download), the way the game's hot update resolves them.
+                _plan = await Task.Run(() => MissingFilesResolver.CreateDefault(api, store).ResolveAsync(source, layers =>
+                    EndfieldVfsMissingChunks.Find(input with { Supplements = layers.Where(l => Directory.Exists(Path.Combine(l, EndfieldVfsLoader.VfsDirectoryName))).ToArray() })
+                        .Select(m => new NeededFile(m.RelativePath, m.Length, m.Layer)).ToList(), cache, _cancel.Token));
                 ShowPlan(_plan);
                 return _plan;
             }
@@ -221,6 +224,8 @@ namespace AnimeStudio.GUI
             var text = plan.Available.Count > 0
                 ? $"Missing files: {plan.Available.Count:N0} available online ({Format.Bytes(plan.AvailableBytes)})"
                 : "Missing files: none of them are available online";
+            if (plan.MetadataFiles > 0)
+                text += $", including {plan.MetadataFiles:N0} updated block metadata";
             if (plan.Unavailable.Count > 0)
                 text += $", {plan.Unavailable.Count:N0} not available ({plan.Unavailable[0].Reason})";
             _missing.Text = text + (plan.Available.Count > 0 ? " —" : ".");
@@ -236,6 +241,10 @@ namespace AnimeStudio.GUI
             if (Busy || _plan is not { Available.Count: > 0 } plan)
                 return false;
             var question = $"{plan.Available.Count:N0} missing files ({Format.Bytes(plan.AvailableBytes)}) are available from the official {plan.Source.Server} CDN for {plan.Source}." +
+                (plan.MetadataFiles > 0
+                    ? $"{Environment.NewLine}{Environment.NewLine}{plan.MetadataFiles:N0} of them are block metadata from the resource release: the local metadata of those blocks " +
+                      "names chunks the release replaced, so, as in the game's hot update, the release's metadata is used for them and the chunks it names are included."
+                    : "") +
                 $"{Environment.NewLine}{Environment.NewLine}Download them into{Environment.NewLine}{plan.CacheFolder}?" +
                 $"{Environment.NewLine}{Environment.NewLine}Each file is checked against the published size and MD5 before it is used. The game folder is not changed.";
             var confirm = Confirm ?? (text => MessageBox.Show(FindForm(), text, "Download missing files", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes);

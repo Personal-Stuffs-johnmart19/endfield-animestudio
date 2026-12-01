@@ -580,7 +580,9 @@ namespace AnimeStudio.CLI
             foreach (var entry in catalog.OrderBy(e => e.HashDirectory, StringComparer.OrdinalIgnoreCase))
             {
                 inputs.Add(entry.HashDirectory);
-                foreach (var metadata in new[] { entry.PrimaryMetadataPath, entry.FallbackMetadataPath })
+                foreach (var metadata in entry.UpdateMetadataPath == null
+                    ? new[] { entry.PrimaryMetadataPath, entry.FallbackMetadataPath }
+                    : new[] { entry.PrimaryMetadataPath, entry.FallbackMetadataPath, entry.UpdateMetadataPath })
                 {
                     inputs.Add(metadata);
                     if (metadata != null && File.Exists(metadata))

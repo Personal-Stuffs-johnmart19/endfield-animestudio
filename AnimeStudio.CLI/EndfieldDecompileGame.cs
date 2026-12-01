@@ -611,6 +611,8 @@ namespace AnimeStudio.CLI
                 rows.Add(entry.HashDirectory);
                 AddFile(entry.PrimaryMetadataPath);
                 AddFile(entry.FallbackMetadataPath);
+                if (entry.UpdateMetadataPath != null)
+                    AddFile(entry.UpdateMetadataPath);
             }
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(rows))));
         }

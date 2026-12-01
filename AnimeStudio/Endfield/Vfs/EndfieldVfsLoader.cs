@@ -28,8 +28,10 @@ namespace AnimeStudio.Endfield
         /// <param name="fallbackAssetsPath">Optional StreamingAssets folder under a Persistent overlay.</param>
         /// <param name="supplementAssetsPaths">
         /// Optional read-only folders holding a VFS tree of separately downloaded chunks (the online missing-file cache).
-        /// They are searched for a chunk only after the primary and fallback folders; block metadata always comes from
-        /// the primary and fallback folders, so a supplement never changes which game version is read.
+        /// They are searched for a chunk only after the primary and fallback folders. A supplement that holds a block's
+        /// own metadata file (<c>VFS/&lt;block&gt;/&lt;block&gt;.blc</c>, a newer resource release's, fetched because the
+        /// local metadata names chunks that release replaced) is that block's update layer: its metadata is used in
+        /// place of the local one. The first supplement holding it wins.
         /// </param>
         public EndfieldVfsLoader(string streamingAssetsPath, string fallbackAssetsPath = null, IEnumerable<string> supplementAssetsPaths = null)
         {
@@ -53,6 +55,20 @@ namespace AnimeStudio.Endfield
         /// <summary>Folders (each holding VFS) searched for chunks missing from the primary and fallback folders.</summary>
         public IReadOnlyList<string> SupplementAssetsPaths => supplementVfsPaths.Select(path => Directory.GetParent(path)?.FullName ?? path).ToArray();
 
+        /// <summary>The block's own metadata file in the first supplement that holds it, or null.</summary>
+        private string FindSupplementMetadata(string hashDirectory)
+        {
+            foreach (var root in supplementVfsPaths)
+            {
+                var path = Path.Combine(root, hashDirectory, hashDirectory + ".blc");
+                if (File.Exists(path))
+                {
+                    return path;
+                }
+            }
+            return null;
+        }
+
         private string FindSupplementChunk(string hashDirectory, string chunkName)
         {
             foreach (var root in supplementVfsPaths)
@@ -73,6 +89,10 @@ namespace AnimeStudio.Endfield
         {
             var blockDirName = BlockDirectoryName(blockType);
             var blockFileName = $"{blockDirName}.blc";
+            if (FindSupplementMetadata(blockDirName) is { } update)
+            {
+                return LoadBlockInfoFromMetadataPath(update);
+            }
             var primaryBlockDirectory = Path.Combine(vfsPath, blockDirName);
             var blockFilePath = Path.Combine(primaryBlockDirectory, blockFileName);
             var fallbackBlockDirectory = string.IsNullOrEmpty(fallbackVfsPath)
@@ -175,6 +195,20 @@ namespace AnimeStudio.Endfield
                     }
                 }
                 ClassifyCatalogEntry(entry);
+                if (FindSupplementMetadata(hashDirectory) is { } update)
+                {
+                    try
+                    {
+                        // The update layer's metadata replaces the local block metadata; chunks resolve from every layer.
+                        entry.CanonicalInfo = LoadBlockInfoFromMetadataPath(update);
+                        entry.CanonicalIsPrimary = true;
+                        entry.UpdateMetadataPath = update;
+                    }
+                    catch (Exception exception)
+                    {
+                        entry.UpdateError = BoundCatalogError(exception.Message);
+                    }
+                }
                 entries.Add(entry);
             }
             return entries;

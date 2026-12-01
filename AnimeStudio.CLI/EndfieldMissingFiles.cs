@@ -27,6 +27,8 @@ namespace AnimeStudio.CLI
         public string? CacheRoot { get; set; }
         public bool Check { get; set; }
         public bool Download { get; set; }
+        /// <summary>The option that downloads, named in hints (missing-files uses --download).</summary>
+        public string DownloadFlag { get; init; } = "--download-missing";
 
         /// <summary>Whether the official CDN should be consulted.</summary>
         public bool Online => Check || Download || Server != null || Platform != null || GameVersion != null || CacheRoot != null;
@@ -106,7 +108,7 @@ namespace AnimeStudio.CLI
                 Console.WriteLine(Help);
                 return 0;
             }
-            var options = new MissingFilesOptions { Check = true };
+            var options = new MissingFilesOptions { Check = true, DownloadFlag = "--download" };
             string? game = null, json = null, fallback = null;
             for (var i = 1; i < args.Length; i++)
             {
@@ -218,8 +220,7 @@ namespace AnimeStudio.CLI
                 using var api = new LauncherApiClient();
                 using var store = new CacheStore(CacheStore.DefaultPath(DownloadLayout.DefaultRoot));
                 var resolver = MissingFilesResolver.CreateDefault(api, store);
-                var needed = missing.Select(m => new NeededFile(m.RelativePath, m.Length, m.Layer)).ToList();
-                plan = resolver.PlanAsync(source, needed, cache).GetAwaiter().GetResult();
+                plan = resolver.ResolveAsync(source, layers => NeededFiles(roots, layers), cache).GetAwaiter().GetResult();
             }
             catch (Exception e) when (e is LauncherApiException or HttpRequestException or JsonException or IOException or TaskCanceledException)
             {
@@ -237,7 +238,7 @@ namespace AnimeStudio.CLI
                 return new Result(source, cache, missing, plan, null, current, missing.Count);
             if (!options.Download)
             {
-                log.WriteLine($"[missing] Run again with --download-missing to download them into {cache}.");
+                log.WriteLine($"[missing] Run again with {options.DownloadFlag} to download them into {cache}.");
                 return new Result(source, cache, missing, plan, null, current, missing.Count);
             }
 
@@ -275,6 +276,11 @@ namespace AnimeStudio.CLI
         private static IReadOnlyList<string> ProtectedRoots(string versionFolder, EndfieldVfsInput roots) =>
             new[] { AnimeStudio.Packages.ToolSettings.LooksLikeGameFolder(versionFolder) ? versionFolder : null, roots.DataDirectory, roots.Primary, roots.Fallback }
                 .OfType<string>().Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        /// <summary>Missing chunks of <paramref name="roots"/> read with the extra layers (cache, staged metadata) that exist.</summary>
+        internal static IReadOnlyCollection<NeededFile> NeededFiles(EndfieldVfsInput roots, IReadOnlyList<string> layers) =>
+            EndfieldVfsMissingChunks.Find(roots with { Supplements = layers.Where(l => Directory.Exists(Path.Combine(l, EndfieldVfsLoader.VfsDirectoryName))).ToArray() })
+                .Select(m => new NeededFile(m.RelativePath, m.Length, m.Layer)).ToList();
 
         private static bool IsInside(string path, string root)
         {

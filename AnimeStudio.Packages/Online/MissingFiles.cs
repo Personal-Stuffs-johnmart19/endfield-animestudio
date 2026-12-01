@@ -41,8 +41,15 @@ public sealed class MissingFilesPlan
     public required IReadOnlyList<OnlineFile> Available { get; init; }
     /// <summary>Files it does not serve.</summary>
     public required IReadOnlyList<UnavailableFile> Unavailable { get; init; }
-    /// <summary>Notes about lists that could not be read.</summary>
+    /// <summary>Notes about lists that could not be read, and about block metadata taken from the resource release.</summary>
     public IReadOnlyList<string> Notes { get; init; } = [];
+    /// <summary>
+    /// The resource release's metadata of each block whose local metadata names chunks the release replaced. Fetching
+    /// it (into the cache, where the extractor uses it in place of the local metadata) resolves those chunks.
+    /// </summary>
+    public IReadOnlyList<OnlineFile> ReplacedBlockMetadata { get; init; } = [];
+    /// <summary>Block metadata files included in <see cref="Available"/> (the update layer of replaced blocks).</summary>
+    public int MetadataFiles => Available.Count(f => f.Needed.Path.EndsWith(".blc", StringComparison.OrdinalIgnoreCase));
     /// <summary>Total published size of <see cref="Available"/>.</summary>
     public long AvailableBytes => Available.Sum(f => f.Entry.Size);
     /// <summary>Download requests (size and MD5 checked) for every available file.</summary>
@@ -52,7 +59,8 @@ public sealed class MissingFilesPlan
 
     /// <summary>One line summary, for example <c>Missing files: 24 available online (457.5 MiB), 0 not available</c>.</summary>
     public string Summary =>
-        $"Missing files: {Available.Count:N0} available online ({Format.Bytes(AvailableBytes)}), {Unavailable.Count:N0} not available";
+        $"Missing files: {Available.Count:N0} available online ({Format.Bytes(AvailableBytes)}), {Unavailable.Count:N0} not available" +
+        (MetadataFiles > 0 ? $"; {MetadataFiles:N0} of them update block metadata the resource release replaced" : "");
 }
 
 /// <summary>Outcome of downloading a plan.</summary>
@@ -115,6 +123,7 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
         var updatedBlocks = resourceFiles.Keys.Select(BlockDirectory).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         var available = new List<OnlineFile>();
         var unavailable = new List<UnavailableFile>();
+        var replacedMetadata = new Dictionary<string, OnlineFile>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in needed)
         {
             var path = ManifestParser.NormalizePath(file.Path);
@@ -133,17 +142,82 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
                 unavailable.Add(new UnavailableFile(file,
                     $"The CDN lists it with {candidates[0].Entry.Size:N0} bytes but the local metadata expects {file.Size:N0}; the local files belong to a different build."));
             else if (BlockDirectory(path) is { } block && updatedBlocks.Contains(block))
+            {
+                var metadataPath = $"VFS/{block}/{block}.blc";
+                var hasMetadata = resourceFiles.TryGetValue(metadataPath, out var metadata);
+                if (hasMetadata && !replacedMetadata.ContainsKey(metadataPath))
+                    replacedMetadata[metadataPath] = new OnlineFile(new NeededFile(metadataPath, null, "Persistent"), metadata.Item1,
+                        metadata.Item2.UrlOf(metadata.Item1), metadata.Item3, DownloadLayout.SafeRelative(cacheFolder, metadataPath));
                 unavailable.Add(new UnavailableFile(file, $"Replaced: the {source} resource release{(resVersion == null ? "" : " " + resVersion)} updates block {block} " +
-                    "and no longer serves this chunk. The local metadata naming it is an older base layer; read it together with its update " +
-                    "(the game folder, or the update folder first and this folder with --fallback-assets), where the chunk is not needed."));
+                    "and no longer serves this chunk; the local metadata naming it is an older base layer. " +
+                    (hasMetadata ? "The release's metadata of the block replaces it when missing files are resolved."
+                                 : "The release lists no metadata for the block; read this folder together with its update folder (--fallback-assets).")));
+            }
             else
                 unavailable.Add(new UnavailableFile(file, $"Not listed by the {source} CDN" + (resVersion == null ? "." : $" (resources {resVersion}).")));
         }
         return new MissingFilesPlan
         {
             Source = source, CacheFolder = cacheFolder, ResourceVersion = resVersion,
-            Available = available, Unavailable = unavailable, Notes = notes,
+            Available = available, Unavailable = unavailable, Notes = notes, ReplacedBlockMetadata = [.. replacedMetadata.Values],
         };
+    }
+
+    /// <summary>Folder (holding <c>VFS/</c>) where block metadata is staged while missing files are resolved.</summary>
+    public static string StagingFolder(string cacheFolder) => Path.Combine(cacheFolder, ".staging");
+
+    /// <summary>
+    /// Resolves missing files the way the game's hot update does. Plans the missing chunks; when the local metadata of
+    /// a block names chunks the build's resource release replaced, stages that release's metadata of the block (small,
+    /// MD5 checked), asks <paramref name="findMissing"/> again with it, and repeats until nothing new is replaced. The
+    /// result lists the staged metadata and every chunk still needed, ready for <see cref="DownloadAsync"/>. Nothing is
+    /// written into the cache itself until then.
+    /// </summary>
+    /// <param name="source">Selected build.</param>
+    /// <param name="findMissing">Missing files of the local input read with the given extra layers (each holding <c>VFS/</c>; the first wins).</param>
+    /// <param name="cacheFolder">Cache folder of the build.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    public async Task<MissingFilesPlan> ResolveAsync(GameSource source, Func<IReadOnlyList<string>, IReadOnlyCollection<NeededFile>> findMissing,
+        string cacheFolder, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(findMissing);
+        ArgumentNullException.ThrowIfNull(cacheFolder);
+        cacheFolder = Path.GetFullPath(cacheFolder);
+        var staging = StagingFolder(cacheFolder);
+        var staged = new Dictionary<string, OnlineFile>(StringComparer.OrdinalIgnoreCase);
+        var notes = new List<string>();
+        for (var round = 0; ; round++)
+        {
+            var needed = findMissing(staged.Count > 0 ? [staging, cacheFolder] : [cacheFolder]);
+            var plan = await PlanAsync(source, needed, cacheFolder, cancellationToken).ConfigureAwait(false);
+            var fresh = plan.ReplacedBlockMetadata.Where(m => !staged.ContainsKey(m.Entry.Path)).ToList();
+            if (fresh.Count == 0 || round == 4)
+            {
+                // Staged metadata that the cache already holds, verified, needs no download.
+                var metadata = new List<OnlineFile>();
+                foreach (var file in staged.Values)
+                    if (await VerifyAsync(file, cancellationToken).ConfigureAwait(false) != null)
+                        metadata.Add(file);
+                return new MissingFilesPlan
+                {
+                    Source = plan.Source, CacheFolder = plan.CacheFolder, ResourceVersion = plan.ResourceVersion,
+                    Available = [.. metadata, .. plan.Available], Unavailable = plan.Unavailable, Notes = [.. notes, .. plan.Notes],
+                    ReplacedBlockMetadata = [.. staged.Values, .. fresh],
+                };
+            }
+            foreach (var file in fresh)
+            {
+                var bytes = await api.GetBytesAsync(new Uri(file.Url), string.IsNullOrEmpty(file.Entry.Md5) ? null : file.Entry.Md5, cancellationToken).ConfigureAwait(false);
+                if (bytes.LongLength != file.Entry.Size)
+                    throw new InvalidDataException($"{file.Entry.Path}: {bytes.LongLength:N0} bytes, the release lists {file.Entry.Size:N0}.");
+                var target = DownloadLayout.SafeRelative(staging, file.Entry.Path);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                await File.WriteAllBytesAsync(target, bytes, cancellationToken).ConfigureAwait(false);
+                staged[file.Entry.Path] = file;
+                notes.Add($"Block {BlockDirectory(file.Entry.Path)}: the local metadata names chunks the resource release replaced, so the release's metadata of the block is used.");
+            }
+        }
     }
 
     /// <summary>Resource (hot update) lists: the files of the Persistent layer, keyed by <c>VFS/…</c> path.</summary>
@@ -256,6 +330,15 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
             throw new ProtectedPathException($"The missing-file cache {plan.CacheFolder} is inside the protected folder {inside}. Choose a cache outside the game installation.");
         var options = new DownloadOptions { MaxConcurrency = 8, VerifyMd5 = true, MinFreeBytes = 1L << 30, ProtectedRoots = roots };
         Directory.CreateDirectory(plan.CacheFolder);
+        // Metadata staged while resolving is moved in; the engine then verifies it like any other file.
+        foreach (var file in plan.Available.Where(f => f.Needed.Path.EndsWith(".blc", StringComparison.OrdinalIgnoreCase)))
+        {
+            var stagedCopy = DownloadLayout.SafeRelative(StagingFolder(plan.CacheFolder), file.Entry.Path);
+            if (!File.Exists(stagedCopy))
+                continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(file.Destination)!);
+            File.Copy(stagedCopy, file.Destination, overwrite: true);
+        }
         using var engine = new DownloadEngine(options, http);
         var results = await engine.RunAsync(plan.Requests, progress, cancellationToken).ConfigureAwait(false);
 
