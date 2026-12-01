@@ -1,0 +1,110 @@
+[
+ {
+  "updatedAt": "2026-01-26T02:33:36.883+09:00",
+  "req": {
+   "appCode": "YDUTE5gscDZ229CW",
+   "launcherAppCode": "TiaytKBUIEdoEwRT",
+   "channel": 6,
+   "subChannel": 6,
+   "launcherSubChannel": 6,
+   "version": "1.0.13"
+  },
+  "rsp": {
+   "action": 1,
+   "version": "1.0.14",
+   "request_version": "1.0.13",
+   "pkg": {
+    "packs": [
+     {
+      "url": "https://beyond.hg-cdn.com/YDUTE5gscDZ229CW/1.0/update/6/6/Windows/1.0.14_Qk2mXHuAH1JWKF37/packs/Beyond_Release_v1d0-Rel-os-5157154-11_prod_obt_official.zip.001",
+      "md5": "ad1cffeb64aebb246c55d7b09438008a",
+      "package_size": "1073741824"
+     },
+     {
+      "url": "https://beyond.hg-cdn.com/YDUTE5gscDZ229CW/1.0/update/6/6/Windows/1.0.14_Qk2mXHuAH1JWKF37/packs/Beyond_Release_v1d0-Rel-os-5157154-11_prod_obt_official.zip.002",
+      "md5": "7bd488729aef0fe092877fc0743486a9",
+      "package_size": "1073741824"
+     }
+    ],
+    "total_size": "83933592494",
+    "file_path": "https://beyond.hg-cdn.com/YDUTE5gscDZ229CW/1.0/update/6/6/Windows/1.0.14_Qk2mXHuAH1JWKF37/files",
+    "url": "",
+    "md5": "",
+    "package_size": "0",
+    "file_id": "0",
+    "sub_channel": "6",
+    "game_files_md5": "c36ad08e5d4a7cfd580228971d7a4563"
+   },
+   "patch": {
+    "url": "https://beyond.hg-cdn.com/YDUTE5gscDZ229CW/1.0/update/6/6/Windows/1.0.14_Qk2mXHuAH1JWKF37/patches/Beyond_Release_v1d0-Rel-os-5157154-10_prod_obt_official_1_0_13.zip",
+    "md5": "ff65cde0fc206c0968fff396d9a3d0b4",
+    "package_size": "266133954",
+    "total_size": "859716544",
+    "file_id": "1",
+    "patches": [
+     {
+      "url": "https://beyond.hg-cdn.com/YDUTE5gscDZ229CW/1.0/update/6/6/Windows/1.0.14_Qk2mXHuAH1JWKF37/patches/1.0.13/Beyond_Release_v1d0-Rel-os-5157154-10_prod_obt_official_1_0_13.zip.001",
+      "md5": "ff65cde0fc206c0968fff396d9a3d0b4",
+      "package_size": "266133954"
+     }
+    ]
+   },
+   "state": 0,
+   "launcher_action": 0
+  }
+ },
+ {
+  "updatedAt": "2026-01-26T02:33:36.883+09:00",
+  "req": {
+   "appCode": "YDUTE5gscDZ229CW",
+   "launcherAppCode": "TiaytKBUIEdoEwRT",
+   "channel": 6,
+   "subChannel": 6,
+   "launcherSubChannel": 6,
+   "version": "1.0.13"
+  },
+  "rsp": {
+   "action": 1,
+   "version": "1.0.14",
+   "request_version": "1.0.13",
+   "pkg": {
+    "packs": [
+     {
+      "url": "https://beyond.hg-cdn.com/YDUTE5gscDZ229CW/1.0/update/6/6/Windows/1.0.14_Qk2mXHuAH1JWKF37/packs/Beyond_Release_v1d0-Rel-os-5157154-11_prod_obt_official.zip.001",
+      "md5": "ad1cffeb64aebb246c55d7b09438008a",
+      "package_size": "1073741824"
+     },
+     {
+      "url": "https://beyond.hg-cdn.com/YDUTE5gscDZ229CW/1.0/update/6/6/Windows/1.0.14_Qk2mXHuAH1JWKF37/packs/Beyond_Release_v1d0-Rel-os-5157154-11_prod_obt_official.zip.002",
+      "md5": "7bd488729aef0fe092877fc0743486a9",
+      "package_size": "1073741824"
+     }
+    ],
+    "total_size": "83933592494",
+    "file_path": "https://beyond.hg-cdn.com/YDUTE5gscDZ229CW/1.0/update/6/6/Windows/1.0.14_Qk2mXHuAH1JWKF37/files",
+    "url": "",
+    "md5": "",
+    "package_size": "0",
+    "file_id": "0",
+    "sub_channel": "6",
+    "game_files_md5": "c36ad08e5d4a7cfd580228971d7a4563"
+   },
+   "patch": {
+    "url": "https://beyond.hg-cdn.com/YDUTE5gscDZ229CW/1.0/update/6/6/Windows/1.0.14_Qk2mXHuAH1JWKF37/patches/Beyond_Release_v1d0-Rel-os-5157154-10_prod_obt_official_1_0_13.zip",
+    "md5": "ff65cde0fc206c0968fff396d9a3d0b4",
+    "package_size": "266133954",
+    "total_size": "859716544",
+    "file_id": "1",
+    "patches": [
+     {
+      "url": "https://beyond.hg-cdn.com/YDUTE5gscDZ229CW/1.0/update/6/6/Windows/1.0.14_Qk2mXHuAH1JWKF37/patches/1.0.13/Beyond_Release_v1d0-Rel-os-5157154-10_prod_obt_official_1_0_13.zip.001",
+      "md5": "ff65cde0fc206c0968fff396d9a3d0b4",
+      "package_size": "266133954"
+     }
+    ]
+   },
+   "state": 0,
+   "launcher_action": 0
+  }
+ }
+]

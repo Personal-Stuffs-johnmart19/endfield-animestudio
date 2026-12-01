@@ -46,6 +46,7 @@
   <Project Path="AnimeStudio.CLI/AnimeStudio.CLI.csproj" />
   <Project Path="AnimeStudio.GUI/AnimeStudio.GUI.csproj" />
   <Project Path="AnimeStudio.Il2Cpp/AnimeStudio.Il2Cpp.csproj" />
+  <Project Path="AnimeStudio.Packages/AnimeStudio.Packages.csproj" />
   <Project Path="AnimeStudio.Utility/AnimeStudio.Utility.csproj" />
   <Project Path="AnimeStudio/AnimeStudio.csproj" />
 </Solution>

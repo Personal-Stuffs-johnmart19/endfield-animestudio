@@ -101,11 +101,12 @@ On the 1.7.2 install (GameAssembly SHA-256 `c4bc24d4…`), the default dump take
 
 The **Endfield** menu holds the same tools. Each asks for the game folder once per session, starting at the folder used last time or at an install found in the launchers' uninstall records.
 
+- **Packages and downloads** lists, diffs and downloads everything the public launcher and resource servers offer (see [Packages and downloads](#packages-and-downloads)). Finished AnimeStudio downloads open in the VFS browser.
 - **Browse game data (VFS)** lists every block and logical file. Selecting a file previews it decoded: tables and CompressData as JSON, Lua as source, JsonData and lip sync as MemoryPack JSON (with a managed dump open), other files as text or hex. *Open chunk in asset list* loads a bundle chunk into the main window; *Export selected* writes decoded files (videos as MP4 with ffmpeg).
 - **Dump managed code (Cpp2IL)** runs `il2cpp-dump` in the background with progress, and opens the result. *Open managed dump* reopens an earlier one; the last one is reopened at start.
 - **Code browser** lists assemblies, namespaces and types with field offsets, method RVAs and addresses, and the C# and ISIL of a dump made with those outputs. Search by type, member name or address.
 - MonoBehaviour previews name the script class and assembly and say whether the fields came from the bundle's type tree or the dump's dummy assemblies.
-- **Decompile game** opens the Windows extraction workflow. Browse for the installation and output folder, leave all content choices checked for the complete workflow, and select **Start / resume**. Gameplay and lip-sync JSON includes its managed-code and VFS prerequisites. **Stop** leaves the output available to resume. The progress bars show overall stages and the current stage. The final counters show decoded, raw, missing, unreadable, and decryption-failure results. Use **Browse game data (VFS)** to pick individual files.
+- **Decompile game** opens the Windows extraction workflow. Browse for the installation and output folder, leave all content choices checked for the complete workflow, and select **Start / resume**. Gameplay and lip-sync JSON includes its managed-code and VFS prerequisites. **Stop** leaves the output available to resume. The progress bars show overall stages and the current stage. The final counters show decoded, raw, missing, unreadable, and decryption-failure results. Use **Browse game data (VFS)** to pick individual files. With a **Repository** folder and **Resources repository** checked, the same run also writes the text and data repository tree (see below); **Version** labels it.
 
 ### Decompile the whole game from the CLI
 
@@ -114,6 +115,17 @@ The **Endfield** menu holds the same tools. Each asks for the game folder once p
 ```
 
 The GUI and CLI use this same command. MD5 verification is enabled by default. The command runs `il2cpp-dump`, extracts non-bundle VFS files, decodes JsonData and JsonLip, builds CAB maps, and exports bundle chunks to `assets/<block>/<block-hash>/<chunk>/`. Bundle exports use the CAB maps and the managed dummy assemblies when present. Each successful chunk has `_export-manifest.jsonl`, which maps exported files to source Unity objects. `decompile-report.json` distinguishes completed selections from a complete workflow. Unresolved failures, including omitted model parts, appear in `failures.jsonl` and cause exit code 2.
+
+The `index` stage writes `index/vfs-index.jsonl`, every logical file of every block with Persistent over StreamingAssets.
+
+### Resources repository
+
+```powershell
+& $cli decompile-game '<GameDir>' -o (Join-Path $work 'decompiled') --resources-repo '<RepositoryDir>' --resources-label 1.7.2
+& $cli export-resources (Join-Path $work 'decompiled') -o '<RepositoryDir>' --platform pc --label 1.7.2
+```
+
+The first form runs the decompile and then exports; the second exports an existing decompile output. `<RepositoryDir>/<platform>/` is rebuilt on every run and is byte-identical for the same inputs and tool build. It holds the committed text outputs (Lua, tables, decoded MemoryPack JSON in place of the raw binaries), the VFS index split per block, a status row per logical file (`decoded`, `raw`, `undecoded` or `failed`, with every output's location), the IL2CPP type map split per assembly, the MemoryPack schema, bundle chunk asset counts and `export-manifest.json` with the tool build and decompile input identity. Media, binary content and files over 45 MiB stay in the decompile output and are listed with their reason in `coverage/local-only`. The command also writes the repository `README.md` and a `.gitattributes` that stores files byte for byte. A platform folder it did not write is never replaced.
 
 For selected stages, pass `--steps` with a comma-separated list. For example, `--steps cabmaps,assets` exports Unity bundles and their dependencies. Each run writes a report. `[progress]` lines give the stage, processed units, and total units.
 
@@ -166,10 +178,24 @@ The 1.7.2 APK-only index reported 299 chunk references with 230 absent. The comb
 
 ### Older packages
 
-`decompile-game`, the data browser and the asset list also open an extracted older package or a prepared resource version (see the package browser's `download --animestudio`). The format differences are detected from the data, not from a version string:
+`decompile-game`, the data browser and the asset list also open an extracted older package or a prepared resource version (see `packages download --animestudio`). The format differences are detected from the data, not from a version string:
 
 - Block metadata of the earliest catalogue builds ends with the VFS protocol word before the ten-byte trailer (fourteen bytes). Their chunk `ContentMd5` covers the chunk with its encrypted file ranges decrypted, while the package manifest checks the stored bytes. `--verify-md5` verifies that digest for those blocks only; blocks with the current trailer must match the stored bytes.
 - Some early packages ship an eight-byte `global-metadata.dat` placeholder instead of IL2CPP metadata. The managed dump and MemoryPack decoding stop with that reason; VFS extraction, CAB maps and bundle export still run.
+
+## Packages and downloads
+
+`AnimeStudio.CLI packages <command>` and **Endfield > Packages and downloads** list, browse, diff and download the publicly served content: game packages (full and patch) of every channel and version found in the live API, the community archive and archive.org, their per-file manifests, the resource CDN of every platform, the launcher installers, launcher page content, official news and the public SKPORT map data. Run `packages help` for every option; [ENDFIELD-ENDPOINTS.md](ENDFIELD-ENDPOINTS.md) documents every endpoint and format.
+
+```powershell
+& $cli packages versions --refresh --verify
+& $cli packages diff --channel global --from 1.6.4 --to 1.7.2
+& $cli packages download --channel global --version 1.6.4 --animestudio
+& $cli packages recheck
+& $cli packages install --game '<GameDir>' --category voice-japanese,lipsync-japanese --download
+```
+
+`download --animestudio` fetches the verified Windows inputs AnimeStudio reads (`GameAssembly.dll`, IL2CPP metadata, `globalgamemanagers`, the built-in resources and the StreamingAssets VFS) into a version folder that `decompile-game` and the GUI open directly. `recheck` crawls every source, HEAD-checks each item, diffs with the previous crawl and compares with local downloads. Downloads resume, verify MD5 before a file is moved into place and never write into the game folder or any folder added with `packages config --protect`; `install --apply` is the separate, explicit step that verifies staged files, backs up replacements and installs gaps into the game. Settings live in `%APPDATA%\AnimeStudio\packages.json` (the standalone browser's settings are read once); the download root comes from `--root`, the settings, `ENDFIELD_PACKAGES_ROOT` or `%LOCALAPPDATA%\EndfieldPackages`.
 
 ## Verified 1.7.2 inputs
 

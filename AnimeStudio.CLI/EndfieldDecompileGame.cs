@@ -1,4 +1,4 @@
-#nullable enable
+﻿#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -23,8 +23,8 @@ namespace AnimeStudio.CLI
     internal static class EndfieldDecompileGame
     {
         internal const string Command = "decompile-game";
-        internal static readonly string[] Steps = { "il2cpp", "vfs", "memorypack", "cabmaps", "assets", "loose", "report" };
-        private static readonly string[] DefaultSteps = Steps.Where(step => step != "loose").ToArray();
+        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "memorypack", "cabmaps", "assets", "loose", "report", "resources" };
+        private static readonly string[] DefaultSteps = Steps.Where(step => step is not ("loose" or "resources")).ToArray();
 
         internal const string Help = """
             Usage: AnimeStudio.CLI.exe decompile-game <GAME_FOLDER> -o <OUTPUT> [OPTIONS]
@@ -32,11 +32,13 @@ namespace AnimeStudio.CLI
             Decompile a whole Arknights: Endfield install in one resumable job:
               il2cpp      Cpp2IL dump (DummyDll, il2cpp-map.json, memorypack-schema.json)   -> il2cpp/
               vfs         vfs-extract of every block except Bundle and InitBundle           -> vfs/
+              index       VFS index of every logical file in every block (JSONL)            -> index/vfs-index.jsonl
               memorypack  JsonData and JsonLip* MemoryPack binaries to JSON                  -> json-decoded/
               cabmaps     CAB maps for Bundle, InitBundle and the Persistent overlay         -> cabmaps/
               assets      every bundle chunk exported (Convert) with the CAB maps           -> assets/<block>/<block-hash>/<chunk>/
               loose       byte-exact standalone Unity data and resources                    -> loose/
               report      decompile-report.json (per-type coverage) and failures.jsonl
+              resources   text and data repository tree (export-resources)                  -> --resources-repo/<platform>/
 
             Run the same command again to resume; finished steps and chunks are skipped.
 
@@ -45,6 +47,9 @@ namespace AnimeStudio.CLI
                   --steps <LIST>       Comma list of steps. Defaults to decoding; loose copies are opt-in.
                   --max-chunks <N>     Export at most N more bundle chunks in this run (for sampling).
                   --verify-md5         Explicitly request the default MD5 verification.
+                  --resources-repo <DIR>       Also export the text and data repository tree (adds the resources step).
+                  --resources-platform <NAME>  Platform folder in that repository (default: pc).
+                  --resources-label <TEXT>     Version label for the repository, for example 1.7.2.
             """;
 
         private sealed class State
@@ -58,7 +63,8 @@ namespace AnimeStudio.CLI
 
         public static int Run(string[] args)
         {
-            string? game = null, output = null;
+            string? game = null, output = null, resourcesRepo = null, resourcesLabel = null;
+            var resourcesPlatform = "pc";
             var steps = new HashSet<string>(DefaultSteps, StringComparer.OrdinalIgnoreCase);
             var explicitSteps = false;
             int? maxChunks = null;
@@ -85,6 +91,15 @@ namespace AnimeStudio.CLI
                             throw new ArgumentException("--max-chunks must be a positive integer.");
                         maxChunks = limit;
                         break;
+                    case "--resources-repo":
+                        resourcesRepo = Next(args, ref i);
+                        break;
+                    case "--resources-platform":
+                        resourcesPlatform = Next(args, ref i);
+                        break;
+                    case "--resources-label":
+                        resourcesLabel = Next(args, ref i);
+                        break;
                     case "--verify-md5":
                         verify = true;
                         break;
@@ -100,6 +115,10 @@ namespace AnimeStudio.CLI
             if (output == null)
                 throw new ArgumentException("Give the output folder with -o.");
             steps.Add("report");
+            if (resourcesRepo != null)
+                steps.UnionWith(new[] { "vfs", "index", "resources" });
+            else if (steps.Contains("resources"))
+                throw new ArgumentException("The resources step needs --resources-repo <DIR>.");
 
             game = Path.GetFullPath(game);
             output = Path.GetFullPath(output);
@@ -202,6 +221,13 @@ namespace AnimeStudio.CLI
                     }
                 });
 
+            var indexPath = Path.Combine(output, "index", "vfs-index.jsonl");
+            if (Should("index", File.Exists(indexPath)))
+                RunStep("index", () =>
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(indexPath)!);
+                    EndfieldVfsCli.WriteIndexJsonLines(roots.Primary, roots.Fallback, indexPath, verify);
+                });
             var decodedDir = Path.Combine(output, "json-decoded");
             var binaryBlocks = catalog.Where(e => e.CanonicalInfo is { } info && info.Chunks.Count > 0 &&
                     (info.BlockType == EndfieldVfsBlockType.JsonData || info.BlockType.ToString().StartsWith("JsonLip", StringComparison.Ordinal)))
@@ -412,6 +438,22 @@ namespace AnimeStudio.CLI
                     WriteAtomic(Path.Combine(output, "decompile-report.json"), JsonConvert.SerializeObject(report, Formatting.Indented));
                     Console.WriteLine($"[report] decompile-report.json written; {state.Failures.Count} current failures in failures.jsonl.");
                 }, mark: false);
+            // Runs after the report so the tree carries it; rebuilt on every run so it always matches the output.
+            if (steps.Contains("resources"))
+            {
+                Console.WriteLine("[resources] starting");
+                try
+                {
+                    var exported = EndfieldResourceExport.Export(output, resourcesRepo!, resourcesPlatform, resourcesLabel, Console.Out);
+                    if (exported.Failed > 0)
+                        Console.Error.WriteLine($"[resources] {exported.Failed:N0} files have the failed status; see coverage/files in the repository.");
+                }
+                catch (Exception e) when (IsStepFailure(e) || e is ArgumentException)
+                {
+                    Console.Error.WriteLine($"[resources] {e.Message}");
+                    return 2;
+                }
+            }
             return state.Failures.Count > 0 ? 2 : 0;
 
             void RunStep(string step, Action run, bool mark = true)
@@ -448,7 +490,7 @@ namespace AnimeStudio.CLI
                 if (state != null && string.Equals(state.InputIdentity, identity, StringComparison.Ordinal))
                     return state;
             }
-            else if (!new[] { "il2cpp", "vfs", "json-decoded", "cabmaps", "assets", "loose", "decompile-report.json", "failures.jsonl" }
+            else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "cabmaps", "assets", "loose", "decompile-report.json", "failures.jsonl" }
                 .Any(name => File.Exists(Path.Combine(output, name)) || Directory.Exists(Path.Combine(output, name))))
                 return new State { InputIdentity = identity };
 
@@ -723,7 +765,8 @@ namespace AnimeStudio.CLI
             {
                 generatedUtc = DateTime.UtcNow.ToString("o"),
                 selectedSteps = Steps.Where(selected.Contains),
-                selectionComplete = Steps.Where(selected.Contains).All(state.Done.ContainsKey) && !state.Failures.Any(f => selected.Contains(f.Step)),
+                // The resources export runs after the report and is rebuilt every time, so it has no saved state.
+                selectionComplete = Steps.Where(step => step != "resources" && selected.Contains(step)).All(state.Done.ContainsKey) && !state.Failures.Any(f => selected.Contains(f.Step)),
                 fullRunComplete,
                 fullyDecoded = fullRunComplete && undecoded?.Length == 0,
                 undecodedVfsBlocks = undecoded,

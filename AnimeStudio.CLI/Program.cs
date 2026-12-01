@@ -14,9 +14,17 @@ namespace AnimeStudio.CLI
     {
         public static void Main(string[] args)
         {
+            // Messages, help and parser errors are English regardless of the Windows display language.
+            System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo("en-US");
+            System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo("en-US");
             if (RecoveryCli.TryRun(args, out var recoveryExitCode))
             {
                 Environment.ExitCode = recoveryExitCode;
+                return;
+            }
+            if (Packages.PackagesCli.TryRun(args, out var packagesExitCode))
+            {
+                Environment.ExitCode = packagesExitCode;
                 return;
             }
             if (Il2CppCli.TryRun(args, out var il2CppExitCode))

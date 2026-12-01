@@ -1,0 +1,59 @@
+{
+ "version": "1.7.2",
+ "vfs_base_path": "",
+ "files": [
+  {
+   "name": "Endfield_Data/StreamingAssets/VFS/0CE8FA57/81B41B627A4B91BA536710B1958A5FF3.chk",
+   "name_path": "",
+   "md5": "3f23a264cb4abedc48ef12e6f8d401c0",
+   "size": 217599975,
+   "diffType": 1,
+   "patch": [
+    {
+     "base_file": "Endfield_Data/StreamingAssets/VFS/0CE8FA57/9AF5ABA7537D61D0E0F495AA66CA86BF.chk",
+     "base_file_path": "",
+     "base_md5": "855782ffd68ad4edb36d9a998e679e4e",
+     "base_size": 281932483,
+     "patch": "diff_1.7.2_1.6.4/0CE8FA57_81B41B627A4B91BA536710B1958A5FF3.chk_patch",
+     "patch_path": "",
+     "patch_size": 99311350
+    }
+   ]
+  },
+  {
+   "name": "Endfield_Data/StreamingAssets/VFS/23D53F5D/D09EC04E132A834286BB75F24CCFE604.chk",
+   "name_path": "",
+   "md5": "5d4eefaa7dda1ff849052cb07e7e5538",
+   "size": 103720,
+   "diffType": 1,
+   "patch": [
+    {
+     "base_file": "Endfield_Data/StreamingAssets/VFS/23D53F5D/1A43A37F44649C4ADEC7CA4E6877F988.chk",
+     "base_file_path": "",
+     "base_md5": "359f7039aea484e19a98a2ed45440266",
+     "base_size": 101296,
+     "patch": "diff_1.7.2_1.6.4/23D53F5D_D09EC04E132A834286BB75F24CCFE604.chk_patch",
+     "patch_path": "",
+     "patch_size": 3658
+    }
+   ]
+  },
+  {
+   "name": "Endfield_Data/StreamingAssets/VFS/42A8FCA6/EA71C7C3A86D27C9A8F128B41E472FFB.chk",
+   "name_path": "",
+   "md5": "7b472ac9d33939e6a7832a410c6eb899",
+   "size": 13644028,
+   "diffType": 1,
+   "local_path": "vfs_files/files/Endfield_Data/StreamingAssets/VFS/42A8FCA6/EA71C7C3A86D27C9A8F128B41E472FFB.chk"
+  },
+  {
+   "name": "Endfield_Data/StreamingAssets/VFS/55FC21C6/468BF8FBEF36EE85E4AA24D03E44A471.chk",
+   "name_path": "",
+   "md5": "eea1de43aeaff2bd2bc2f7b8c4f69646",
+   "size": 810560,
+   "diffType": 1,
+   "local_path": "vfs_files/files/Endfield_Data/StreamingAssets/VFS/55FC21C6/468BF8FBEF36EE85E4AA24D03E44A471.chk"
+  }
+ ],
+ "schema_version": 1
+}

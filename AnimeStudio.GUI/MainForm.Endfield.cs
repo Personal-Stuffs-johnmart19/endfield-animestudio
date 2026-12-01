@@ -14,6 +14,7 @@ namespace AnimeStudio.GUI
         private void InitializeEndfieldMenu()
         {
             var menu = new ToolStripMenuItem("&Endfield");
+            menu.DropDownItems.Add(new ToolStripMenuItem("Packages and downloads...", null, (_, _) => ShowPackages()));
             menu.DropDownItems.Add(new ToolStripMenuItem("Browse game data (VFS)...", null, (_, _) => BrowseEndfieldData()));
             menu.DropDownItems.Add(new ToolStripSeparator());
             menu.DropDownItems.Add(new ToolStripMenuItem("Dump managed code (Cpp2IL)...", null, (_, _) => DumpManagedCode()));
@@ -23,6 +24,23 @@ namespace AnimeStudio.GUI
             menu.DropDownItems.Add(new ToolStripMenuItem("Decompile game...", null, (_, _) => ShowGameDecompile()));
             menuStrip1.Items.Insert(Math.Max(0, menuStrip1.Items.IndexOf(miscToolStripMenuItem)), menu);
             Il2CppSession.RestoreLast();
+        }
+
+        /// <summary>Public launcher packages, manifests, resources, diffs and downloads; finished downloads open in the VFS browser.</summary>
+        private void ShowPackages()
+        {
+            var remembered = Properties.Settings.Default.endfieldGameFolder;
+            var game = EndfieldInstallLocator.IsInstall(_endfieldGameFolder) ? _endfieldGameFolder
+                : EndfieldInstallLocator.IsInstall(remembered) ? remembered : EndfieldInstallLocator.Find().FirstOrDefault();
+            new PackageBrowser.PackageBrowserForm(game, folder =>
+            {
+                if (EndfieldInstallLocator.FindInput(folder) == null)
+                {
+                    MessageBox.Show(this, $"{folder} has no VFS that AnimeStudio can open yet.", "Endfield", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                new EndfieldDataBrowserForm(this, folder).Show(this);
+            }).Show(this);
         }
 
         private void ShowGameDecompile()

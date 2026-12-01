@@ -37,6 +37,11 @@ static class Program
             Console.WriteLine("Document store fixtures passed");
             return 0;
         }
+        if (args.Length == 1 && args[0] == "resource-export")
+        {
+            ResourceExportTests.Run();
+            return 0;
+        }
         if (args.Length == 1 && args[0] == "spark-buffer")
         {
             EndfieldSparkBufferTests.Run();
@@ -121,6 +126,7 @@ static class Program
         EndfieldAclClipTests.Run();
         NativeLibraryTests.Run();
         CabMapFallbackTests.Run();
+        ResourceExportTests.Run();
         DocumentStoreTests.Run();
         Il2CppTests.Run();
         Console.WriteLine("Managed-reference and VFS recovery tests passed.");
