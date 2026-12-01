@@ -94,6 +94,8 @@ namespace AnimeStudio.CLI
             Options:
                   --download                Download the available files into the missing-file cache (MD5 and size verified).
                   --json <FILE>             Also write the result as JSON.
+                  --fallback-assets <DIR>   A base layer read under <GAME_FOLDER> (for example an APK's VFS under its
+                                            hot-update folder), as the game reads them; give the update folder first.
             {MissingFilesOptions.HelpLines}
             """;
 
@@ -105,7 +107,7 @@ namespace AnimeStudio.CLI
                 return 0;
             }
             var options = new MissingFilesOptions { Check = true };
-            string? game = null, json = null;
+            string? game = null, json = null, fallback = null;
             for (var i = 1; i < args.Length; i++)
             {
                 if (options.TryParse(args, ref i))
@@ -114,6 +116,9 @@ namespace AnimeStudio.CLI
                 {
                     case "--download":
                         options.Download = true;
+                        break;
+                    case "--fallback-assets":
+                        fallback = i + 1 < args.Length ? args[++i] : throw new ArgumentException("--fallback-assets requires a folder.");
                         break;
                     case "--json":
                         json = i + 1 < args.Length ? args[++i] : throw new ArgumentException("--json requires a file.");
@@ -128,7 +133,13 @@ namespace AnimeStudio.CLI
             if (game == null || !Directory.Exists(game))
                 throw new ArgumentException("Give the game folder (or a resource version folder containing VFS).");
             game = Path.GetFullPath(game);
-            var roots = EndfieldVfsInput.Find(game) ?? throw new FileNotFoundException($"No VFS folder in {game}.");
+            if (fallback != null && !Directory.Exists(Path.Combine(fallback, EndfieldVfsLoader.VfsDirectoryName)))
+                throw new ArgumentException("--fallback-assets must be a folder that contains VFS.");
+            var roots = fallback != null && Directory.Exists(Path.Combine(game, EndfieldVfsLoader.VfsDirectoryName))
+                ? new EndfieldVfsInput(game, game, Path.GetFullPath(fallback))
+                : EndfieldVfsInput.Find(game) ?? throw new FileNotFoundException($"No VFS folder in {game}.");
+            if (fallback != null && roots.Fallback == null)
+                throw new ArgumentException("--fallback-assets needs <GAME_FOLDER> to be the update folder that contains VFS.");
             var result = Resolve(game, roots, options, Console.Out);
             if (json != null)
             {

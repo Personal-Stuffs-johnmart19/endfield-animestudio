@@ -110,6 +110,9 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
         var (resourceFiles, resVersion) = await LoadResourceFilesAsync(source, package.Value.FilePath, notes, cancellationToken).ConfigureAwait(false);
         var packageFiles = await LoadPackageFilesAsync(source, package.Value, notes, cancellationToken).ConfigureAwait(false);
 
+        // Blocks the build's resource release updates: a chunk of such a block that the release does not list was
+        // replaced, and the local metadata naming it is an older base layer read without its update.
+        var updatedBlocks = resourceFiles.Keys.Select(BlockDirectory).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         var available = new List<OnlineFile>();
         var unavailable = new List<UnavailableFile>();
         foreach (var file in needed)
@@ -129,6 +132,10 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
             else if (candidates.Count > 0)
                 unavailable.Add(new UnavailableFile(file,
                     $"The CDN lists it with {candidates[0].Entry.Size:N0} bytes but the local metadata expects {file.Size:N0}; the local files belong to a different build."));
+            else if (BlockDirectory(path) is { } block && updatedBlocks.Contains(block))
+                unavailable.Add(new UnavailableFile(file, $"Replaced: the {source} resource release{(resVersion == null ? "" : " " + resVersion)} updates block {block} " +
+                    "and no longer serves this chunk. The local metadata naming it is an older base layer; read it together with its update " +
+                    "(the game folder, or the update folder first and this folder with --fallback-assets), where the chunk is not needed."));
             else
                 unavailable.Add(new UnavailableFile(file, $"Not listed by the {source} CDN" + (resVersion == null ? "." : $" (resources {resVersion}).")));
         }
@@ -291,6 +298,13 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
             return "The CDN publishes no MD5 for this file, so it cannot be verified.";
         var md5 = await Hashing.Md5HexAsync(file.Destination, null, cancellationToken).ConfigureAwait(false);
         return md5.Equals(file.Entry.Md5, StringComparison.OrdinalIgnoreCase) ? null : $"MD5 {md5} differs from the published {file.Entry.Md5}.";
+    }
+
+    /// <summary>The <c>VFS/&lt;block&gt;</c> directory of a <c>VFS/&lt;block&gt;/&lt;file&gt;</c> path, or null.</summary>
+    private static string? BlockDirectory(string path)
+    {
+        var parts = path.Split('/');
+        return parts.Length == 3 && parts[0].Equals("VFS", StringComparison.OrdinalIgnoreCase) ? parts[1] : null;
     }
 
     /// <summary>The path below the assets folder (<c>VFS/…</c>) of an install file, or null when it is not a VFS file.</summary>

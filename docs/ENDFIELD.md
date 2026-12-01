@@ -140,6 +140,7 @@ AnimeStudio recognises the game version locally, without network access. For an 
 ```powershell
 & $cli missing-files '<GameDir>' --server global --platform pc --game-version 1.7.2
 & $cli missing-files '<GameDir>' --server global --platform pc --game-version 1.7.2 --download
+& $cli missing-files '<UpdateFolder>' --fallback-assets '<ApkVfsFolder>' --platform android --game-version 1.7.2
 & $cli decompile-game '<GameDir>' -o (Join-Path $work 'decompiled') --server global --platform pc --download-missing
 & $cli vfs-extract -s '<GameDir>\Endfield_Data\Persistent' --fallback-assets '<GameDir>\Endfield_Data\StreamingAssets' -o '<OUTPUT>' --check-missing
 ```
@@ -152,6 +153,8 @@ A partial install, a copied VFS folder or an Android payload can have block meta
 - **Extraction.** With any of these options, `decompile-game` and `vfs-extract` read the cache after the local folders: a local chunk always wins, and block metadata always comes from the install, so the cache never changes which build is extracted. The extractor still verifies each chunk against the local metadata (`--verify-md5`, on by default in `decompile-game`). Without the options, they only count the missing chunks and name the options. A saved task keeps the build and cache, so `decompile-game --resume` uses them again.
 
 The resource lists are those of the newest resource release of a game version. A folder from an older hot update (for example the 1.7.2 install's Persistent folder, resources `12026241-3`, while the CDN serves `12286495-6`) is complete by its own metadata: `missing-files` finds nothing missing, and the newer release's extra chunks are not requested. On 1.7.2, a partial copy of the PC Persistent folder had 43 missing chunks (79 MiB), all served and verified; afterwards `vfs-extract` and `decompile-game --steps vfs,index` read every file with 0 missing. The Android device-files folder had 82 missing chunks (6.86 GiB), all available.
+
+Read a base layer together with its update, as the game does. An APK's VFS (`assets/VFS`) is a base layer under the hot-update folder. Its block metadata can name chunks that a later resource release replaced; those chunks are neither in the APK nor on the CDN. `missing-files` reports such a chunk as *Replaced* when the build's resource release updates the same block. Give the update folder first and the base layer with `--fallback-assets`, as for `vfs-extract`; the newer metadata of the update is then used. On the 1.7.2 Android payload, `bundled-vfs` read alone had 3 *Replaced* DynamicStreaming chunks (block `23D53F5D`). `missing-files <device-files> --fallback-assets <bundled-vfs>` finds nothing missing, and `vfs-extract` of that block extracts all 3,012 files with 0 missing.
 
 ### Resources repository
 

@@ -130,7 +130,8 @@ public class MissingFilesTests : IDisposable
                 new NeededFile("VFS/AAAA0001/HOT.chk", hot.Length, "Persistent"),
                 new NeededFile("VFS/BBBB0002/SHIP.chk", shipped.Length, "StreamingAssets"),
                 new NeededFile("VFS/AAAA0001/SIZE.chk", 1234, "Persistent"),
-                new NeededFile("VFS/AAAA0001/GONE.chk", 10, "Persistent"),
+                new NeededFile("VFS/AAAA0001/GONE.chk", 10, "StreamingAssets"),
+                new NeededFile("VFS/CCCC0003/NONE.chk", 10, "Persistent"),
                 new NeededFile("VFS/AAAA0001/BAD.chk", corrupt.Length, "Persistent"),
             };
             var plan = await resolver.PlanAsync(new GameSource("global", "pc", "1.7.2"), needed, cache);
@@ -141,7 +142,10 @@ public class MissingFilesTests : IDisposable
             Assert.Equal(hot.Length + shipped.Length + corrupt.Length, plan.AvailableBytes);
             Assert.Equal(Path.Combine(cache, "VFS", "BBBB0002", "SHIP.chk"), plan.Available[1].Destination);
             Assert.Contains("different build", plan.Unavailable.Single(f => f.Needed.Path.EndsWith("SIZE.chk", StringComparison.Ordinal)).Reason, StringComparison.Ordinal);
-            Assert.Contains("Not listed", plan.Unavailable.Single(f => f.Needed.Path.EndsWith("GONE.chk", StringComparison.Ordinal)).Reason, StringComparison.Ordinal);
+            // A block the resource release updates no longer serves its replaced chunks: an older base layer read alone.
+            Assert.StartsWith("Replaced: the global · pc · 1.7.2 resource release main_100-1 updates block AAAA0001",
+                plan.Unavailable.Single(f => f.Needed.Path.EndsWith("GONE.chk", StringComparison.Ordinal)).Reason, StringComparison.Ordinal);
+            Assert.StartsWith("Not listed", plan.Unavailable.Single(f => f.Needed.Path.EndsWith("NONE.chk", StringComparison.Ordinal)).Reason, StringComparison.Ordinal);
             Assert.StartsWith("Missing files: 3 available online", plan.Summary, StringComparison.Ordinal);
 
             var game = Path.Combine(_dir, "game");
