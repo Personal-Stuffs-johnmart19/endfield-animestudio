@@ -39,6 +39,7 @@ static class Program
         {
             TestEndfieldFullDecompileResume();
             TestEndfieldUsmStreamingExport();
+            TestEndfieldFacBoneTrs();
             Console.WriteLine("Full decompile resume and streaming video fixtures passed.");
             return 0;
         }
@@ -1547,6 +1548,35 @@ static class Program
         }
     }
 
+    private static void TestEndfieldFacBoneTrs()
+    {
+        var data = new byte[192];
+        void Write(int offset, int value) => BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(offset), value);
+        Write(0, 32);
+        Write(4, 1);
+        Write(8, 12);
+        Write(12, 1);
+        Write(16, 101);
+        Write(24, 2);
+        Write(28, 32);
+        Write(32, 89);
+        Write(40, 1);
+        Write(44, 64);
+        Write(48, 89);
+        Write(56, 1);
+        Write(60, 128);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(64), 1.25f);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(128), -2.5f);
+        using var output = new StringWriter();
+        EndfieldFacBoneTrs.WriteJson(data, output);
+        using var json = JsonDocument.Parse(output.ToString());
+        var bones = json.RootElement.GetProperty("units")[0].GetProperty("bones");
+        AssertEqual(2, bones.GetArrayLength(), "same-name authored bones are retained");
+        AssertEqual(-2.5f, bones[1].GetProperty("frames")[0][0].GetSingle(), "second bone retains its own matrix");
+        AssertThrows<InvalidDataException>(() => EndfieldFacBoneTrs.WriteJson(data.AsSpan(0, 191), TextWriter.Null),
+            "truncated transform payload is rejected");
+    }
+
     private static void TestEndfieldFullDecompileResume()
     {
         var root = Path.Combine(Path.GetTempPath(), $"animestudio-full-decompile-{Guid.NewGuid():N}");
@@ -1570,6 +1600,16 @@ static class Program
                 AssertEqual(false, report.RootElement.GetProperty("fullRunComplete").GetBoolean(), "selected output is not a full game extraction");
                 AssertEqual(0, report.RootElement.GetProperty("vfs").GetProperty("decryptionFailures").GetInt32(), "raw payload reports no crypto failure");
             }
+            AssertEqual(2, EndfieldDecompileGame.Run([.. args, "--require-fully-decoded"]), "strict completion rejects raw or partial output");
+            var noMetadata = Path.Combine(root, "no-metadata");
+            AssertEqual(2, EndfieldDecompileGame.Run(["decompile-game", install, "-o", noMetadata, "--steps", "il2cpp,vfs", "--il2cpp-outputs", "cs,isil"]),
+                "unavailable IL2CPP is recorded independently");
+            AssertBytesEqual(content, File.ReadAllBytes(Path.Combine(noMetadata, "vfs", "Terrain", "Data", "terrain.bin")),
+                "the requested VFS extraction still runs");
+            var index = Path.Combine(root, "index.jsonl");
+            EndfieldVfsCli.WriteIndexJsonLines(streaming, null, index, verifyMd5: true);
+            using (var receipt = JsonDocument.Parse(File.ReadLines(index).Last()))
+                AssertEqual(1, receipt.RootElement.GetProperty("verifiedFileCount").GetInt32(), "index includes verified payload count");
             var file = Path.Combine(output, "vfs", "Terrain", "Data", "terrain.bin");
             File.Delete(file);
             AssertEqual(0, EndfieldDecompileGame.Run(args), "deleted extraction output can be restored");

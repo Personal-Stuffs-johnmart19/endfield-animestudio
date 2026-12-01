@@ -1437,7 +1437,7 @@ namespace AnimeStudio.CLI
             {
                 try
                 {
-                    loader.ExtractFileToBytes(blockType, chunk, file, verifyMd5: true);
+                    loader.ExtractFile(blockType, chunk, file, Stream.Null, verifyMd5: true);
                 }
                 catch (Exception exception)
                 {
@@ -1481,6 +1481,7 @@ namespace AnimeStudio.CLI
             var missingPayloadFileCount = 0;
             var missingPayloadBytes = 0L;
             var integrityErrorCount = 0;
+            var verifiedFileCount = 0;
             var integrityDiagnostics = new List<string>();
 
             using var writer = new StreamWriter(options.Output, false, new UTF8Encoding(false), 64 * 1024)
@@ -1497,6 +1498,7 @@ namespace AnimeStudio.CLI
                 ["fallbackAssets"] = string.IsNullOrEmpty(options.FallbackAssets) ? JValue.CreateNull() : NormalizePath(options.FallbackAssets),
                 ["generatedAtEpoch"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 ["streamingAssets"] = NormalizePath(options.StreamingAssets),
+                ["verifyMd5"] = options.VerifyMd5,
             };
             if (options.AllowMissingChunks)
             {
@@ -1592,6 +1594,7 @@ namespace AnimeStudio.CLI
                             selectedFiles,
                             integrityDiagnostics,
                             ref integrityErrorCount);
+                        verifiedFileCount += selectedFiles.Count;
                     }
                     var chunkByteCount = selectedFiles.Sum(file => (long)file.Length);
                     if (!chunkExists)
@@ -1658,6 +1661,7 @@ namespace AnimeStudio.CLI
                 ["fileCount"] = totalFiles,
                 ["missingBlockCount"] = missingBlocks,
                 ["missingChunkCount"] = missingChunks,
+                ["verifiedFileCount"] = verifiedFileCount,
             };
             if (options.AllowMissingChunks)
             {

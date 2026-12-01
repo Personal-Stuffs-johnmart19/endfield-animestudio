@@ -84,7 +84,34 @@ internal static class Program
         }
 
         using (var decompile = new DecompileGameForm(game, _ => { }))
-            ShowAndClose(decompile, "decompile-game", 800);
+        {
+            Show(decompile, "decompile-game", 800);
+            foreach (var control in new[] { "_cs", "_isil", "_strict" })
+                Expect(Field<CheckBox>(decompile, control).Visible, $"decompile exposes {control}");
+            var extractionInput = Option(args, "--extract-test-input");
+            if (extractionInput != null)
+            {
+                Field<TextBox>(decompile, "_game").Text = extractionInput;
+                var output = Path.Combine(_shots, "selected-vfs");
+                Field<TextBox>(decompile, "_output").Text = output;
+                foreach (var control in new[] { "_assets", "_managed", "_json", "_loose" })
+                    Field<CheckBox>(decompile, control).Checked = false;
+                var start = Field<Button>(decompile, "_start");
+                start.PerformClick();
+                WaitFor(() => start.Enabled, 180_000);
+                var reportPath = Path.Combine(output, "decompile-report.json");
+                Expect(File.Exists(reportPath), "the selected VFS extraction writes a report");
+                if (File.Exists(reportPath))
+                {
+                    using var extractionReport = System.Text.Json.JsonDocument.Parse(File.ReadAllText(reportPath));
+                    var root = extractionReport.RootElement;
+                    Expect(root.GetProperty("selectionComplete").GetBoolean(), "the chosen VFS stages complete");
+                    Expect(root.GetProperty("selectedSteps").EnumerateArray().Select(s => s.GetString()).SequenceEqual(new[] { "vfs", "index", "report" }),
+                        "the GUI passes only the requested stages");
+                }
+            }
+            Close(decompile);
+        }
 
         using (var audio = new AudioExportForm(game))
         {

@@ -30,8 +30,10 @@ namespace AnimeStudio.GUI
 
         private readonly TextBox _game = new() { Dock = DockStyle.Fill };
         private readonly TextBox _output = new() { Dock = DockStyle.Fill };
+        private readonly TextBox _metadata = new() { Dock = DockStyle.Fill, PlaceholderText = "Optional matching IL2CPP metadata file" };
         private readonly Button _chooseGame = new() { Text = "Browse…", AutoSize = true };
         private readonly Button _chooseOutput = new() { Text = "Browse…", AutoSize = true };
+        private readonly Button _chooseMetadata = new() { Text = "Browse…", AutoSize = true };
         private readonly TextBox _repository = new() { Dock = DockStyle.Fill, PlaceholderText = "Optional: a folder for the text and data repository (Lua, tables, decoded JSON, type map, coverage)" };
         private readonly Button _chooseRepository = new() { Text = "Browse…", AutoSize = true };
         private readonly CheckBox _resources = new() { Text = "Resources repository", AutoSize = true };
@@ -40,6 +42,9 @@ namespace AnimeStudio.GUI
         private readonly CheckBox _vfs = new() { Text = "Game files", Checked = true, AutoSize = true };
         private readonly CheckBox _json = new() { Text = "Gameplay and lip-sync JSON", Checked = true, AutoSize = true };
         private readonly CheckBox _assets = new() { Text = "Unity assets", Checked = true, AutoSize = true };
+        private readonly CheckBox _cs = new() { Text = "C# declarations", AutoSize = true };
+        private readonly CheckBox _isil = new() { Text = "ISIL method bodies", AutoSize = true };
+        private readonly CheckBox _strict = new() { Text = "Require full decoding", AutoSize = true };
         private readonly CheckBox _loose = new() { Text = "Preserve loose files", AutoSize = true };
         private readonly FlowLayoutPanel _selection = new() { AutoSize = true, Dock = DockStyle.Fill };
         private readonly Button _start = new() { Text = "Start / resume", AutoSize = true };
@@ -70,11 +75,11 @@ namespace AnimeStudio.GUI
             _game.Text = gameFolder ?? "";
             _output.Text = SuggestedOutput(_game.Text);
 
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 10, Padding = new Padding(10) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 11, Padding = new Padding(10) };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            for (var row = 0; row < 9; row++)
+            for (var row = 0; row < 10; row++)
                 layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.Controls.Add(RowLabel("Game folder"), 0, 0);
@@ -83,33 +88,45 @@ namespace AnimeStudio.GUI
             layout.Controls.Add(RowLabel("Output folder"), 0, 1);
             layout.Controls.Add(_output, 1, 1);
             layout.Controls.Add(_chooseOutput, 2, 1);
-            layout.Controls.Add(RowLabel("Repository"), 0, 2);
-            layout.Controls.Add(_repository, 1, 2);
-            layout.Controls.Add(_chooseRepository, 2, 2);
-            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _json, _assets, _loose, _resources, _resourcesLabel });
-            layout.Controls.Add(RowLabel("Extract"), 0, 3);
-            layout.Controls.Add(_selection, 1, 3);
+            layout.Controls.Add(RowLabel("Metadata file"), 0, 2);
+            layout.Controls.Add(_metadata, 1, 2);
+            layout.Controls.Add(_chooseMetadata, 2, 2);
+            layout.Controls.Add(RowLabel("Repository"), 0, 3);
+            layout.Controls.Add(_repository, 1, 3);
+            layout.Controls.Add(_chooseRepository, 2, 3);
+            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _json, _assets, _cs, _isil, _loose, _strict, _resources, _resourcesLabel });
+            layout.Controls.Add(RowLabel("Extract"), 0, 4);
+            layout.Controls.Add(_selection, 1, 4);
             layout.SetColumnSpan(_selection, 2);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
             actions.Controls.AddRange(new Control[] { _start, _cancel, _openOutput });
-            layout.Controls.Add(actions, 1, 4);
+            layout.Controls.Add(actions, 1, 5);
             layout.SetColumnSpan(actions, 2);
-            layout.Controls.Add(RowLabel("Overall"), 0, 5);
-            layout.Controls.Add(_steps, 1, 5);
+            layout.Controls.Add(RowLabel("Overall"), 0, 6);
+            layout.Controls.Add(_steps, 1, 6);
             layout.SetColumnSpan(_steps, 2);
-            layout.Controls.Add(RowLabel("Current step"), 0, 6);
-            layout.Controls.Add(_progress, 1, 6);
+            layout.Controls.Add(RowLabel("Current step"), 0, 7);
+            layout.Controls.Add(_progress, 1, 7);
             layout.SetColumnSpan(_progress, 2);
-            layout.Controls.Add(_status, 0, 7);
+            layout.Controls.Add(_status, 0, 8);
             layout.SetColumnSpan(_status, 3);
-            layout.Controls.Add(_results, 0, 8);
+            layout.Controls.Add(_results, 0, 9);
             layout.SetColumnSpan(_results, 3);
-            layout.Controls.Add(_log, 0, 9);
+            layout.Controls.Add(_log, 0, 10);
             layout.SetColumnSpan(_log, 3);
             Controls.Add(layout);
 
             _chooseGame.Click += (_, _) => ChooseFolder(_game, false);
             _game.Validated += (_, _) => UpdateNativeChoices();
+            _metadata.Validated += (_, _) => UpdateNativeChoices();
+            _chooseMetadata.Click += (_, _) =>
+            {
+                using var dialog = new OpenFileDialog { Title = "Choose matching IL2CPP metadata", Filter = "Metadata files (*.dat)|*.dat|All files (*.*)|*.*" };
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                    return;
+                _metadata.Text = dialog.FileName;
+                UpdateNativeChoices();
+            };
             _chooseOutput.Click += (_, _) => ChooseFolder(_output, true);
             _chooseRepository.Click += (_, _) => ChooseRepository();
             _repository.TextChanged += (_, _) => _resources.Checked = _repository.Text.Trim().Length > 0;
@@ -170,17 +187,20 @@ namespace AnimeStudio.GUI
         {
             var folder = _game.Text.Trim();
             var input = EndfieldInstallLocator.FindInput(folder);
+            var metadata = _metadata.Text.Trim();
             var enabled = input != null && File.Exists(Path.Combine(folder, "GameAssembly.dll")) &&
-                File.Exists(Path.Combine(input.DataDirectory, "il2cpp_data", "Metadata", "global-metadata.dat"));
+                File.Exists(metadata.Length == 0 ? Path.Combine(input.DataDirectory, "il2cpp_data", "Metadata", "global-metadata.dat") : metadata);
             if (_managed.Enabled == enabled) return;
-            _managed.Enabled = _json.Enabled = enabled;
+            _managed.Enabled = _json.Enabled = _cs.Enabled = _isil.Enabled = enabled;
             _managed.Checked = _json.Checked = enabled;
+            if (!enabled)
+                _cs.Checked = _isil.Checked = false;
         }
 
         private List<string> SelectedSteps()
         {
             var selected = new List<string>();
-            if (_managed.Checked || _json.Checked)
+            if (_managed.Checked || _json.Checked || _cs.Checked || _isil.Checked)
                 selected.Add("il2cpp");
             if (_vfs.Checked || _json.Checked || _resources.Checked)
                 selected.AddRange(new[] { "vfs", "index" });
@@ -240,6 +260,17 @@ namespace AnimeStudio.GUI
             var output = _output.Text.Trim();
             var info = new ProcessStartInfo(cli) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
             var arguments = new List<string> { "decompile-game", game, "-o", output, "--steps", string.Join(",", _activeSteps.Where(step => step != "resources")) };
+            if (_metadata.Text.Trim() is { Length: > 0 } metadata)
+                arguments.AddRange(new[] { "--metadata", metadata });
+            var managedOutputs = new List<string>();
+            if (_cs.Checked)
+                managedOutputs.Add("cs");
+            if (_isil.Checked)
+                managedOutputs.Add("isil");
+            if (managedOutputs.Count > 0)
+                arguments.AddRange(new[] { "--il2cpp-outputs", string.Join(",", managedOutputs) });
+            if (_strict.Checked)
+                arguments.Add("--require-fully-decoded");
             if (_resources.Checked)
             {
                 arguments.AddRange(new[] { "--resources-repo", _repository.Text.Trim() });
@@ -293,8 +324,8 @@ namespace AnimeStudio.GUI
 
         private void SetRunning(bool running)
         {
-            _start.Enabled = _selection.Enabled = _chooseGame.Enabled = _chooseOutput.Enabled = _chooseRepository.Enabled = !running;
-            _game.ReadOnly = _output.ReadOnly = _repository.ReadOnly = running;
+            _start.Enabled = _selection.Enabled = _chooseGame.Enabled = _chooseOutput.Enabled = _chooseRepository.Enabled = _chooseMetadata.Enabled = !running;
+            _game.ReadOnly = _output.ReadOnly = _repository.ReadOnly = _metadata.ReadOnly = running;
             _cancel.Enabled = running;
             _openOutput.Enabled = Directory.Exists(_output.Text);
         }
@@ -354,13 +385,15 @@ namespace AnimeStudio.GUI
                 var report = JObject.Parse(File.ReadAllText(Path.Combine(output, "decompile-report.json")));
                 var vfs = report["vfs"] as JObject;
                 var bundle = report["assets"] as JObject;
+                var index = report["index"] as JObject;
                 var json = (report["memoryPack"] as JObject)?.Properties().Sum(block => (int?)block.Value["Decoded"] ?? 0) ?? 0;
                 int Count(JObject? section, string name) => (int?)section?[name] ?? 0;
                 var failedSteps = (report["state"]?["Failures"] as JArray)?.Count ?? 0;
                 _results.Text = $"VFS decoded {Count(vfs, "decoded"):N0}   Raw {Count(vfs, "raw"):N0}   JSON decoded {json:N0}   Bundles {Count(bundle, "chunksExported"):N0}/{Count(bundle, "chunksTotal"):N0}   Loose files {Count(report["loose"] as JObject, "raw"):N0}\r\n"
-                    + $"Missing {Count(vfs, "missing"):N0}   Read failures {Count(vfs, "failed"):N0}   Decode failures {Count(vfs, "decodeFailures"):N0}   Decryption failures {Count(vfs, "decryptionFailures"):N0}   Unresolved issues {failedSteps:N0}";
+                    + $"VFS MD5 verified {Count(index, "verifiedFileCount"):N0}   Missing {Count(vfs, "missing"):N0}   Read failures {Count(vfs, "failed"):N0}   Decode failures {Count(vfs, "decodeFailures"):N0}   Decryption failures {Count(vfs, "decryptionFailures"):N0}   Unresolved issues {failedSteps:N0}";
                 _status.Text = (bool?)report["fullyDecoded"] == true ? "All tracked decoder stages completed. See the report for coverage."
-                    : (bool?)report["fullRunComplete"] == true ? "The workflow finished with formats that still need decoders. See the coverage report."
+                    : _strict.Checked && exit == 2 ? "Full decoding was required. See the coverage report and failures log."
+                    : (bool?)report["fullRunComplete"] == true ? "The workflow finished with unresolved coverage. See decompile-report.json for details."
                     : failedSteps > 0 ? "Extraction has unresolved issues. See failures.jsonl and decompile-report.json."
                     : "Selected stages completed. See decompile-report.json for coverage.";
                 if ((bool?)report["selectionComplete"] == true)

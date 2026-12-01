@@ -214,10 +214,10 @@ namespace AnimeStudio.GUI
 
         private const long MaxPreviewBytes = 256L << 20;
 
-        private byte[] Read(VfsFile f)
+        private byte[] Read(VfsFile f, bool verifyMd5 = false)
         {
             using var output = new MemoryStream(checked((int)f.File.Length));
-            _loader!.ExtractFileFromPath(_loader.ResolveChunkPath(f.Entry, f.Chunk), f.Chunk, f.File, output);
+            _loader!.ExtractFileFromPath(_loader.ResolveChunkPath(f.Entry, f.Chunk), f.Chunk, f.File, output, verifyMd5);
             return output.ToArray();
         }
 
@@ -234,13 +234,19 @@ namespace AnimeStudio.GUI
 
             var data = Read(f);
             token.ThrowIfCancellationRequested();
-            var (text, _, _) = Decode(f, data);
+            var (text, _, _) = Decode(f, data, preview: true);
             return header + text;
         }
 
         /// <summary>The decoded text of a file, the extension it exports with, and whether decoding succeeded.</summary>
-        private (string Text, string Extension, bool Decoded) Decode(VfsFile f, byte[] data)
+        private (string Text, string Extension, bool Decoded) Decode(VfsFile f, byte[] data, bool preview = false)
         {
+            if (IsStructuredBinary(f))
+            {
+                using var json = new StringWriter();
+                WriteStructuredBinary(f, data, json, preview);
+                return (json.ToString(), ".json", true);
+            }
             switch (f.Block)
             {
                 case EndfieldVfsBlockType.Table:
@@ -269,6 +275,23 @@ namespace AnimeStudio.GUI
             if (LooksLikeText(data))
                 return (Encoding.UTF8.GetString(data), "", true);
             return (HexDump(data), "", false);
+        }
+
+        private static bool IsStructuredBinary(VfsFile file) =>
+            file.Block == EndfieldVfsBlockType.BundleManifest ||
+            (file.Block is EndfieldVfsBlockType.ExtendData or EndfieldVfsBlockType.InitialExtendData &&
+                Path.GetFileName(file.File.FileName).ToLowerInvariant() is "facbonetrs.bin" or "stringpathhash.bin" or "initstringpathhash.bin");
+
+        private static void WriteStructuredBinary(VfsFile file, byte[] data, TextWriter writer, bool preview)
+        {
+            if (file.Block == EndfieldVfsBlockType.BundleManifest)
+                EndfieldBundleManifest.WriteJson(data, writer, includeRecords: !preview);
+            else if (Path.GetFileName(file.File.FileName).Equals("FacBoneTRS.bin", StringComparison.OrdinalIgnoreCase))
+                EndfieldFacBoneTrs.WriteJson(data, writer, includeFrames: !preview);
+            else if (preview)
+                writer.Write("String path hash index. Export the selected file to write its hash and path rows to JSON.");
+            else
+                EndfieldPathHashIndex.WriteJson(data, writer);
         }
 
         /// <summary>Preview and export share one decoder, whose learned roots are not thread-safe.</summary>
@@ -389,7 +412,7 @@ namespace AnimeStudio.GUI
             try
             {
                 using (var raw = new FileStream(input, FileMode.CreateNew, FileAccess.Write))
-                    _loader!.ExtractFileFromPath(chunkPath, file.Chunk, file.File, raw);
+                    _loader!.ExtractFileFromPath(chunkPath, file.Chunk, file.File, raw, verifyMd5: true);
                 converted = EndfieldUsmConverter.ConvertFile(input, staging);
                 var targets = converted.Select(path => EndfieldDumpProcessors.ResolveContainedPath(root,
                     basePath + path[staging.Length..], rejectReparsePoints: true)).ToArray();
@@ -441,13 +464,30 @@ namespace AnimeStudio.GUI
                                 ExportVideo(root, relative, chunkPath, f);
                                 decoded++;
                             }
+                            else if (IsStructuredBinary(f) && f.File.Length <= MaxPreviewBytes)
+                            {
+                                var jsonPath = Resolve(relative + ".json");
+                                var temporary = jsonPath + $".{Guid.NewGuid():N}.partial";
+                                try
+                                {
+                                    var data = Read(f, verifyMd5: true);
+                                    using (var writer = new StreamWriter(temporary, false, new UTF8Encoding(false)))
+                                        WriteStructuredBinary(f, data, writer, preview: false);
+                                    File.Move(temporary, jsonPath, overwrite: true);
+                                }
+                                finally
+                                {
+                                    File.Delete(temporary);
+                                }
+                                decoded++;
+                            }
                             else if (f.File.Length > MaxPreviewBytes || IsBundle(f.Block))
                             {
                                 var temporary = target + $".{Guid.NewGuid():N}.partial";
                                 try
                                 {
                                     using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
-                                        _loader.ExtractFileFromPath(chunkPath, f.Chunk, f.File, output);
+                                        _loader.ExtractFileFromPath(chunkPath, f.Chunk, f.File, output, verifyMd5: true);
                                     File.Move(temporary, Resolve(relative), overwrite: true);
                                 }
                                 finally
@@ -458,7 +498,7 @@ namespace AnimeStudio.GUI
                             }
                             else
                             {
-                                var data = Read(f);
+                                var data = Read(f, verifyMd5: true);
                                 var (text, extension, ok) = Decode(f, data);
                                 if (ok)
                                 {

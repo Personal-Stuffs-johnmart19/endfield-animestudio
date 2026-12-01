@@ -45,8 +45,11 @@ namespace AnimeStudio.CLI
             Options:
               -o, --output <OUTPUT>    Output folder (required).
                   --steps <LIST>       Comma list of steps. Defaults to decoding; loose copies are opt-in.
+                  --il2cpp-outputs <LIST>  Add C# and/or ISIL to the managed dump (cs,isil or all).
+                  --metadata <FILE>    Metadata from the same game build, if supplied separately.
                   --max-chunks <N>     Export at most N more bundle chunks in this run (for sampling).
                   --verify-md5         Explicitly request the default MD5 verification.
+                  --require-fully-decoded  Return exit code 2 unless the default workflow completed with no undecoded VFS entries.
                   --resources-repo <DIR>       Also export the text and data repository tree (adds the resources step).
                   --resources-platform <NAME>  Platform folder in that repository (default: pc).
                   --resources-label <TEXT>     Version label for the repository, for example 1.7.2.
@@ -64,9 +67,12 @@ namespace AnimeStudio.CLI
         public static int Run(string[] args)
         {
             string? game = null, output = null, resourcesRepo = null, resourcesLabel = null;
+            string? metadataOverride = null;
             var resourcesPlatform = "pc";
             var steps = new HashSet<string>(DefaultSteps, StringComparer.OrdinalIgnoreCase);
             var explicitSteps = false;
+            var requireFullyDecoded = false;
+            var managedOutputs = ManagedDumpOutputs.Default;
             int? maxChunks = null;
             var verify = true;
             for (var i = 1; i < args.Length; i++)
@@ -91,6 +97,12 @@ namespace AnimeStudio.CLI
                             throw new ArgumentException("--max-chunks must be a positive integer.");
                         maxChunks = limit;
                         break;
+                    case "--il2cpp-outputs":
+                        managedOutputs |= Il2CppCli.ParseOutputs(Next(args, ref i));
+                        break;
+                    case "--metadata":
+                        metadataOverride = Next(args, ref i);
+                        break;
                     case "--resources-repo":
                         resourcesRepo = Next(args, ref i);
                         break;
@@ -103,6 +115,9 @@ namespace AnimeStudio.CLI
                     case "--verify-md5":
                         verify = true;
                         break;
+                    case "--require-fully-decoded":
+                        requireFullyDecoded = true;
+                        break;
                     default:
                         if (args[i].StartsWith('-') || game != null)
                             throw new ArgumentException($"Unexpected argument '{args[i]}'.");
@@ -114,6 +129,10 @@ namespace AnimeStudio.CLI
                 throw new ArgumentException("Give an extracted game package or a resource folder containing VFS.");
             if (output == null)
                 throw new ArgumentException("Give the output folder with -o.");
+            if (metadataOverride != null && !File.Exists(metadataOverride))
+                throw new FileNotFoundException("The supplied IL2CPP metadata file does not exist.", metadataOverride);
+            if (managedOutputs != ManagedDumpOutputs.Default && !steps.Contains("il2cpp"))
+                throw new ArgumentException("--il2cpp-outputs requires the il2cpp step.");
             steps.Add("report");
             if (resourcesRepo != null)
                 steps.UnionWith(new[] { "vfs", "index", "resources" });
@@ -132,12 +151,10 @@ namespace AnimeStudio.CLI
             var catalog = loader.DiscoverCatalog();
             var bundleBlocks = catalog.Where(IsBundle).ToList();
             Il2CppInputs? inputs = null;
-            var metadata = Path.Combine(gameData, "il2cpp_data", "Metadata", "global-metadata.dat");
+            var metadata = metadataOverride ?? Path.Combine(gameData, "il2cpp_data", "Metadata", "global-metadata.dat");
             if (File.Exists(Path.Combine(game, "GameAssembly.dll")) && File.Exists(metadata))
                 inputs = Il2CppInputs.Locate(game, metadata);
-            else if (explicitSteps && steps.Contains("il2cpp"))
-                throw new FileNotFoundException("The managed stage needs GameAssembly.dll and the matching VFS data folder's IL2CPP metadata.");
-            if (inputs == null && !explicitSteps)
+            if (inputs == null && !explicitSteps && metadataOverride == null && managedOutputs == ManagedDumpOutputs.Default)
             {
                 steps.Remove("il2cpp");
                 steps.Remove("memorypack");
@@ -193,9 +210,14 @@ namespace AnimeStudio.CLI
             Save();
             var il2cppDir = Path.Combine(output, "il2cpp");
             var schemaPath = Path.Combine(il2cppDir, "memorypack-schema.json");
-            if (Should("il2cpp", File.Exists(schemaPath) && File.Exists(Path.Combine(il2cppDir, "il2cpp-map.json")) &&
-                File.Exists(Path.Combine(il2cppDir, "dump-manifest.json")) && Directory.Exists(Path.Combine(il2cppDir, "DummyDll"))))
-                RunStep("il2cpp", () => ManagedDumper.Run(new ManagedDumpOptions(inputs!, il2cppDir), line => Console.WriteLine("[il2cpp] " + line)));
+            if (Should("il2cpp", ManagedOutputsPresent(il2cppDir, managedOutputs)))
+                RunStep("il2cpp", () =>
+                {
+                    if (inputs == null)
+                        throw new FileNotFoundException("The managed stage needs GameAssembly.dll and matching IL2CPP metadata. Use --metadata if you have the metadata separately.");
+                    ManagedDumper.Run(new ManagedDumpOptions(inputs, il2cppDir) { Outputs = managedOutputs },
+                        line => Console.WriteLine("[il2cpp] " + line));
+                });
 
             var vfsDir = Path.Combine(output, "vfs");
             // The extraction ledger verifies individual output paths on rerun.
@@ -430,11 +452,12 @@ namespace AnimeStudio.CLI
                     Progress("loose", processed, looseCopies.Count);
                 });
 
+            var fullyDecoded = false;
             if (Should("report"))
                 RunStep("report", () =>
                 {
                     Complete("report");
-                    var report = BuildReport(output, catalog, state, steps, looseCopies.Select(file => file.Relative).ToArray());
+                    var report = BuildReport(output, catalog, state, steps, looseCopies.Select(file => file.Relative).ToArray(), out fullyDecoded);
                     WriteAtomic(Path.Combine(output, "decompile-report.json"), JsonConvert.SerializeObject(report, Formatting.Indented));
                     Console.WriteLine($"[report] decompile-report.json written; {state.Failures.Count} current failures in failures.jsonl.");
                 }, mark: false);
@@ -453,6 +476,11 @@ namespace AnimeStudio.CLI
                     Console.Error.WriteLine($"[resources] {e.Message}");
                     return 2;
                 }
+            }
+            if (requireFullyDecoded && !fullyDecoded)
+            {
+                Console.Error.WriteLine("[report] Full decoding was required. See decompile-report.json for the outstanding coverage.");
+                return 2;
             }
             return state.Failures.Count > 0 ? 2 : 0;
 
@@ -476,6 +504,18 @@ namespace AnimeStudio.CLI
         private static bool IsStepFailure(Exception e) => e is IOException or UnauthorizedAccessException or JsonException or FormatException or
             InvalidDataException or InvalidOperationException or EndfieldVfsException or
             Cpp2IL.Core.Exceptions.LibCpp2ILInitializationException or System.ComponentModel.Win32Exception;
+
+        private static bool ManagedOutputsPresent(string directory, ManagedDumpOutputs outputs)
+        {
+            if (!File.Exists(Path.Combine(directory, "dump-manifest.json")) ||
+                !File.Exists(Path.Combine(directory, "il2cpp-map.json")) ||
+                !File.Exists(Path.Combine(directory, "memorypack-schema.json")) ||
+                !Directory.Exists(Path.Combine(directory, "DummyDll")))
+                return false;
+            if (outputs.HasFlag(ManagedDumpOutputs.DiffableCs) && !Directory.Exists(Path.Combine(directory, "cs")))
+                return false;
+            return !outputs.HasFlag(ManagedDumpOutputs.Isil) || Directory.Exists(Path.Combine(directory, "isil"));
+        }
 
         private static void Progress(string step, int done, int total) => Console.WriteLine($"[progress] {step} {done} {total}");
 
@@ -700,7 +740,8 @@ namespace AnimeStudio.CLI
         }
 
         /// <summary>Per block and per asset type: how many files exist, were decoded, kept raw or failed.</summary>
-        private static object BuildReport(string output, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, State state, HashSet<string> selected, string[] looseFiles)
+        private static object BuildReport(string output, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, State state,
+            HashSet<string> selected, string[] looseFiles, out bool fullyDecoded)
         {
             var blocks = catalog.Select(e => new
             {
@@ -760,6 +801,14 @@ namespace AnimeStudio.CLI
                 (!memoryPack.ContainsKey((string?)block["blockType"] ?? "") || !state.Done.ContainsKey("memorypack")))
                 .Select(block => new { block = (string?)block["blockType"], files = (int?)block["raw"] }).ToArray();
             var fullRunComplete = DefaultSteps.All(state.Done.ContainsKey) && state.Failures.Count == 0;
+            var expectedFiles = blocks.Sum(block => block.files ?? 0);
+            var index = state.Done.ContainsKey("index")
+                ? ReadIndexSummary(Path.Combine(output, "index", "vfs-index.jsonl"))
+                : null;
+            var verifiedFiles = (int?)index?["verifiedFileCount"] ?? 0;
+            var allVfsChecksumsVerified = expectedFiles > 0 && verifiedFiles == expectedFiles &&
+                (int?)index?["fileCount"] == expectedFiles && (int?)index?["missingChunkCount"] == 0;
+            fullyDecoded = fullRunComplete && undecoded?.Length == 0 && allVfsChecksumsVerified;
 
             return new
             {
@@ -768,16 +817,38 @@ namespace AnimeStudio.CLI
                 // The resources export runs after the report and is rebuilt every time, so it has no saved state.
                 selectionComplete = Steps.Where(step => step != "resources" && selected.Contains(step)).All(state.Done.ContainsKey) && !state.Failures.Any(f => selected.Contains(f.Step)),
                 fullRunComplete,
-                fullyDecoded = fullRunComplete && undecoded?.Length == 0,
+                fullyDecoded,
+                allVfsChecksumsVerified,
                 undecodedVfsBlocks = undecoded,
                 state,
                 il2cpp,
                 blocks,
                 vfs,
+                index,
                 memoryPack,
                 assets = new { chunksExported = chunksDone, chunksTotal = catalog.Where(IsBundle).Sum(e => e.CanonicalInfo!.Chunks.Count), filesByType = assetTypes },
                 loose = new { total = looseFiles.Length, raw = state.Done.ContainsKey("loose") ? looseFiles.Length : 0, files = looseFiles },
             };
+        }
+
+        private static JObject? ReadIndexSummary(string path)
+        {
+            if (!File.Exists(path))
+                return null;
+            using var stream = File.OpenRead(path);
+            var start = Math.Max(0, stream.Length - 4096);
+            stream.Position = start;
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            if (start != 0)
+                reader.ReadLine();
+            string? summary = null;
+            while (reader.ReadLine() is { } line)
+                if (line.Length > 0)
+                    summary = line;
+            if (summary == null)
+                return null;
+            var row = JObject.Parse(summary);
+            return (string?)row["recordType"] == "summary" ? row : null;
         }
 
         private static IEnumerable<string> FindLooseFiles(string gameData)

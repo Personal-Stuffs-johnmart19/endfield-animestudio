@@ -106,19 +106,21 @@ The **Endfield** menu holds the same tools. Each asks for the game folder once p
 - **Dump managed code (Cpp2IL)** runs `il2cpp-dump` in the background with progress, and opens the result. *Open managed dump* reopens an earlier one; the last one is reopened at start.
 - **Code browser** lists assemblies, namespaces and types with field offsets, method RVAs and addresses, and the C# and ISIL of a dump made with those outputs. Search by type, member name or address.
 - MonoBehaviour previews name the script class and assembly and say whether the fields came from the bundle's type tree or the dump's dummy assemblies.
-- **Decompile game** opens the Windows extraction workflow. Browse for the installation and output folder, leave all content choices checked for the complete workflow, and select **Start / resume**. Gameplay and lip-sync JSON includes its managed-code and VFS prerequisites. **Stop** leaves the output available to resume. The progress bars show overall stages and the current stage. The final counters show decoded, raw, missing, unreadable, and decryption-failure results. Use **Browse game data (VFS)** to pick individual files. With a **Repository** folder and **Resources repository** checked, the same run also writes the text and data repository tree (see below); **Version** labels it.
+- **Decompile game** opens the Windows extraction workflow. Choose an installation or extracted package, an output folder and the content to process. **C# declarations** and **ISIL method bodies** add the corresponding Cpp2IL outputs. Gameplay and lip-sync JSON includes its managed-code and VFS prerequisites. **Metadata file** accepts a separate, matching IL2CPP metadata file when the package does not contain usable metadata. **Stop** leaves the output available to resume. The progress bars show the overall workflow and current stage. The final counters report checksum-verified, decoded, raw, missing, unreadable and decryption-failure results. **Require full decoding** reports failure unless the default workflow completes with verified VFS checksums and no remaining raw VFS formats. Use **Browse game data (VFS)** to pick individual files. With a **Repository** folder and **Resources repository** checked, the same run also writes the text and data repository tree (see below); **Version** labels it.
 - **Export videos with soundtrack** opens an extracted version's video list. Choose the videos, voice languages and container before exporting. The soundtrack uses the Timelines from the same version's bundle export.
 - **Export audio** reads an installation, extracted Windows package or VFS folder. Choose the audio blocks, voice languages and FLAC, WAV or original WEM. Voice from each selected language goes in its own folder.
 
 ### Decompile the whole game from the CLI
 
 ```powershell
-& $cli decompile-game '<GameDir>' -o (Join-Path $work 'decompiled')
+& $cli decompile-game '<GameDir>' -o (Join-Path $work 'decompiled') --il2cpp-outputs all --require-fully-decoded
 ```
 
-The GUI and CLI use this same command. MD5 verification is enabled by default. The command runs `il2cpp-dump`, extracts non-bundle VFS files, decodes JsonData and JsonLip, builds CAB maps, and exports bundle chunks to `assets/<block>/<block-hash>/<chunk>/`. Bundle exports use the CAB maps and the managed dummy assemblies when present. Each successful chunk has `_export-manifest.jsonl`, which maps exported files to source Unity objects. `decompile-report.json` distinguishes completed selections from a complete workflow. Unresolved failures, including omitted model parts, appear in `failures.jsonl` and cause exit code 2.
+The GUI and CLI use this same command. MD5 verification is enabled by default. The command runs `il2cpp-dump`, extracts non-bundle VFS files, decodes JsonData and JsonLip, builds CAB maps, and exports bundle chunks to `assets/<block>/<block-hash>/<chunk>/`. Bundle exports use the CAB maps and the managed dummy assemblies when present. Each successful chunk has `_export-manifest.jsonl`, which maps exported files to source Unity objects. `decompile-report.json` distinguishes completed selections, verified VFS checksums, and remaining format gaps. Unresolved failures, including omitted model parts, appear in `failures.jsonl` and cause exit code 2. Strict mode also returns 2 for verified raw formats or incomplete coverage.
 
-The `index` stage writes `index/vfs-index.jsonl`, every logical file of every block with Persistent over StreamingAssets.
+`--il2cpp-outputs cs,isil` adds C# declarations and ISIL listings. Cpp2IL reports methods it skips in the extraction log. For a package with a metadata placeholder, supply a matching file with `--metadata <FILE>`. A failed managed stage is reported separately and does not stop the selected VFS stage.
+
+The `index` stage writes `index/vfs-index.jsonl`, every logical file of every block with Persistent over StreamingAssets. Its summary counts verified files separately from listed files. A valid MD5 establishes that the extracted bytes match the VFS metadata. A decoder is still needed to interpret a raw file.
 
 ### Resources repository
 
@@ -238,4 +240,4 @@ Ranked by the number of files or users affected. See [ENDFIELD-AUDIT.md](ENDFIEL
 3. The GUI exports audio and video for external playback.
 4. The code browser shows C# and ISIL only from a dump made with those outputs; it does not decompile single methods on demand.
 5. Android: the ARM64 `libil2cpp.so` does not initialize in Cpp2IL (see above); the wrapped metadata is supported.
-6. BundleManifest and IFixPatchOut stay raw. `StringPathHash.bin` and `InitStringPathHash.bin` decode to JSON hash and path lists.
+6. IFixPatchOut stays raw. The observed 1.7.2 BundleManifest layout exports asset paths and bundle dependency tables. `StringPathHash.bin` and `InitStringPathHash.bin` decode to JSON hash and path lists, and `FacBoneTRS.bin` exports factory bone matrices.

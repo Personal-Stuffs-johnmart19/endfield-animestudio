@@ -145,6 +145,7 @@ namespace AnimeStudio.CLI
                     or EndfieldVfsBlockType.AudioEnglish or EndfieldVfsBlockType.AudioJapanese
                     or EndfieldVfsBlockType.AudioKorean => "akpk",
                 EndfieldVfsBlockType.ExtendData or EndfieldVfsBlockType.InitialExtendData => "compress-data",
+                EndfieldVfsBlockType.BundleManifest => "bundle-manifest",
                 _ => "raw",
             };
         }
@@ -254,6 +255,7 @@ namespace AnimeStudio.CLI
                             {
                                 "compressdata.bin" => "compress-data",
                                 "stringpathhash.bin" or "initstringpathhash.bin" => "path-hash-index",
+                                "facbonetrs.bin" => "fac-bone-trs",
                                 _ => "raw",
                             } : block.Decoder;
                             var result = ExtractOne(loader, chunkPath, chunk, file, fileDecoder, blockOutput, options);
@@ -396,13 +398,35 @@ namespace AnimeStudio.CLI
                     outputs.AddRange(WriteCompressData(data, EndfieldDumpProcessors.ResolveContainedPath(blockOutput, fileName + ".records")));
                     break;
                 case "path-hash-index":
-                    var indexPath = EndfieldDumpProcessors.ResolveContainedPath(blockOutput, fileName + ".json", rejectReparsePoints: true);
-                    Directory.CreateDirectory(Path.GetDirectoryName(indexPath));
-                    var temporary = indexPath + ".partial";
-                    using (var writer = new StreamWriter(temporary, false, new UTF8Encoding(false)))
-                        EndfieldPathHashIndex.WriteJson(data, writer);
-                    File.Move(temporary, indexPath, overwrite: true);
-                    outputs.Add(indexPath);
+                case "fac-bone-trs":
+                case "bundle-manifest":
+                    var jsonPath = EndfieldDumpProcessors.ResolveContainedPath(blockOutput, fileName + ".json", rejectReparsePoints: true);
+                    Directory.CreateDirectory(Path.GetDirectoryName(jsonPath));
+                    var temporary = jsonPath + ".partial";
+                    try
+                    {
+                        using (var writer = new StreamWriter(temporary, false, new UTF8Encoding(false)))
+                        {
+                            switch (decoder)
+                            {
+                                case "fac-bone-trs":
+                                    EndfieldFacBoneTrs.WriteJson(data, writer);
+                                    break;
+                                case "bundle-manifest":
+                                    EndfieldBundleManifest.WriteJson(data, writer);
+                                    break;
+                                default:
+                                    EndfieldPathHashIndex.WriteJson(data, writer);
+                                    break;
+                            }
+                        }
+                        File.Move(temporary, jsonPath, overwrite: true);
+                    }
+                    finally
+                    {
+                        File.Delete(temporary);
+                    }
+                    outputs.Add(jsonPath);
                     break;
                 default:
                     throw new InvalidOperationException($"unknown decoder {decoder}");
