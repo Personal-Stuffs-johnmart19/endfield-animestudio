@@ -285,7 +285,7 @@ namespace AnimeStudio.CLI
                     var done = 0;
                     var reused = 0;
                     Progress("assets", 0, chunks.Count);
-                    foreach (var (entry, chunk) in chunks)
+                    foreach (var (entry, chunk, chunkPath, missing) in ResolveBundleChunks(loader, chunks))
                     {
                         var key = entry.HashDirectory + "/" + chunk.FileName;
                         var target = ChunkTarget(assetsDir, entry, chunk);
@@ -296,13 +296,18 @@ namespace AnimeStudio.CLI
                             Progress("assets", attempts + ++reused, chunks.Count);
                             continue;
                         }
+                        // A chunk absent from a partial input is reported but does not use up the --max-chunks sample.
+                        if (chunkPath == null)
+                        {
+                            Fail("assets", key, missing!);
+                            continue;
+                        }
                         if (maxChunks.HasValue && attempts >= maxChunks.Value)
                             continue;
                         attempts++;
                         var staging = Path.Combine(stateDir, "chunk-staging");
                         try
                         {
-                            var chunkPath = loader.ResolveChunkPath(entry, chunk);
                             if (new FileInfo(chunkPath).Length != chunk.Length)
                                 throw new InvalidDataException($"Chunk length differs from metadata: {chunkPath}");
                             if (verify)
@@ -596,6 +601,19 @@ namespace AnimeStudio.CLI
                     yield return (name, dir, inStreaming);
                 if (inOverlay.Count > 0)
                     yield return (entry.CanonicalInfo.BlockType == EndfieldVfsBlockType.Bundle ? "endfield-persistent" : "endfield-init-persistent", overlay!, inOverlay);
+            }
+        }
+
+        /// <summary>Each bundle chunk with its resolved path, or the reason it is not on disk.</summary>
+        internal static IEnumerable<(EndfieldVfsCatalogEntry Entry, EndfieldVfsChunkInfo Chunk, string? Path, string? Missing)> ResolveBundleChunks(
+            EndfieldVfsLoader loader, IEnumerable<(EndfieldVfsCatalogEntry Entry, EndfieldVfsChunkInfo Chunk)> chunks)
+        {
+            foreach (var (entry, chunk) in chunks)
+            {
+                string? path = null, missing = null;
+                try { path = loader.ResolveChunkPath(entry, chunk); }
+                catch (EndfieldVfsChunkNotFoundException e) { missing = e.Message; }
+                yield return (entry, chunk, path, missing);
             }
         }
 

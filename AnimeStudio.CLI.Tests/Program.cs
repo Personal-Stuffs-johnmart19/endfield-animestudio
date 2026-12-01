@@ -1456,6 +1456,16 @@ static class Program
             AssertEqual($"{Path.Combine(persistent, "VFS", hash, Chunk(1))}@0",
                 string.Join(";", maps["endfield-persistent"].Bundles.Select(slot => $"{slot.Source}@{slot.Offset}")), "overlay slots exclude the staged chunk");
 
+            var resolved = EndfieldDecompileGame.ResolveBundleChunks(loader,
+                bundles.SelectMany(entry => entry.CanonicalInfo!.Chunks.Select(chunk => (entry, chunk)))).ToList();
+            AssertEqual("1:present,2:present", string.Join(",", resolved.Select(item =>
+                $"{item.Chunk.Md5Name}:{(item.Path != null && item.Missing == null ? "present" : "missing")}")), "both listed chunks resolve");
+            File.Delete(Path.Combine(streaming, "VFS", hash, Chunk(2)));
+            var partial = EndfieldDecompileGame.ResolveBundleChunks(loader,
+                bundles.SelectMany(entry => entry.CanonicalInfo!.Chunks.Select(chunk => (entry, chunk)))).ToList();
+            AssertEqual(true, partial[1].Path == null && partial[1].Missing!.Contains(Chunk(2), StringComparison.Ordinal),
+                "a chunk absent from a partial download is reported, not exported");
+
             var filter = maps["endfield-persistent"].Bundles.Select(slot => new AnimeStudio.AssetsManager.AssetFilterDataItem { Source = slot.Source, Offset = slot.Offset });
             var overlayFiles = Directory.GetFiles(Path.Combine(persistent, "VFS", hash), "*.chk");
             AssertEqual(Chunk(1), string.Join(",", AnimeStudio.AssetsHelper.FilesWithSelectedBundles(overlayFiles, filter).Select(Path.GetFileName)),
