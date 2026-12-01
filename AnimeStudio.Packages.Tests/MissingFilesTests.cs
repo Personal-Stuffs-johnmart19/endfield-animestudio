@@ -80,6 +80,9 @@ public class MissingFilesTests : IDisposable
     [Fact]
     public void SourceValidatesKeysAndVersion()
     {
+        Assert.Equal(["global", "global-epic", "global-gpg", "cn", "cn-bilibili"], GameSource.Servers);
+        Assert.Same(KnownChannels.ChinaBilibili, new GameSource("cn-bilibili", "pc", "1.7.2").Channel);
+        Assert.Same(KnownChannels.GlobalEpic, new GameSource("GLOBAL-EPIC", "pc", "1.7.2").Channel);
         var source = new GameSource("CN", "Android", " 1.7.2 ");
         Assert.Equal(("cn", "android", "1.7.2"), (source.Server, source.Platform, source.Version));
         Assert.Same(KnownChannels.ChinaOfficial, source.Channel);
@@ -196,7 +199,7 @@ public class MissingFilesTests : IDisposable
             Assert.Empty(plan.Unavailable);
             Assert.Equal(["VFS/AAAA0001/AAAA0001.blc", "VFS/AAAA0001/NEW.chk"], plan.Available.Select(f => f.Entry.Path));
             Assert.Equal(1, plan.MetadataFiles);
-            Assert.Contains("update block metadata", plan.Summary, StringComparison.Ordinal);
+            Assert.Contains("block metadata from the resource release", plan.Summary, StringComparison.Ordinal);
             Assert.Contains(plan.Notes, n => n.StartsWith("Block AAAA0001:", StringComparison.Ordinal));
             Assert.True(File.Exists(Path.Combine(MissingFilesResolver.StagingFolder(cache), "VFS", "AAAA0001", "AAAA0001.blc")));
             Assert.False(File.Exists(cachedMetadata), "nothing enters the cache before the download is accepted");
@@ -238,6 +241,115 @@ public class MissingFilesTests : IDisposable
             Assert.DoesNotContain(cdn.Requested, u => u.EndsWith(".blc", StringComparison.Ordinal));
             Assert.False(File.Exists(stale), "metadata staged by an earlier check is discarded");
         }
+    }
+
+    [Fact]
+    public async Task MissingMetadataAndAdoptedBlocksResolveThroughTheRelease()
+    {
+        var missingMetadata = Bytes(3_000, 7);
+        var adopted = Bytes(2_000, 8);
+        var chunk = Bytes(40_000, 9);
+        _served[ResourcePath + "/VFS/DDDD0004/DDDD0004.blc"] = missingMetadata;
+        _served[ResourcePath + "/VFS/EEEE0005/EEEE0005.blc"] = adopted;
+        _served[ResourcePath + "/VFS/DDDD0004/C1.chk"] = chunk;
+        var (resolver, cdn, http, api, store) = await CreateAsync(
+        [
+            new FileEntry("VFS/DDDD0004/DDDD0004.blc", missingMetadata.Length, Hashing.Md5Hex(missingMetadata)),
+            new FileEntry("VFS/EEEE0005/EEEE0005.blc", adopted.Length, Hashing.Md5Hex(adopted)),
+            new FileEntry("VFS/DDDD0004/C1.chk", chunk.Length, Hashing.Md5Hex(chunk)),
+        ], []);
+        using (http)
+        using (api)
+        using (store)
+        {
+            var cache = Path.Combine(_dir, "missing", "global", "pc", "1.7.2");
+            // Stands in for the extractor: block DDDD0004 has a folder but no metadata; once its metadata is staged
+            // it names C1.chk. Block EEEE0005 is complete locally and only changes because it is adopted.
+            IReadOnlyCollection<NeededFile> FindMissing(IReadOnlyList<string> layers)
+            {
+                bool Has(string block) => layers.Any(l => File.Exists(Path.Combine(l, "VFS", block, block + ".blc")));
+                return Has("DDDD0004") ? [new NeededFile("VFS/DDDD0004/C1.chk", chunk.Length, "Persistent")] : [new NeededFile("VFS/DDDD0004/DDDD0004.blc", null, "Persistent")];
+            }
+            var plan = await resolver.ResolveAsync(new GameSource("global", "pc", "1.7.2"), FindMissing, cache, adoptBlocks: ["eeee0005"]);
+            Assert.Empty(plan.Unavailable);
+            Assert.Equal(["VFS/EEEE0005/EEEE0005.blc", "VFS/DDDD0004/DDDD0004.blc", "VFS/DDDD0004/C1.chk"], plan.Available.Select(f => f.Entry.Path));
+            Assert.Contains(plan.Notes, n => n.Contains("metadata file is missing locally", StringComparison.Ordinal));
+            Assert.Contains(plan.Notes, n => n.Contains("adopting the release", StringComparison.Ordinal));
+
+            var otherBuild = await resolver.ResolveAsync(new GameSource("global", "pc", "1.7.2"), FindMissing, cache, localVersion: "1.6.4", adoptBlocks: ["EEEE0005"]);
+            Assert.Empty(otherBuild.Available);
+            Assert.Contains("not mixed", otherBuild.Unavailable.Single().Reason, StringComparison.Ordinal);
+
+            var result = await MissingFilesResolver.DownloadAsync(plan, [Path.Combine(_dir, "game")], http: http);
+            Assert.True(result.Complete);
+            Assert.Equal(adopted, await File.ReadAllBytesAsync(Path.Combine(cache, "VFS", "EEEE0005", "EEEE0005.blc")));
+
+            var release = await resolver.StageReleaseMetadataAsync(new GameSource("global", "pc", "1.7.2"), cache, http: http);
+            Assert.Equal(2, release.Blocks);
+            Assert.Equal("100-1", release.MainVersion);
+            Assert.Equal(missingMetadata, await File.ReadAllBytesAsync(Path.Combine(release.Folder, "VFS", "DDDD0004", "DDDD0004.blc")));
+            var local = await resolver.CompareReleaseAsync(new GameSource("global", "pc", "1.7.2"), [Path.Combine(_dir, "no-index")]);
+            Assert.Equal(ReleaseRelation.Unknown, local.Relation);
+        }
+    }
+
+    [Fact]
+    public async Task PackageFilesComeFromTheInstallList()
+    {
+        var binary = Bytes(5_000, 10);
+        var metadata = Bytes(6_000, 11);
+        _served[PackagePath + "/GameAssembly.dll"] = binary;
+        _served[PackagePath + "/Endfield_Data/il2cpp_data/Metadata/global-metadata.dat"] = metadata;
+        var (resolver, cdn, http, api, store) = await CreateAsync([],
+        [
+            new FileEntry("GameAssembly.dll", binary.Length, Hashing.Md5Hex(binary)),
+            new FileEntry("Endfield_Data/il2cpp_data/Metadata/global-metadata.dat", metadata.Length, Hashing.Md5Hex(metadata)),
+        ]);
+        using (http)
+        using (api)
+        using (store)
+        {
+            var cache = Path.Combine(_dir, "missing", "global", "pc", "1.7.2");
+            var plan = await resolver.PlanPackageFilesAsync(new GameSource("global", "pc", "1.7.2"), MissingFilesResolver.Il2CppInstallFiles, cache);
+            Assert.Equal(["package/GameAssembly.dll", "package/Endfield_Data/il2cpp_data/Metadata/global-metadata.dat"], plan.Available.Select(f => f.Needed.Path));
+            Assert.Equal(2, plan.Unavailable.Count);
+            Assert.True((await MissingFilesResolver.DownloadAsync(plan, [Path.Combine(_dir, "game")], http: http)).Complete);
+            Assert.Equal(metadata, await File.ReadAllBytesAsync(Path.Combine(cache, "package", "Endfield_Data", "il2cpp_data", "Metadata", "global-metadata.dat")));
+
+            var android = await resolver.PlanPackageFilesAsync(new GameSource("global", "android", "1.7.2"), MissingFilesResolver.Il2CppInstallFiles, cache);
+            Assert.Empty(android.Available);
+            Assert.All(android.Unavailable, f => Assert.Contains("APK", f.Reason, StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void ResourceVersionsCompareByBuildThenRevision()
+    {
+        Assert.True(MissingFilesResolver.CompareResourceVersions("12190603-5", "12286495-6") < 0);
+        Assert.True(MissingFilesResolver.CompareResourceVersions("12286495-7", "12286495-6") > 0);
+        Assert.Equal(0, MissingFilesResolver.CompareResourceVersions("12286495-6", "12286495-6"));
+        Assert.Equal(0, MissingFilesResolver.CompareResourceVersions("unknown", "12286495-6"));
+    }
+
+    [Fact]
+    public void CacheDeletionStaysInsideTheCache()
+    {
+        var cache = Path.Combine(_dir, "cache");
+        var chunk = Path.Combine(cache, "VFS", "AAAA0001", "X.chk");
+        Directory.CreateDirectory(Path.GetDirectoryName(chunk)!);
+        File.WriteAllBytes(chunk, [1, 2, 3]);
+        var outside = Path.Combine(_dir, "game", "VFS", "AAAA0001", "Y.chk");
+        Directory.CreateDirectory(Path.GetDirectoryName(outside)!);
+        File.WriteAllBytes(outside, [1]);
+        var receipt = Path.Combine(cache, MissingFilesResolver.ReceiptName);
+        File.WriteAllText(receipt, "{}");
+        Assert.Throws<ProtectedPathException>(() => MissingFilesResolver.DeleteFromCache(cache, [outside]));
+        Assert.Throws<ProtectedPathException>(() => MissingFilesResolver.DeleteFromCache(cache, [receipt]));
+        Assert.True(File.Exists(outside));
+        var (deleted, bytes) = MissingFilesResolver.DeleteFromCache(cache, [chunk, chunk + ".absent.chk"]);
+        Assert.Equal([chunk], deleted);
+        Assert.Equal(3, bytes);
+        Assert.False(File.Exists(chunk));
     }
 
     [Fact]

@@ -341,7 +341,8 @@ internal static class Program
         var platform = Field<ComboBox>(source, "_platform");
         var version = Field<ComboBox>(source, "_version");
         Expect(source.Visible && server.Visible && platform.Visible && version.Visible, "decompile shows the server, platform and version of the build");
-        Expect(server.Items.Cast<string>().SequenceEqual(new[] { "global", "cn" }), "the server choice lists global and cn");
+        Expect(server.Items.Cast<string>().SequenceEqual(new[] { "global", "global-epic", "global-gpg", "cn", "cn-bilibili" }),
+            "the server choice lists every public launcher channel");
         Expect(platform.Items.Cast<string>().SequenceEqual(new[] { "pc", "android" }), "the platform choice lists pc and android");
         Expect(Field<Button>(source, "_check").Visible && Field<Button>(source, "_listVersions").Visible, "decompile offers the missing-file check and the online version list");
         if (AnimeStudio.Endfield.EndfieldGameVersion.Detect(game) is { } detected)
@@ -385,6 +386,38 @@ internal static class Program
         var recheck = Await(source.CheckAsync(), 600_000);
         Expect(recheck is { Available.Count: 0, Unavailable.Count: 0 }, $"after the download nothing is missing ({label.Text})");
         Capture(decompile, "decompile-missing-files-done");
+
+        // Release comparison: adopt the smallest block only the CDN has, then return it and delete its cached chunks.
+        var blockFolder = "";
+        source.ShowReleaseDialog = dialog =>
+        {
+            var smallest = source.LastRelease!.Choices.Where(b => b.State == AnimeStudio.Endfield.EndfieldVfsBlockState.ReleaseOnly && b.ReleaseBytes > 0)
+                .OrderBy(b => b.ReleaseBytes).First();
+            blockFolder = Path.Combine(plan.CacheFolder, "VFS", smallest.HashDirectory);
+            dialog.SetChecked(smallest.HashDirectory, true);
+            dialog.Show(decompile);
+            Pump(500);
+            Capture(dialog, "release-check-dialog");
+            dialog.Hide();
+            return DialogResult.OK;
+        };
+        var compared = Await(source.CompareReleaseAsync(), 1_800_000);
+        Expect(compared is { Choices.Count: > 0 } && compared.Release.Blocks > 0, "the release comparison lists the blocks that differ from the release");
+        Expect(compared?.Local.Relation == AnimeStudio.Packages.Online.ReleaseRelation.Unknown, "a folder without a resource index is compared by block metadata");
+        var adoptedMetadata = Path.Combine(blockFolder, Path.GetFileName(blockFolder) + ".blc");
+        Expect(File.Exists(adoptedMetadata) && Directory.EnumerateFiles(blockFolder, "*.chk").Any(), $"adopting a block downloads its release metadata and chunks ({label.Text})");
+
+        source.ShowReleaseDialog = dialog =>
+        {
+            Expect(source.LastRelease!.Choices.Single(b => b.HashDirectory == Path.GetFileName(blockFolder)).Adopted, "the comparison marks the adopted block");
+            dialog.SetChecked(Path.GetFileName(blockFolder), false);
+            dialog.SetPrune(true);
+            return DialogResult.OK;
+        };
+        Await(source.CompareReleaseAsync(), 600_000);
+        Expect(!File.Exists(adoptedMetadata) && !Directory.EnumerateFiles(blockFolder, "*.chk").Any(),
+            "unchecking returns the block to the local metadata and pruning deletes its cached chunks");
+        Expect(Directory.EnumerateFiles(Path.Combine(partial, "VFS"), "*", SearchOption.AllDirectories).Any(), "the input folder is not changed");
     }
 
     private static T Await<T>(Task<T> task, int timeoutMs)

@@ -15,7 +15,11 @@ namespace AnimeStudio.Endfield
     /// <param name="BlockType">Block type name.</param>
     /// <param name="HashDirectory">Block hash directory.</param>
     /// <param name="ChunkFile">Chunk file name.</param>
-    public sealed record EndfieldVfsMissingChunk(string RelativePath, string Layer, long Length, string BlockType, string HashDirectory, string ChunkFile);
+    public sealed record EndfieldVfsMissingChunk(string RelativePath, string Layer, long Length, string BlockType, string HashDirectory, string ChunkFile)
+    {
+        /// <summary>The block's own metadata file is missing (its length is then unknown and <see cref="Length"/> is 0).</summary>
+        public bool IsMetadata => ChunkFile.EndsWith(".blc", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>Finds chunks that the local block metadata lists but that no input folder (or supplement) holds.</summary>
     public static class EndfieldVfsMissingChunks
@@ -38,7 +42,15 @@ namespace AnimeStudio.Endfield
             foreach (var entry in catalog.OrderBy(e => e.HashDirectory, StringComparer.OrdinalIgnoreCase))
             {
                 if (entry.CanonicalInfo is not { } info)
+                {
+                    // A block folder without any metadata file: the metadata itself is missing.
+                    if (entry.PrimaryMetadataPath == null && entry.FallbackMetadataPath == null && entry.UpdateMetadataPath == null &&
+                        (entry.PrimaryDirectoryPresent || entry.FallbackDirectoryPresent))
+                        missing.Add(new EndfieldVfsMissingChunk($"{EndfieldVfsLoader.VfsDirectoryName}/{entry.HashDirectory}/{entry.HashDirectory}.blc",
+                            LayerName(entry.PrimaryDirectoryPresent || input.Fallback == null ? input.Primary : input.Fallback), 0, "Unknown",
+                            entry.HashDirectory, entry.HashDirectory + ".blc"));
                     continue;
+                }
                 // Metadata from a resource release (the cached update layer) names hot-update files.
                 var layer = entry.UpdateMetadataPath != null ? "Persistent"
                     : LayerName(entry.CanonicalIsPrimary || input.Fallback == null ? input.Primary : input.Fallback);

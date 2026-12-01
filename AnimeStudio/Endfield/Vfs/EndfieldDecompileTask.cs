@@ -20,8 +20,10 @@ namespace AnimeStudio.Endfield
         public string? ResourcesRepository { get; set; }
         public string? ResourcesPlatform { get; set; }
         public string? ResourcesLabel { get; set; }
+        /// <summary>A base layer read under the game folder (decompile-game --fallback-assets).</summary>
+        public string? FallbackAssets { get; set; }
         public string? Tool { get; set; }
-        /// <summary>Selected build: server (global or cn), platform (pc or android) and game version.</summary>
+        /// <summary>Selected build: server (a launcher channel such as global or cn), platform (pc or android) and game version.</summary>
         public string? Server { get; set; }
         public string? Platform { get; set; }
         public string? GameVersion { get; set; }
@@ -54,6 +56,7 @@ namespace AnimeStudio.Endfield
             Add("--resources-repo", ResourcesRepository);
             Add("--resources-platform", ResourcesPlatform);
             Add("--resources-label", ResourcesLabel);
+            Add("--fallback-assets", FallbackAssets);
             Add("--server", Server);
             Add("--platform", Platform);
             Add("--game-version", GameVersion);

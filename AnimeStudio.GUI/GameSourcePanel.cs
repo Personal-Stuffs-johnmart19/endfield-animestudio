@@ -25,12 +25,13 @@ namespace AnimeStudio.GUI
     /// </summary>
     internal sealed class GameSourcePanel : TableLayoutPanel
     {
-        private readonly ComboBox _server = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 80, AccessibleName = "Server" };
+        private readonly ComboBox _server = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110, AccessibleName = "Server" };
         private readonly ComboBox _platform = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 80, AccessibleName = "Platform" };
         private readonly ComboBox _version = new() { DropDownStyle = ComboBoxStyle.DropDown, Width = 90, AccessibleName = "Game version" };
         private readonly Button _listVersions = new() { Text = "Versions online", AutoSize = true };
         private readonly Label _detected = new() { AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = SystemColors.GrayText };
         private readonly Button _check = new() { Text = "Check missing files", AutoSize = true };
+        private readonly Button _release = new() { Text = "Compare with release…", AutoSize = true };
         private readonly Label _missing = new() { AutoSize = true, Anchor = AnchorStyles.Left, Text = "Missing files: not checked yet." };
         private readonly Button _download = new() { Text = "Download", AutoSize = true, Visible = false };
         private readonly ProgressBar _progress = new() { Width = 160, Visible = false };
@@ -54,7 +55,7 @@ namespace AnimeStudio.GUI
             choice.Controls.AddRange(new Control[]
             {
                 Caption("Game build"), Caption("Server"), _server, Caption("Platform"), _platform, Caption("Version"), _version,
-                _listVersions, _detected, _check,
+                _listVersions, _detected, _check, _release,
             });
             var missing = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Margin = Padding.Empty };
             missing.Controls.AddRange(new Control[] { _missing, _download, _progress });
@@ -71,6 +72,8 @@ namespace AnimeStudio.GUI
             _version.TextChanged += (_, _) => ResetCheck();
             _listVersions.Click += async (_, _) => await ListVersionsAsync();
             _check.Click += async (_, _) => await CheckAsync();
+            _release.Click += async (_, _) => await CompareReleaseAsync();
+            tips.SetToolTip(_release, "Compare the local hot update and block metadata with the newest release of this build: changed blocks, blocks only on the CDN, and unused files. Choose which blocks read the release.");
             _download.Click += async (_, _) => await OfferDownloadAsync();
         }
 
@@ -129,7 +132,7 @@ namespace AnimeStudio.GUI
                 CacheRoot = cache;
         }
 
-        public void SetRunning(bool running) => _server.Enabled = _platform.Enabled = _version.Enabled = _listVersions.Enabled = _check.Enabled = !running;
+        public void SetRunning(bool running) => _server.Enabled = _platform.Enabled = _version.Enabled = _listVersions.Enabled = _check.Enabled = _release.Enabled = !running;
 
         private void ResetCheck()
         {
@@ -165,8 +168,11 @@ namespace AnimeStudio.GUI
             }
         }
 
-        /// <summary>Finds missing chunks and what the CDN serves for them; null when the check could not run.</summary>
-        public async Task<MissingFilesPlan?> CheckAsync()
+        /// <summary>
+        /// Finds missing chunks and what the CDN serves for them; null when the check could not run. Blocks in
+        /// <paramref name="adopt"/> take the release's metadata (see <see cref="CompareReleaseAsync"/>).
+        /// </summary>
+        public async Task<MissingFilesPlan?> CheckAsync(IReadOnlyCollection<string>? adopt = null)
         {
             if (Busy)
                 return null;
@@ -190,7 +196,7 @@ namespace AnimeStudio.GUI
             {
                 var roots = Directory.Exists(Path.Combine(cache, EndfieldVfsLoader.VfsDirectoryName)) ? input with { Supplements = new[] { cache } } : input;
                 var missing = await Task.Run(() => EndfieldVfsMissingChunks.Find(roots), _cancel.Token);
-                if (missing.Count == 0)
+                if (missing.Count == 0 && adopt is not { Count: > 0 })
                 {
                     _missing.Text = $"Missing files: none. Every chunk the local metadata lists is present{(roots.Supplements.Count > 0 ? " (with the downloaded files)" : "")}.";
                     return _plan = new MissingFilesPlan { Source = source, CacheFolder = cache, Available = Array.Empty<OnlineFile>(), Unavailable = Array.Empty<UnavailableFile>() };
@@ -202,8 +208,8 @@ namespace AnimeStudio.GUI
                 // metadata (staged, applied on download), the way the game's hot update resolves them.
                 _plan = await Task.Run(() => MissingFilesResolver.CreateDefault(api, store).ResolveAsync(source, layers =>
                     EndfieldVfsMissingChunks.Find(input with { Supplements = layers.Where(l => Directory.Exists(Path.Combine(l, EndfieldVfsLoader.VfsDirectoryName))).ToArray() })
-                        .Select(m => new NeededFile(m.RelativePath, m.Length, m.Layer)).ToList(), cache, _cancel.Token,
-                    EndfieldGameVersion.Detect(_gameFolder)?.Version));
+                        .Select(m => new NeededFile(m.RelativePath, m.IsMetadata ? null : m.Length, m.Layer)).ToList(), cache, _cancel.Token,
+                    EndfieldGameVersion.Detect(_gameFolder)?.Version, adopt));
                 ShowPlan(_plan);
                 return _plan;
             }
@@ -218,6 +224,89 @@ namespace AnimeStudio.GUI
                 _cancel = null;
                 SetRunning(false);
             }
+        }
+
+        /// <summary>Shows the release dialog; replaced by tests.</summary>
+        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        internal Func<ReleaseCheckDialog, DialogResult>? ShowReleaseDialog { get; set; }
+
+        /// <summary>The last release comparison.</summary>
+        internal ReleaseCheck? LastRelease { get; private set; }
+
+        /// <summary>
+        /// Compares the local hot update and block metadata with the build's newest release and shows the result. The
+        /// user's choices are applied after confirmation: adopted blocks are resolved and offered for download, restored
+        /// blocks lose their cached release metadata, and unused cached chunks are deleted. Local files are never changed.
+        /// </summary>
+        public async Task<ReleaseCheck?> CompareReleaseAsync()
+        {
+            if (Busy)
+                return null;
+            if (EndfieldInstallLocator.FindInput(_gameFolder) is not { } input)
+            {
+                _missing.Text = "Release: choose the game folder first.";
+                return null;
+            }
+            if (Source is not { } source)
+            {
+                _missing.Text = "Release: choose the game version first.";
+                return null;
+            }
+            var cache = source.CacheFolder(CacheRoot);
+            ReleaseCheck check;
+            _cancel = new CancellationTokenSource();
+            SetRunning(true);
+            _missing.Text = $"Release: comparing the local files with the newest {source} release…";
+            try
+            {
+                using var api = new LauncherApiClient();
+                using var store = new CacheStore(CacheStore.DefaultPath(DownloadLayout.DefaultRoot));
+                var resolver = MissingFilesResolver.CreateDefault(api, store);
+                var release = await Task.Run(() => resolver.StageReleaseMetadataAsync(source, cache, _cancel.Token));
+                var local = await Task.Run(() => resolver.CompareReleaseAsync(source, new[] { input.Primary, input.Fallback }.OfType<string>(), _cancel.Token));
+                var withCache = Directory.Exists(Path.Combine(cache, EndfieldVfsLoader.VfsDirectoryName)) ? input with { Supplements = new[] { cache } } : input;
+                var (blocks, unused) = await Task.Run(() => (EndfieldVfsReleaseCheck.Compare(withCache, release.Folder), EndfieldVfsReleaseCheck.FindUnusedChunks(withCache)));
+                LastRelease = check = new ReleaseCheck(source, cache, release, local, blocks, unused);
+                _missing.Text = "Release: " + local.Message;
+            }
+            catch (Exception e) when (IsOnlineFailure(e) || e is IOException or UnauthorizedAccessException or InvalidDataException or EndfieldVfsException)
+            {
+                _missing.Text = "Release: the comparison failed. " + e.Message;
+                return null;
+            }
+            finally
+            {
+                _cancel.Dispose();
+                _cancel = null;
+                SetRunning(false);
+            }
+
+            using var dialog = new ReleaseCheckDialog(check);
+            var answer = ShowReleaseDialog?.Invoke(dialog) ?? dialog.ShowDialog(FindForm());
+            if (answer != DialogResult.OK)
+                return check;
+            var confirm = Confirm ?? (text => MessageBox.Show(FindForm(), text, "Release", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes);
+            var restore = dialog.Restore;
+            if (restore.Count > 0 && confirm($"Return {restore.Count:N0} blocks to the local metadata ({string.Join(", ", restore)})? Their release metadata is deleted from the missing-file cache."))
+            {
+                var (deleted, _) = MissingFilesResolver.DeleteFromCache(cache, restore.Select(h => Path.Combine(cache, EndfieldVfsLoader.VfsDirectoryName, h, h + ".blc")));
+                _missing.Text = $"Release: {deleted.Count:N0} blocks read the local metadata again.";
+            }
+            if (dialog.Prune)
+            {
+                // After a restore the restored blocks' chunks are unused too, so the list is made now.
+                var current = Directory.Exists(Path.Combine(cache, EndfieldVfsLoader.VfsDirectoryName)) ? input with { Supplements = new[] { cache } } : input;
+                var unusedCache = (await Task.Run(() => EndfieldVfsReleaseCheck.FindUnusedChunks(current))).Where(u => u.InCache).ToList();
+                if (unusedCache.Count > 0 && confirm($"Delete {unusedCache.Count:N0} cached chunk files ({Format.Bytes(unusedCache.Sum(u => u.Length))}) that this folder does not read? " +
+                        $"Only the missing-file cache in {cache} is changed. Other folders of the same build may share it; deleted files are fetched again when needed."))
+                {
+                    var (deleted, bytes) = MissingFilesResolver.DeleteFromCache(cache, unusedCache.Select(u => u.Path));
+                    _missing.Text = $"Release: deleted {deleted.Count:N0} unused cached files ({Format.Bytes(bytes)}).";
+                }
+            }
+            if (dialog.Adopt.Count > 0 && await CheckAsync(dialog.Adopt) is { Available.Count: > 0 })
+                await OfferDownloadAsync();
+            return check;
         }
 
         private void ShowPlan(MissingFilesPlan plan)

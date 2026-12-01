@@ -2227,16 +2227,68 @@ static class Program
             AssertEqual((0, 1), (updatedBlock.Missing, updatedBlock.Files), "vfs-extract reads the block through its update layer");
             AssertBytesEqual(updated, File.ReadAllBytes(Directory.EnumerateFiles(Path.Combine(updateOutput, "JsonData"), "b.json", SearchOption.AllDirectories).Single()), "update layer file extracts byte-exact");
 
-            var task = new EndfieldDecompileTask { GameFolder = game, Steps = new[] { "vfs" }, Server = "cn", Platform = "android", GameVersion = "1.7.2", OnlineCache = cache, DownloadMissing = true };
+            TestReleaseComparisonAndMissingMetadata(root);
+
+            var task = new EndfieldDecompileTask { GameFolder = game, Steps = new[] { "vfs" }, Server = "cn", Platform = "android", GameVersion = "1.7.2", OnlineCache = cache, DownloadMissing = true, FallbackAssets = update };
             var saved = string.Join(" ", task.Arguments(output));
             AssertEqual(true, saved.Contains($"--server cn --platform android --game-version 1.7.2 --online-cache {cache}", StringComparison.Ordinal) && saved.EndsWith("--download-missing", StringComparison.Ordinal),
                 "a saved task resumes with the same build and cache");
+            AssertEqual(true, saved.Contains($"--fallback-assets {update}", StringComparison.Ordinal), "a saved task resumes with the same base layer");
         }
         finally
         {
             if (Directory.Exists(root))
                 Directory.Delete(root, recursive: true);
         }
+    }
+
+    /// <summary>
+    /// Block metadata missing locally is reported; a block only the cache holds (with its own metadata) is part of the
+    /// catalogue; the comparison with a release folder finds same, changed, release-only and local-only blocks; chunk files
+    /// no metadata lists are reported. Nothing is changed.
+    /// </summary>
+    private static void TestReleaseComparisonAndMissingMetadata(string root)
+    {
+        var game = Path.Combine(root, "release-game");
+        var release = Path.Combine(root, "release-metadata");
+        var cache = Path.Combine(root, "release-cache");
+        string Hash(EndfieldVfsBlockType type) => EndfieldVfsHash.VfsBlockHash(type.GetName(), EndfieldVfsKeys.UnityHashSecret);
+        var json = "{\"a\":1}"u8.ToArray();
+        var table = new byte[] { 1, 2, 3, 4 };
+        PrepareAuditCatalog(game);
+        WriteAuditBlock(game, EndfieldVfsBlockType.JsonData, "Data/Json/a.json", json);
+        WriteAuditBlock(release, EndfieldVfsBlockType.JsonData, "Data/Json/a.json", json);
+        WriteAuditBlock(release, EndfieldVfsBlockType.Terrain, "Data/Terrain/t.bin", new byte[] { 9 }, writeChunk: false);
+        WriteAuditBlock(release, EndfieldVfsBlockType.Table, "Data/Table/t.bytes", table, writeChunk: false);
+        Directory.Delete(Path.Combine(game, "VFS", Hash(EndfieldVfsBlockType.Table)), recursive: true);
+        var lua = Path.Combine(game, "VFS", Hash(EndfieldVfsBlockType.Lua));
+        File.Delete(Path.Combine(lua, Hash(EndfieldVfsBlockType.Lua) + ".blc"));
+        var stray = Path.Combine(game, "VFS", Hash(EndfieldVfsBlockType.JsonData), "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF.chk");
+        File.WriteAllBytes(stray, new byte[] { 5, 5 });
+
+        var input = new EndfieldVfsInput(game, game, null);
+        var missingMetadata = EndfieldVfsMissingChunks.Find(input).Single(m => m.IsMetadata);
+        AssertEqual($"VFS/{Hash(EndfieldVfsBlockType.Lua)}/{Hash(EndfieldVfsBlockType.Lua)}.blc", missingMetadata.RelativePath, "a block folder without metadata reports its metadata file");
+
+        var compared = EndfieldVfsReleaseCheck.Compare(input, release).ToDictionary(b => b.HashDirectory);
+        AssertEqual(EndfieldVfsBlockState.Same, compared[Hash(EndfieldVfsBlockType.JsonData)].State, "same chunks compare as the same");
+        AssertEqual((EndfieldVfsBlockState.Differs, 1), (compared[Hash(EndfieldVfsBlockType.Terrain)].State, compared[Hash(EndfieldVfsBlockType.Terrain)].OnlyRelease),
+            "other chunks compare as changed");
+        AssertEqual((EndfieldVfsBlockState.ReleaseOnly, (long)table.Length), (compared[Hash(EndfieldVfsBlockType.Table)].State, compared[Hash(EndfieldVfsBlockType.Table)].ReleaseBytes),
+            "a block only the release has");
+        AssertEqual(EndfieldVfsBlockState.LocalOnly, compared[Hash(EndfieldVfsBlockType.Audio)].State, "a block the release does not update");
+        var unused = EndfieldVfsReleaseCheck.FindUnusedChunks(input);
+        AssertEqual(stray, unused.Single().Path, "a chunk file no metadata lists is reported");
+        AssertEqual(false, unused.Single().InCache, "a local unused chunk is not a cache file");
+
+        // Adopting the release-only Table block: its metadata and chunk in the cache make it part of the catalogue.
+        WriteAuditBlock(cache, EndfieldVfsBlockType.Table, "Data/Table/t.bytes", table);
+        var withCache = input with { Supplements = new[] { cache } };
+        var entry = withCache.CreateLoader().DiscoverCatalog().Single(e => e.HashDirectory == Hash(EndfieldVfsBlockType.Table));
+        AssertEqual(true, entry.UpdateMetadataPath != null && entry.CanonicalInfo != null, "a block only the cache holds is catalogued from its metadata");
+        AssertEqual(0, EndfieldVfsMissingChunks.Find(withCache).Count(m => m.HashDirectory == Hash(EndfieldVfsBlockType.Table)), "the cached block's chunk is found");
+        AssertEqual(true, EndfieldVfsReleaseCheck.Compare(withCache, release).Single(b => b.HashDirectory == Hash(EndfieldVfsBlockType.Table)).Adopted, "the comparison marks the adopted block");
+        AssertEqual(true, File.Exists(stray) && Directory.Exists(lua), "the comparison changes nothing");
     }
 
     private static void PrepareAuditCatalog(string root)

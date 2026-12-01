@@ -148,6 +148,18 @@ namespace AnimeStudio.Endfield
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             AddDirectoryNames(vfsPath, names);
             AddDirectoryNames(fallbackVfsPath, names);
+            // A block that only an update layer (the missing-file cache) holds, with its own metadata, is part of the build.
+            foreach (var root in supplementVfsPaths)
+            {
+                foreach (var directory in Directory.EnumerateDirectories(root))
+                {
+                    var name = Path.GetFileName(directory);
+                    if (File.Exists(Path.Combine(directory, name + ".blc")))
+                    {
+                        names.Add(name);
+                    }
+                }
+            }
 
             var entries = new List<EndfieldVfsCatalogEntry>();
             foreach (var hashDirectory in names.OrderBy(name => name, StringComparer.OrdinalIgnoreCase))

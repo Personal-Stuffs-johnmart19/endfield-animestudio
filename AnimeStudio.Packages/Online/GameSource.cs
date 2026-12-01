@@ -8,8 +8,11 @@ namespace AnimeStudio.Packages.Online;
 /// </summary>
 public sealed record GameSource
 {
-    /// <summary>Server keys.</summary>
-    public static IReadOnlyList<string> Servers { get; } = ["global", "cn"];
+    /// <summary>
+    /// Server keys: every public launcher channel (<see cref="KnownChannels"/>): global, global-epic, global-gpg, cn and
+    /// cn-bilibili. Their package and resource endpoints are public and unauthenticated.
+    /// </summary>
+    public static IReadOnlyList<string> Servers { get; } = KnownChannels.All.Select(c => c.Key).ToList();
 
     /// <summary>Platform keys.</summary>
     public static IReadOnlyList<string> Platforms { get; } = ["pc", "android"];
@@ -39,7 +42,7 @@ public sealed record GameSource
     public string Version { get; }
 
     /// <summary>The official launcher channel of the server.</summary>
-    public ChannelProfile Channel => Server == "cn" ? KnownChannels.ChinaOfficial : KnownChannels.GlobalOfficial;
+    public ChannelProfile Channel => KnownChannels.Get(Server);
 
     /// <summary>The platform name the resource endpoint expects.</summary>
     public string ResourcePlatform => Platform == "android" ? "Android" : "Windows";

@@ -60,7 +60,7 @@ public sealed class MissingFilesPlan
     /// <summary>One line summary, for example <c>Missing files: 24 available online (457.5 MiB), 0 not available</c>.</summary>
     public string Summary =>
         $"Missing files: {Available.Count:N0} available online ({Format.Bytes(AvailableBytes)}), {Unavailable.Count:N0} not available" +
-        (MetadataFiles > 0 ? $"; {MetadataFiles:N0} of them update block metadata the resource release replaced" : "");
+        (MetadataFiles > 0 ? $"; {MetadataFiles:N0} of them are block metadata from the resource release" : "");
 }
 
 /// <summary>Outcome of downloading a plan.</summary>
@@ -81,7 +81,7 @@ public sealed record MissingFilesDownload(IReadOnlyList<OnlineFile> Verified, IR
 /// <param name="api">Launcher API client.</param>
 /// <param name="manifests">Manifest loader (with its cache).</param>
 /// <param name="versionIndexPath">The package browser's saved version index.</param>
-public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService manifests, string versionIndexPath)
+public sealed partial class MissingFilesResolver(LauncherApiClient api, ManifestService manifests, string versionIndexPath)
 {
     /// <summary>Name of the receipt written into the cache folder.</summary>
     public const string ReceiptName = "missing-files.json";
@@ -103,8 +103,8 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
         if (needed.Count == 0)
             return new MissingFilesPlan { Source = source, CacheFolder = cacheFolder, Available = [], Unavailable = [] };
 
-        var package = await FindPackageAsync(source, cancellationToken).ConfigureAwait(false);
-        if (package == null)
+        var release = await LoadReleaseAsync(source, cancellationToken).ConfigureAwait(false);
+        if (release.Package == null)
         {
             var reason = $"The {source.Server} launcher does not list version {source.Version}. Refresh the version list in the package browser, or choose a listed version.";
             return new MissingFilesPlan
@@ -114,9 +114,10 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
             };
         }
 
-        var notes = new List<string>();
-        var (resourceFiles, resVersion) = await LoadResourceFilesAsync(source, package.Value.FilePath, notes, cancellationToken).ConfigureAwait(false);
-        var packageFiles = await LoadPackageFilesAsync(source, package.Value, notes, cancellationToken).ConfigureAwait(false);
+        var notes = new List<string>(release.Notes);
+        var resourceFiles = release.ResourceFiles;
+        var packageFiles = release.PackageFiles;
+        var resVersion = release.ResVersion;
 
         // Blocks the build's resource release updates: a chunk of such a block that the release does not list was
         // replaced, and the local metadata naming it is an older base layer read without its update.
@@ -181,8 +182,12 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
     /// The version detected in the local files, or null when it cannot be detected. Block metadata is taken from the
     /// release only when it is null or equals the selected version, so blocks of two builds are never mixed.
     /// </param>
+    /// <param name="adoptBlocks">
+    /// Blocks whose metadata is taken from the release even though the local metadata is complete (the local files are
+    /// another resource release, or the block exists only on the CDN); see <see cref="CompareReleaseAsync"/>.
+    /// </param>
     public async Task<MissingFilesPlan> ResolveAsync(GameSource source, Func<IReadOnlyList<string>, IReadOnlyCollection<NeededFile>> findMissing,
-        string cacheFolder, CancellationToken cancellationToken = default, string? localVersion = null)
+        string cacheFolder, CancellationToken cancellationToken = default, string? localVersion = null, IReadOnlyCollection<string>? adoptBlocks = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(findMissing);
@@ -192,22 +197,61 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
         // Metadata staged by an earlier check is stale: each resolution starts from the local files and the cache.
         if (Directory.Exists(staging))
             Directory.Delete(staging, recursive: true);
-        var updateMetadata = localVersion == null || localVersion == source.Version;
+        var sameBuild = localVersion == null || localVersion == source.Version;
+        var mixNote = $"The local files are version {localVersion}, not {source.Version}: block metadata is not taken from the {source.Version} release so that blocks of two builds are not mixed. Select version {localVersion} to resolve these.";
         var staged = new Dictionary<string, OnlineFile>(StringComparer.OrdinalIgnoreCase);
         var notes = new List<string>();
+
+        async Task StageAsync(OnlineFile file, string why)
+        {
+            var bytes = await api.GetBytesAsync(new Uri(file.Url), string.IsNullOrEmpty(file.Entry.Md5) ? null : file.Entry.Md5, cancellationToken).ConfigureAwait(false);
+            if (bytes.LongLength != file.Entry.Size)
+                throw new InvalidDataException($"{file.Entry.Path}: {bytes.LongLength:N0} bytes, the release lists {file.Entry.Size:N0}.");
+            var target = DownloadLayout.SafeRelative(staging, file.Entry.Path);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            await File.WriteAllBytesAsync(target, bytes, cancellationToken).ConfigureAwait(false);
+            staged[file.Entry.Path] = file;
+            notes.Add($"Block {BlockDirectory(file.Entry.Path)}: {why}, so the release's metadata of the block is used.");
+        }
+
+        if (adoptBlocks is { Count: > 0 })
+        {
+            if (!sameBuild)
+                notes.Add(mixNote);
+            else
+            {
+                var release = await LoadReleaseAsync(source, cancellationToken).ConfigureAwait(false);
+                foreach (var block in adoptBlocks.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    var path = $"VFS/{block}/{block}.blc";
+                    if (release.ResourceFiles.TryGetValue(path, out var metadata))
+                        await StageAsync(new OnlineFile(new NeededFile(path, null, "Persistent"), metadata.Item1, metadata.Item2.UrlOf(metadata.Item1), metadata.Item3,
+                            DownloadLayout.SafeRelative(cacheFolder, path)), "adopting the release").ConfigureAwait(false);
+                    else
+                        notes.Add($"Block {block}: the {source} release lists no metadata for it; it keeps the local metadata.");
+                }
+            }
+        }
+
         for (var round = 0; ; round++)
         {
             var needed = findMissing(staged.Count > 0 ? [staging, cacheFolder] : [cacheFolder]);
             var plan = await PlanAsync(source, needed, cacheFolder, cancellationToken).ConfigureAwait(false);
-            var fresh = plan.ReplacedBlockMetadata.Where(m => !staged.ContainsKey(m.Entry.Path)).ToList();
-            if (fresh.Count > 0 && !updateMetadata)
+            var missingMetadata = plan.Available.Where(f => IsOwnMetadata(f.Entry.Path)).ToList();
+            var fresh = plan.ReplacedBlockMetadata.Select(f => (File: f, Why: "the local metadata names chunks the resource release replaced"))
+                .Concat(missingMetadata.Select(f => (File: f, Why: "its metadata file is missing locally")))
+                .Where(m => !staged.ContainsKey(m.File.Entry.Path))
+                .DistinctBy(m => m.File.Entry.Path, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (!sameBuild || fresh.Count == 0 || round == 6)
             {
-                notes.Add($"The local files are version {localVersion}, not {source.Version}: the replaced chunks are left unresolved so that blocks of two builds are not mixed. " +
-                    $"Select version {localVersion} to resolve them.");
-                fresh.Clear();
-            }
-            if (fresh.Count == 0 || round == 4)
-            {
+                var unavailable = plan.Unavailable.ToList();
+                var chunks = plan.Available.Where(f => !IsOwnMetadata(f.Entry.Path)).ToList();
+                if (!sameBuild && (fresh.Count > 0 || missingMetadata.Count > 0))
+                {
+                    notes.Add(mixNote);
+                    unavailable.AddRange(missingMetadata.Select(f => new UnavailableFile(f.Needed, mixNote)));
+                }
                 // Staged metadata that the cache already holds, verified, needs no download.
                 var metadata = new List<OnlineFile>();
                 foreach (var file in staged.Values)
@@ -216,26 +260,25 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
                 return new MissingFilesPlan
                 {
                     Source = plan.Source, CacheFolder = plan.CacheFolder, ResourceVersion = plan.ResourceVersion,
-                    Available = [.. metadata, .. plan.Available], Unavailable = plan.Unavailable, Notes = [.. notes, .. plan.Notes],
-                    ReplacedBlockMetadata = updateMetadata ? [.. staged.Values, .. fresh] : plan.ReplacedBlockMetadata,
+                    Available = [.. metadata, .. chunks], Unavailable = unavailable, Notes = [.. notes, .. plan.Notes],
+                    ReplacedBlockMetadata = sameBuild ? [.. staged.Values, .. fresh.Select(f => f.File)] : plan.ReplacedBlockMetadata,
                 };
             }
-            foreach (var file in fresh)
-            {
-                var bytes = await api.GetBytesAsync(new Uri(file.Url), string.IsNullOrEmpty(file.Entry.Md5) ? null : file.Entry.Md5, cancellationToken).ConfigureAwait(false);
-                if (bytes.LongLength != file.Entry.Size)
-                    throw new InvalidDataException($"{file.Entry.Path}: {bytes.LongLength:N0} bytes, the release lists {file.Entry.Size:N0}.");
-                var target = DownloadLayout.SafeRelative(staging, file.Entry.Path);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                await File.WriteAllBytesAsync(target, bytes, cancellationToken).ConfigureAwait(false);
-                staged[file.Entry.Path] = file;
-                notes.Add($"Block {BlockDirectory(file.Entry.Path)}: the local metadata names chunks the resource release replaced, so the release's metadata of the block is used.");
-            }
+            foreach (var (file, why) in fresh)
+                await StageAsync(file, why).ConfigureAwait(false);
         }
     }
 
+    /// <summary>Whether a path is a block's own metadata file, <c>VFS/&lt;block&gt;/&lt;block&gt;.blc</c>.</summary>
+    internal static bool IsOwnMetadata(string path)
+    {
+        var parts = ManifestParser.NormalizePath(path).Split('/');
+        return parts.Length == 3 && parts[0].Equals("VFS", StringComparison.OrdinalIgnoreCase) &&
+               parts[2].Equals(parts[1] + ".blc", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Resource (hot update) lists: the files of the Persistent layer, keyed by <c>VFS/…</c> path.</summary>
-    private async Task<(Dictionary<string, (FileEntry, FileManifest, string)> Files, string? ResVersion)> LoadResourceFilesAsync(
+    private async Task<(Dictionary<string, (FileEntry, FileManifest, string)> Files, string? ResVersion, string? MainVersion)> LoadResourceFilesAsync(
         GameSource source, string packagePath, List<string> notes, CancellationToken ct)
     {
         var files = new Dictionary<string, (FileEntry, FileManifest, string)>(StringComparer.OrdinalIgnoreCase);
@@ -243,7 +286,7 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
         if (suffix == null)
         {
             notes.Add("The package path has no version folder; the resource lists were not read.");
-            return (files, null);
+            return (files, null, null);
         }
         try
         {
@@ -255,34 +298,67 @@ public sealed class MissingFilesResolver(LauncherApiClient api, ManifestService 
                 foreach (var entry in manifest.Files)
                     files.TryAdd(ManifestParser.NormalizePath(entry.Path), (entry, manifest, "resources/" + bundle.Name));
             }
-            return (files, resources?.ResVersion);
+            return (files, resources?.ResVersion, resources?.Resources.FirstOrDefault(b => b.Name == "main")?.Version);
         }
         catch (Exception e) when (e is LauncherApiException or JsonException or InvalidDataException or HttpRequestException or FormatException)
         {
             notes.Add($"The resource lists could not be read: {e.Message}");
-            return (files, null);
+            return (files, null, null);
         }
     }
 
-    /// <summary>The install file list (PC only): the files of the StreamingAssets layer, keyed by <c>VFS/…</c> path.</summary>
-    private async Task<Dictionary<string, (FileEntry, FileManifest, string)>> LoadPackageFilesAsync(
+    /// <summary>The install file list (PC only): its StreamingAssets VFS files keyed by <c>VFS/…</c> path, and the whole list.</summary>
+    private async Task<(Dictionary<string, (FileEntry, FileManifest, string)> Files, FileManifest? Manifest)> LoadPackageFilesAsync(
         GameSource source, (string FilePath, string? GameFilesMd5) package, List<string> notes, CancellationToken ct)
     {
         var files = new Dictionary<string, (FileEntry, FileManifest, string)>(StringComparer.OrdinalIgnoreCase);
         if (!source.HasPackageFiles)
-            return files;
+            return (files, null);
         try
         {
             var manifest = await manifests.LoadGameFilesAsync(source.Version, package.FilePath, package.GameFilesMd5, ct).ConfigureAwait(false);
             foreach (var entry in manifest.Files)
                 if (AssetsRelative(entry.Path) is { } relative)
                     files.TryAdd(relative, (entry, manifest, "game_files"));
+            return (files, manifest);
         }
         catch (Exception e) when (e is LauncherApiException or JsonException or InvalidDataException or HttpRequestException or System.Security.Cryptography.CryptographicException)
         {
             notes.Add($"The install file list could not be read: {e.Message}");
+            return (files, null);
         }
-        return files;
+    }
+
+    /// <summary>What the launcher and CDN publish for one build, read once per resolver.</summary>
+    private sealed record Release(
+        (string FilePath, string? GameFilesMd5)? Package,
+        Dictionary<string, (FileEntry, FileManifest, string)> ResourceFiles,
+        Dictionary<string, (FileEntry, FileManifest, string)> PackageFiles,
+        FileManifest? GameFiles,
+        string? ResVersion,
+        string? MainVersion,
+        List<string> Notes);
+
+    private readonly Dictionary<string, Release> _releases = new(StringComparer.Ordinal);
+
+    private async Task<Release> LoadReleaseAsync(GameSource source, CancellationToken ct)
+    {
+        var key = $"{source.Server}|{source.Platform}|{source.Version}";
+        if (_releases.TryGetValue(key, out var cached))
+            return cached;
+        var package = await FindPackageAsync(source, ct).ConfigureAwait(false);
+        Release release;
+        if (package == null)
+            release = new Release(null, new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), null, null, null, []);
+        else
+        {
+            var notes = new List<string>();
+            var (resourceFiles, resVersion, mainVersion) = await LoadResourceFilesAsync(source, package.Value.FilePath, notes, ct).ConfigureAwait(false);
+            var (packageFiles, gameFiles) = await LoadPackageFilesAsync(source, package.Value, notes, ct).ConfigureAwait(false);
+            release = new Release(package, resourceFiles, packageFiles, gameFiles, resVersion, mainVersion, notes);
+        }
+        _releases[key] = release;
+        return release;
     }
 
     /// <summary>The launcher's full package of the exact build: the saved version index entry, else the live response.</summary>

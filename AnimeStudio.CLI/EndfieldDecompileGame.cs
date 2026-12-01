@@ -63,6 +63,8 @@ namespace AnimeStudio.CLI
                   --resources-repo <DIR>       Also export the text and data repository tree (adds the resources step).
                   --resources-platform <NAME>  Platform folder in that repository (default: pc).
                   --resources-label <TEXT>     Version label for the repository, for example 1.7.2.
+                  --fallback-assets <DIR>      A base layer (VFS directly inside) under <GAME_FOLDER>, read like StreamingAssets
+                                               under Persistent; for example an Android payload's APK VFS under its device files.
 
             Chunks missing locally (the build being extracted, looked up on the official public CDN):
             {MissingFilesOptions.HelpLines}
@@ -82,7 +84,7 @@ namespace AnimeStudio.CLI
             if (args.Length == 3 && args[1] == "--resume")
                 return Run(EndfieldDecompileTask.Load(args[2]).Arguments(args[2]));
 
-            string? game = null, output = null, resourcesRepo = null, resourcesLabel = null;
+            string? game = null, output = null, resourcesRepo = null, resourcesLabel = null, fallbackAssets = null;
             string? metadataOverride = null;
             var resourcesPlatform = "pc";
             var steps = new HashSet<string>(DefaultSteps, StringComparer.OrdinalIgnoreCase);
@@ -128,6 +130,9 @@ namespace AnimeStudio.CLI
                     case "--resources-platform":
                         resourcesPlatform = Next(args, ref i);
                         break;
+                    case "--fallback-assets":
+                        fallbackAssets = Path.GetFullPath(Next(args, ref i));
+                        break;
                     case "--resources-label":
                         resourcesLabel = Next(args, ref i);
                         break;
@@ -163,7 +168,13 @@ namespace AnimeStudio.CLI
             var outputFromGame = Path.GetRelativePath(game, output);
             if (outputFromGame != ".." && !outputFromGame.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(outputFromGame))
                 throw new ArgumentException("Choose an output folder outside the game installation.");
-            var roots = EndfieldVfsInput.Find(game) ?? throw new FileNotFoundException($"No VFS folder in {game}. Open one extracted package or prepared resource version.");
+            // A hot-update folder (VFS directly inside) over a separate base layer, for example an Android payload's
+            // device files over the APK's VFS, is read like Persistent over StreamingAssets.
+            if (fallbackAssets != null && (!Directory.Exists(Path.Combine(fallbackAssets, EndfieldVfsLoader.VfsDirectoryName)) ||
+                    !Directory.Exists(Path.Combine(game, EndfieldVfsLoader.VfsDirectoryName))))
+                throw new ArgumentException("--fallback-assets needs <GAME_FOLDER> and the fallback folder to contain VFS directly.");
+            var roots = fallbackAssets != null ? new EndfieldVfsInput(game, game, fallbackAssets)
+                : EndfieldVfsInput.Find(game) ?? throw new FileNotFoundException($"No VFS folder in {game}. Open one extracted package or prepared resource version.");
             roots = EndfieldMissingFiles.Prepare(game, roots, online, Console.Out);
             var gameData = roots.DataDirectory;
             var looseFiles = FindLooseFiles(gameData).ToList();
@@ -174,6 +185,8 @@ namespace AnimeStudio.CLI
             var metadata = metadataOverride ?? Path.Combine(gameData, "il2cpp_data", "Metadata", "global-metadata.dat");
             if (File.Exists(Path.Combine(game, "GameAssembly.dll")) && File.Exists(metadata))
                 inputs = Il2CppInputs.Locate(game, metadata);
+            if (inputs == null && metadataOverride == null && EndfieldMissingFiles.PreparePackage(game, roots, online, Console.Out) is { } package)
+                inputs = Il2CppInputs.Locate(package);
             if (inputs == null && !explicitSteps && metadataOverride == null && managedOutputs == ManagedDumpOutputs.Default)
             {
                 steps.Remove("il2cpp");
@@ -205,6 +218,7 @@ namespace AnimeStudio.CLI
                 ResourcesRepository = resourcesRepo == null ? null : Path.GetFullPath(resourcesRepo),
                 ResourcesPlatform = resourcesRepo == null ? null : resourcesPlatform,
                 ResourcesLabel = resourcesLabel,
+                FallbackAssets = fallbackAssets,
                 Server = online.Server,
                 Platform = online.Platform,
                 GameVersion = online.GameVersion,
