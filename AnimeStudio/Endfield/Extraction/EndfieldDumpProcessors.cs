@@ -56,6 +56,14 @@ namespace AnimeStudio.Endfield
 
             return outputPath;
         }
+        /// <summary>The decrypted Lua source (or plain UTF-8 document) as ProcessLuaFile writes it, for previews.</summary>
+        public static string DecodeLuaText(byte[] data, string fileName)
+        {
+            var decoded = EndfieldLuaDecoder.Decode(data, fileName);
+            var bytes = decoded.WrapperVariant == EndfieldLuaWrapperVariant.PlainUtf8 ? decoded.DecodedBytes : NormalizeLuaNewlines(decoded.DecodedBytes);
+            return Encoding.UTF8.GetString(bytes);
+        }
+
         public static string ProcessLuaFile(byte[] data, string fileName, string output)
         {
             var decoded = EndfieldLuaDecoder.Decode(data, fileName);

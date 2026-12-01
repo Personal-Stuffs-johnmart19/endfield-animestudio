@@ -17,6 +17,13 @@ namespace AnimeStudio.Il2Cpp
     {
         private static readonly Regex PoolName = new(@"^StringPool(\d+)\.byte$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        /// <summary>The block number of a StringPool&lt;n&gt;.byte file name, or null for any other name.</summary>
+        public static long? PoolIndex(string fileName)
+        {
+            var match = PoolName.Match(fileName);
+            return match.Success ? long.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : null;
+        }
+
         /// <summary>Finds the StringPool folder from a JsonData root, its Data/Json folder or the StringPool folder itself.</summary>
         public static string? FindDirectory(string path)
         {

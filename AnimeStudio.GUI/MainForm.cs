@@ -94,6 +94,7 @@ namespace AnimeStudio.GUI
         {
             Thread.CurrentThread.CurrentCulture = new CultureInfo("en-US");
             InitializeComponent();
+            InitializeEndfieldMenu();
             ApplyTheme();
             Text = $"AnimeStudio v{System.Windows.Forms.Application.ProductVersion}";
             InitializeExportOptions();
@@ -1419,13 +1420,15 @@ namespace AnimeStudio.GUI
         private void PreviewMonoBehaviour(MonoBehaviour m_MonoBehaviour)
         {
             var obj = m_MonoBehaviour.ToType();
+            var source = "type tree stored in the bundle";
             if (obj == null)
             {
                 var type = MonoBehaviourToTypeTree(m_MonoBehaviour);
                 obj = m_MonoBehaviour.ToType(type);
+                source = Il2CppSession.Current != null ? $"type tree generated from the IL2CPP dump ({Il2CppSession.Current.Folder})" : "type tree generated from the assembly folder";
             }
             var str = JsonConvert.SerializeObject(obj, Formatting.Indented);
-            PreviewText(str);
+            PreviewText(MonoBehaviourScriptHeader(m_MonoBehaviour, source) + str);
         }
 
         private void PreviewFont(Font m_Font)

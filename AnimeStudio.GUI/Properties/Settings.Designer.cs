@@ -325,6 +325,30 @@ namespace AnimeStudio.GUI.Properties {
         
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string endfieldGameFolder {
+            get {
+                return ((string)(this["endfieldGameFolder"]));
+            }
+            set {
+                this["endfieldGameFolder"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string il2cppDumpFolder {
+            get {
+                return ((string)(this["il2cppDumpFolder"]));
+            }
+            set {
+                this["il2cppDumpFolder"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("1")]
         public int assetMapType {
             get {

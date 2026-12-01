@@ -18,6 +18,7 @@ internal static class Il2CppTests
         TestDecoderRejectsTruncatedData();
         TestDataDecoderLearnsRootAndRetriesSameHeader();
         TestDumpOutputParsing();
+        TestAddressMapSearchAndDeclaration();
         TestRealGameWhenConfigured();
     }
 
@@ -232,15 +233,44 @@ internal static class Il2CppTests
         }
     }
 
+    private static void TestAddressMapSearchAndDeclaration()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"animestudio-map-{Guid.NewGuid():N}.json");
+        File.WriteAllText(path, """
+            {"format":1,"codeRegistration":"0x10","metadataRegistration":"0x20","types":[
+              {"index":0,"assembly":"Game.dll","fullName":"Beyond.Buff","namespace":"Beyond","name":"Buff","token":"0x02000002","kind":"class","baseType":"System.Object","instanceSize":24,
+               "fields":[{"name":"id","type":"System.String","offset":16}],
+               "methods":[{"name":"Apply","signature":"System.Void Beyond.Buff::Apply()","token":"0x06000001","va":"0x180001000","rva":"0x1000"}]},
+              {"index":1,"assembly":"Game.dll","fullName":"Beyond.Other","namespace":"Beyond","name":"Other","token":"0x02000003","kind":"struct","fields":[],"methods":[]}]}
+            """);
+        try
+        {
+            var map = AddressMap.Load(path);
+            Assert(map.Search("buff").Single().Name == "Buff", "search by type name");
+            Assert(map.Search("0x1000").Single().Name == "Buff", "search by RVA");
+            Assert(map.Search("Apply").Single().Name == "Buff", "search by member name");
+            Assert(map.Search("").Count() == 2, "empty search lists every type");
+            var text = map.Types[0].Describe();
+            Assert(text.Contains("System.String id; // 0x10") && text.Contains("RVA 0x1000  VA 0x180001000"), "declaration shows offsets and addresses");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     /// <summary>
-    /// With ANIMESTUDIO_ENDFIELD_GAME_DIR set to a read-only Endfield 1.7.2 install, loads it through Cpp2IL and checks
+    /// With ENDFIELD_GAME_DIR set to a read-only Endfield 1.7.2 install, loads it through Cpp2IL and checks
     /// the corpus counts and registration addresses. Takes about a minute and 3 GB of memory.
     /// </summary>
     private static void TestRealGameWhenConfigured()
     {
-        var game = Environment.GetEnvironmentVariable("ANIMESTUDIO_ENDFIELD_GAME_DIR");
+        var game = Environment.GetEnvironmentVariable("ENDFIELD_GAME_DIR");
         if (string.IsNullOrEmpty(game))
+        {
+            Console.WriteLine("Il2Cpp real-game check skipped (ENDFIELD_GAME_DIR is unset; point it at an Endfield 1.7.2 install).");
             return;
+        }
 
         var inputs = Il2CppInputs.Locate(game);
         var result = ManagedDumper.WithModel(inputs, null, _ => { }, (context, info) => ManagedDumper.Describe(context, info));

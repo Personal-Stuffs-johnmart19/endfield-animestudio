@@ -1065,8 +1065,15 @@ namespace AnimeStudio.GUI
 
         public static TypeTree MonoBehaviourToTypeTree(MonoBehaviour m_MonoBehaviour)
         {
+            if (!assemblyLoader.Loaded && Il2CppSession.Current?.DummyDllFolder is { } dummyDlls)
+            {
+                assemblyLoader.Load(dummyDlls);
+            }
             if (!assemblyLoader.Loaded)
             {
+                MessageBox.Show("This MonoBehaviour has no type tree in its bundle. Choose a folder of dummy assemblies (DummyDll), "
+                    + "or cancel and use Endfield > Dump managed code (Cpp2IL) to generate them from the game.",
+                    "Assembly folder needed", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 var openFolderDialog = new OpenFolderDialog();
                 openFolderDialog.Title = "Select Assembly Folder";
                 if (openFolderDialog.ShowDialog() == DialogResult.OK)

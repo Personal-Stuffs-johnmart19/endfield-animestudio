@@ -32,9 +32,11 @@ To build and verify the same package from a checkout with a .NET 10 SDK, use a f
 
 The corpus pipeline passes `Endfield_Data\Persistent` as the primary source and `Endfield_Data\StreamingAssets` as the fallback. Set the game path and choose a fresh staging directory for the output.
 
+`<GameDir>` below is the game folder, the one that contains `Endfield_Data` and `GameAssembly.dll`. The GRYPHLINK launcher installs the game under its own `games` folder by default (`C:\Program Files\GRYPHLINK\games\Arknights Endfield` unless the launcher was installed elsewhere), and the game can be moved. The GUI asks for the folder, remembers the last one, and suggests installs it finds through the launchers' uninstall records; it accepts any folder with the right contents.
+
 ```powershell
 $cli = '.\AnimeStudio.CLI\bin\Release\net8.0-windows\AnimeStudio.CLI.exe'
-$gameData = 'D:\Games\Endfield\Endfield_Data'
+$gameData = Join-Path '<GameDir>' 'Endfield_Data'
 $persistent = Join-Path $gameData 'Persistent'
 $streaming = Join-Path $gameData 'StreamingAssets'
 $work = Join-Path $env:TEMP ('endfield-export-' + [guid]::NewGuid().ToString('N'))
@@ -76,10 +78,10 @@ JsonData `.json` files are MemoryPack binaries, not JSON text. `vfs-extract` wri
 
 ## Managed code (IL2CPP) and MemoryPack data
 
-`il2cpp-dump` runs the vendored Cpp2IL over the game folder (or a `GameAssembly.dll` / `libil2cpp.so`, with `--metadata` when the metadata is elsewhere). It needs no .NET 9 runtime of its own: Cpp2IL is built into the CLI and GUI.
+`il2cpp-dump` runs the vendored Cpp2IL over the game folder `<GameDir>` (the folder that contains `Endfield_Data` and `GameAssembly.dll`), or over a `GameAssembly.dll` or `libil2cpp.so` with `--metadata` when the metadata is elsewhere. It needs no .NET 9 runtime of its own: Cpp2IL is built into the CLI and GUI.
 
 ```powershell
-& $cli il2cpp-dump D:\Games\Endfield -o (Join-Path $work 'il2cpp')
+& $cli il2cpp-dump '<GameDir>' -o (Join-Path $work 'il2cpp')
 & $cli memorypack-decode (Join-Path $work 'vfs\JsonData\Data\Json') --schema (Join-Path $work 'il2cpp\memorypack-schema.json') -o (Join-Path $work 'json-decoded')
 ```
 
@@ -93,7 +95,25 @@ JsonData `.json` files are MemoryPack binaries, not JSON text. `vfs-extract` wri
 
 Endfield 1.7.2 uses a reordered 92-byte v29 type definition record; Cpp2IL detects it from the image table. The Android build wraps `global-metadata.dat` (header words 2..67 XOR `0x66666666`, bytes 4096..20479 of every 64 KiB block XOR `0x66`); `il2cpp-dump` unwraps it in memory. On the 1.7.2 Android capture the unwrapped metadata loads with the same layout, but the ARM64 `libil2cpp.so` does not initialize yet: Cpp2IL finds CodeRegistration `0x1BCBC5E0` and MetadataRegistration `0x1C5E15C8`, then reading the registration arrays runs past the end of the file. Use the Windows build for the managed dump.
 
-On the 1.7.2 install (GameAssembly SHA-256 `c4bc24d4…`), the default dump takes about 50 s and 3 GB of memory. It reads 62,019 types, 482,012 methods and 333,657 fields from 168 assemblies, finds CodeRegistration `0x18c6a0b90` and MetadataRegistration `0x18c6a0f20`, and matches the corpus: all 451,271 method addresses the corpus resolves, plus 30,741 shared generic bodies the corpus leaves at 0; all field offsets except 21 static `<PrivateImplementationDetails>` data fields. The schema has 5,134 mirrors and 855 unions with 7,522 tags, identical to `databases/memorypack.sqlite` (one tag inferred by elimination, as in the corpus). `memorypack-decode` decodes all 39,195 binary JsonData files exactly, and every output equals the corpus `DataDecoded` JSON.
+On the 1.7.2 install (GameAssembly SHA-256 `c4bc24d4…`), the default dump takes about 50 s and 3 GB of memory. It reads 62,019 types, 482,012 methods and 333,657 fields from 168 assemblies, finds CodeRegistration `0x18c6a0b90` and MetadataRegistration `0x18c6a0f20`, and matches the corpus: all 451,271 method addresses the corpus resolves, plus 30,741 shared generic bodies the corpus leaves at 0; all field offsets except 21 static `<PrivateImplementationDetails>` data fields. The schema has 5,134 mirrors and 855 unions with 7,522 tags, identical to `databases/memorypack.sqlite` (one tag inferred by elimination, as in the corpus). `memorypack-decode` decodes all 39,195 binary JsonData files exactly, and every output equals the corpus `DataDecoded` JSON. The JsonLip blocks are MemoryPack too (`LipSyncRawDataCriware`); pass the JsonData StringPool with `--string-pool`. All 22,782 English lip-sync files decode exactly.
+
+### In the GUI
+
+The **Endfield** menu holds the same tools. Each asks for the game folder once per session, starting at the folder used last time or at an install found in the launchers' uninstall records.
+
+- **Browse game data (VFS)** lists every block and logical file. Selecting a file previews it decoded: tables and CompressData as JSON, Lua as source, JsonData and lip sync as MemoryPack JSON (with a managed dump open), other files as text or hex. *Open chunk in asset list* loads a bundle chunk into the main window; *Export selected* writes decoded files (videos as MP4 with ffmpeg).
+- **Dump managed code (Cpp2IL)** runs `il2cpp-dump` in the background with progress, and opens the result. *Open managed dump* reopens an earlier one; the last one is reopened at start.
+- **Code browser** lists assemblies, namespaces and types with field offsets, method RVAs and addresses, and the C# and ISIL of a dump made with those outputs. Search by type, member name or address.
+- MonoBehaviour previews name the script class and assembly and say whether the fields came from the bundle's type tree or the dump's dummy assemblies.
+- **Decompile full game** runs `decompile-game` (below) with step and chunk progress. Cancel stops it; Start resumes it.
+
+### Decompile the whole game
+
+```powershell
+& $cli decompile-game '<GameDir>' -o (Join-Path $work 'decompiled')
+```
+
+It runs `il2cpp-dump`, `vfs-extract` of every block except the bundle blocks, `memorypack-decode` of JsonData and the JsonLip blocks, CAB maps for Bundle, InitBundle and the Persistent overlay, and a Convert export of every bundle chunk into `assets/<block>/<chunk>/`. `decompile-report.json` gives per-block and per-asset-type coverage, and `failures.jsonl` lists what failed. Every step and chunk records its completion under `_decompile/`, so running the command again resumes. `--steps` runs a subset and `--max-chunks N` limits the bundle export of one run. The complete job takes many hours and more free disk than the install itself (70 GB for 1.7.2). See [ENDFIELD-AUDIT.md](ENDFIELD-AUDIT.md) for what each kind of file becomes.
 
 ### Exporting one chunk at a time
 
@@ -139,3 +159,14 @@ The 1.7.2 APK-only index reported 299 chunk references with 230 absent. The comb
 The [v1.1.0 portable CLI](https://github.com/Personal-Stuffs-johnmart19/endfield-animestudio/releases/tag/v1.1.0) extracted 52 selected tables with `--verify-md5` from the local VFS 29026241 install. All 11 Wiki tables and five other catalog inputs matched the research database's source hashes byte for byte.
 
 For VFS 29026241, logical resource release `12026241-3`, the corpus pipeline records resource extraction at AnimeStudio commit `7dc9d96c0ca5669106871475f465ce23f300b9e4`. The subsequent story and `factory_data` export used commit `9ff7a69a9ea797589741788edd4e9175b6ebb6e6` and managed `AnimeStudio.CLI.dll` SHA-256 `630f735c868452c6ac244c7fb1ca3d5618cb84a4e4e12e6577f35b5707380764`. See the [verified extraction record](https://github.com/Personal-Stuffs-johnmart19/endfield-decompiled/blob/main/docs/PIPELINE.md#verified-172-extraction).
+
+## Remaining work
+
+Ranked by the number of files or users affected. See [ENDFIELD-AUDIT.md](ENDFIELD-AUDIT.md) for the per-type matrix.
+
+1. `decompile-game` has run its `il2cpp` and `memorypack` steps and the InitBundle CAB map on the 1.7.2 install; the Bundle CAB map, the full bundle export and the report have not yet run to completion on the whole game.
+2. Terrain (`TRET`, 63,692 files), Streaming and DynamicStreaming (64,535 files) and IV (302 files) are extracted byte for byte; their formats are not decoded.
+3. The GUI does not split Wwise AKPK packages or play audio and video; the CLI splits AKPK and converts USM to MP4.
+4. The code browser shows C# and ISIL only from a dump made with those outputs; it does not decompile single methods on demand.
+5. Android: the ARM64 `libil2cpp.so` does not initialize in Cpp2IL (see above); the wrapped metadata is supported.
+6. BundleManifest, IFixPatchOut and `InitStringPathHash.bin` stay raw.
