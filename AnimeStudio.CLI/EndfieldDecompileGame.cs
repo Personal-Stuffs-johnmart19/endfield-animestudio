@@ -242,20 +242,24 @@ namespace AnimeStudio.CLI
                 });
 
             var mapsDir = Path.Combine(output, "cabmaps");
-            var mapSources = CabMapRoots(roots, bundleBlocks).OrderBy(m => m.Name, StringComparer.Ordinal).ToList();
+            var mapSources = CabMapRoots(loader, roots, bundleBlocks).OrderBy(m => m.Name, StringComparer.Ordinal).ToList();
             var mapPaths = mapSources.Select(m => Path.Combine(mapsDir, m.Name + ".bin")).ToList();
             if (Should("cabmaps", mapPaths.All(File.Exists)))
                 RunStep("cabmaps", () =>
                 {
                     Directory.CreateDirectory(mapsDir);
                     var processed = 0;
-                    foreach (var (name, dir) in mapSources)
+                    foreach (var (name, dir, bundleSlots) in mapSources)
                     {
                         Progress("cabmaps", processed++, mapSources.Count);
                         var target = Path.Combine(mapsDir, name + ".bin");
                         File.Delete(target);
+                        // Only the bundles the current block metadata lists. Chunks keep replaced bundles at unlisted offsets,
+                        // and a folder can hold staged chunks; either would map stale copies of live CAB names.
+                        var filterData = Path.Combine(stateDir, name + ".bundles.json");
+                        WriteAtomic(filterData, JsonConvert.SerializeObject(bundleSlots));
                         var child = RunChild(new[] { dir, Path.Combine(stateDir, "cabmap-scratch"), "--game", "ArknightsEndfield", "--map_op", "CABMap", "--map_name", name, "--cab_map_dir", mapsDir,
-                            "--strict_export", "--silent" }, $"[cabmaps] {name}");
+                            "--filter_data", filterData, "--strict_export", "--silent" }, $"[cabmaps] {name}");
                         if (!child.Complete || !File.Exists(target))
                             Fail("cabmaps", name, $"No complete CAB map was produced. {child.Diagnostic}");
                     }
@@ -274,6 +278,8 @@ namespace AnimeStudio.CLI
                     }
                     state.Failures.RemoveAll(f => f.Step == "assets" && f.Item is "step" or "prerequisites");
                     var maps = mapPaths.Where(File.Exists).ToList();
+                    var builtinResources = new[] { "unity default resources", "unity_builtin_extra" }
+                        .Select(name => Path.Combine(gameData, "Resources", name)).Where(File.Exists).ToArray();
                     var chunks = bundleBlocks.SelectMany(e => e.CanonicalInfo!.Chunks.Select(c => (Entry: e, Chunk: c))).ToList();
                     var attempts = 0;
                     var done = 0;
@@ -308,6 +314,12 @@ namespace AnimeStudio.CLI
                             var dummyDlls = Path.Combine(il2cppDir, "DummyDll");
                             if (state.Done.ContainsKey("il2cpp") && Directory.Exists(dummyDlls))
                                 childArgs.AddRange(new[] { "--dummy_dlls", dummyDlls });
+                            // Renderers can point at the player's built-in meshes ("unity default resources").
+                            if (builtinResources.Length > 0)
+                            {
+                                childArgs.Add("--dependency_files");
+                                childArgs.AddRange(builtinResources);
+                            }
                             if (maps.Count > 0)
                             {
                                 childArgs.AddRange(new[] { "--map_op", "CABMap,Load", "--map_name", Path.GetFileNameWithoutExtension(maps[0]), "--cab_map_dir", mapsDir });
@@ -554,21 +566,41 @@ namespace AnimeStudio.CLI
             File.Move(temp, path, overwrite: true);
         }
 
-        /// <summary>The three roots docs/ENDFIELD.md names: StreamingAssets Bundle (main), InitBundle and the Persistent Bundle overlay.</summary>
-        private static IEnumerable<(string Name, string Dir)> CabMapRoots(EndfieldVfsInput roots, List<EndfieldVfsCatalogEntry> bundleBlocks)
+        /// <summary>
+        /// The roots docs/ENDFIELD.md names: StreamingAssets Bundle (main), InitBundle and their Persistent overlays,
+        /// each with the bundle slots (chunk path and offset) the current block metadata lists there. Chunks that are not on
+        /// disk are left to the assets step, which reports them.
+        /// </summary>
+        internal static IEnumerable<(string Name, string Dir, IReadOnlyList<BundleSlot> Bundles)> CabMapRoots(
+            EndfieldVfsLoader loader, EndfieldVfsInput roots, List<EndfieldVfsCatalogEntry> bundleBlocks)
         {
             var streaming = roots.Fallback ?? roots.Primary;
             foreach (var entry in bundleBlocks)
             {
                 var name = entry.CanonicalInfo!.BlockType == EndfieldVfsBlockType.Bundle ? "endfield-bundle" : "endfield-init";
-                var dir = Path.Combine(streaming, "VFS", entry.HashDirectory);
-                if (Directory.Exists(dir))
-                    yield return (name, dir);
-                var overlay = Path.Combine(roots.Primary, "VFS", entry.HashDirectory);
-                if (roots.Fallback != null && entry.CanonicalInfo.BlockType == EndfieldVfsBlockType.Bundle && Directory.Exists(overlay) && Directory.EnumerateFiles(overlay, "*.chk").Any())
-                    yield return ("endfield-persistent", overlay);
+                var dir = Path.GetFullPath(Path.Combine(streaming, "VFS", entry.HashDirectory));
+                var overlay = roots.Fallback == null ? null : Path.GetFullPath(Path.Combine(roots.Primary, "VFS", entry.HashDirectory));
+                var inStreaming = new List<BundleSlot>();
+                var inOverlay = new List<BundleSlot>();
+                foreach (var chunk in entry.CanonicalInfo.Chunks)
+                {
+                    string path;
+                    try { path = Path.GetFullPath(loader.ResolveChunkPath(entry, chunk)); }
+                    catch (EndfieldVfsChunkNotFoundException) { continue; }
+                    var folder = Path.GetDirectoryName(path)!;
+                    var target = string.Equals(folder, dir, StringComparison.OrdinalIgnoreCase) ? inStreaming
+                        : overlay != null && string.Equals(folder, overlay, StringComparison.OrdinalIgnoreCase) ? inOverlay : null;
+                    target?.AddRange(chunk.Files.Select(file => new BundleSlot(path, file.Offset)));
+                }
+                if (inStreaming.Count > 0)
+                    yield return (name, dir, inStreaming);
+                if (inOverlay.Count > 0)
+                    yield return (entry.CanonicalInfo.BlockType == EndfieldVfsBlockType.Bundle ? "endfield-persistent" : "endfield-init-persistent", overlay!, inOverlay);
             }
         }
+
+        /// <summary>One --filter_data item: a bundle at <see cref="Offset"/> inside the chunk at <see cref="Source"/>.</summary>
+        internal sealed record BundleSlot(string Source, long Offset);
 
         private sealed record ChildResult(int ExitCode, string? Issue)
         {

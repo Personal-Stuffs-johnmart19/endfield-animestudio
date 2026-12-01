@@ -215,6 +215,19 @@ namespace AnimeStudio
             return files;
         }
 
+        /// <summary>
+        /// With offset filter data, only the files that hold a selected bundle are inputs; the others hold no bundle to map.
+        /// </summary>
+        internal static string[] FilesWithSelectedBundles(string[] files, IEnumerable<AssetsManager.AssetFilterDataItem> filterData)
+        {
+            var sources = filterData?.Where(item => !string.IsNullOrEmpty(item.Source) && item.Offset >= 0)
+                .SelectMany(item => new[] { item.Source, Path.GetFileName(item.Source) })
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (sources == null || sources.Count == 0)
+                return files;
+            return files.Where(file => sources.Contains(Path.GetFullPath(file)) || sources.Contains(file) || sources.Contains(Path.GetFileName(file))).ToArray();
+        }
+
         public static void BuildCABMap(string[] files, string mapName, string baseFolder, Game game,
             IEnumerable<AssetsManager.AssetFilterDataItem> filterData = null, bool strict = false)
         {
@@ -230,6 +243,7 @@ namespace AnimeStudio
                 assetsManager.SetFilterData(filterData);
                 if (strict)
                     files = files.Where(f => Path.GetExtension(f).Equals(".chk", StringComparison.OrdinalIgnoreCase)).ToArray();
+                files = FilesWithSelectedBundles(files, filterData);
                 ForEachLoadedBundle(files, file => BuildCABMap(file, ref collision), strict);
 
                 DumpCABMap(mapName);

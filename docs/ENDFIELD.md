@@ -136,6 +136,8 @@ $maps = Join-Path $work 'maps'
 
 On the 1.7.2 chunk `2161B6058FA915AD1065B205CEF1C03F.chk`, Animator export omitted 982 model parts without maps, 7 with the Bundle map and 0 with the InitBundle fallback added.
 
+A chunk can still contain bundles that a Persistent update replaced, and the Persistent folder can hold staged chunks the block metadata does not list. Their CAB names shadow the live bundles, so a map built from the whole folder points renderers at stale meshes. `decompile-game` therefore builds each map with `--filter_data` set to the `{Source, Offset}` bundle slots the current metadata lists in that root, and only opens chunks that hold a listed slot. It also passes `Resources\unity default resources` and `unity_builtin_extra` with `--dependency_files`, because renderers can use the player's built-in meshes. On the 1.7.2 Persistent chunk `73179F507C164EA6325853B8A2645E8A.chk` this took the omitted model parts from 840 to 0.
+
 ### Animation clips
 
 Live skeletal AnimationClips keep their curves in `m_AclCompressedBuffer`. That buffer holds stock ACL 2.1 tracks (format version 10): one transform track per bone and one float track per Animator or other float binding. AnimeStudio decodes these tracks with `AnimeStudio.ACL.DB`, maps them back to the clip bindings and exports them through the normal AnimationClip (`.anim`) and FBX paths. This format is not the HoYo-patched ACL that ZZZ uses, so the ZZZ decoders do not apply.

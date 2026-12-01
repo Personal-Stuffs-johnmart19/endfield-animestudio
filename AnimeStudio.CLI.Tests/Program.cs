@@ -97,6 +97,7 @@ static class Program
         TestEndfieldVfsExtractCoverageAndResume();
         TestHistoricalTrailerAndPathHash();
         TestLegacyChunkDigestRule();
+        TestCabMapsUseListedBundlesOnly();
         TestEndfieldFullDecompileResume();
         TestEndfieldUsmStreamingExport();
         TestEndfieldJsonLipBlocks();
@@ -1416,6 +1417,55 @@ static class Program
         EndfieldPathHashIndex.WriteJson(payload, output);
         AssertEqual("{\"count\":1,\"entries\":[{\"hash\":\"0000000000000007\",\"path\":\"A\"}]}", output.ToString(), "path hash payload");
         AssertThrows<InvalidDataException>(() => EndfieldPathHashIndex.WriteJson(payload.AsSpan(0, 39), TextWriter.Null), "truncated path hash string rejected");
+    }
+
+    private static void TestCabMapsUseListedBundlesOnly()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"animestudio-cabmap-slots-{Guid.NewGuid():N}");
+        var persistent = Path.Combine(root, "Endfield_Data", "Persistent");
+        var streaming = Path.Combine(root, "Endfield_Data", "StreamingAssets");
+        try
+        {
+            // The Persistent metadata lists an updated chunk (1) in the overlay and an unchanged chunk (2) that stays in
+            // StreamingAssets. Chunk 2 also keeps a replaced bundle at an unlisted offset, and the overlay folder holds a
+            // staged chunk (3) the metadata does not list. Only the listed slots may reach a CAB map.
+            var metadata = BuildAuditMetadata(EndfieldVfsBlockType.Bundle, 3, 300, writer =>
+            {
+                writer.Write(2);
+                WriteAuditChunkHeader(writer, 100, 1, blockType: EndfieldVfsBlockType.Bundle, chunkName: 1);
+                WriteAuditFile(writer, "Data/Bundles/a.ab", 0, 100, 0, 0, EndfieldVfsBlockType.Bundle);
+                WriteAuditChunkHeader(writer, 200, 2, blockType: EndfieldVfsBlockType.Bundle, chunkName: 2);
+                WriteAuditFile(writer, "Data/Bundles/b.ab", 0, 50, 0, 0, EndfieldVfsBlockType.Bundle);
+                WriteAuditFile(writer, "Data/Bundles/c.ab", 150, 50, 0, 0, EndfieldVfsBlockType.Bundle);
+            });
+            WriteAuditMetadata(persistent, EndfieldVfsBlockType.Bundle, metadata);
+            WriteAuditMetadata(streaming, EndfieldVfsBlockType.Bundle, metadata);
+            var hash = EndfieldVfsHash.VfsBlockHash(EndfieldVfsBlockType.Bundle.GetName(), EndfieldVfsKeys.UnityHashSecret);
+            string Chunk(UInt128 name) => EndfieldVfsFormatting.UInt128LittleEndianHex(name) + ".chk";
+            File.WriteAllBytes(Path.Combine(persistent, "VFS", hash, Chunk(1)), new byte[100]);
+            File.WriteAllBytes(Path.Combine(persistent, "VFS", hash, Chunk(3)), new byte[10]);
+            File.WriteAllBytes(Path.Combine(streaming, "VFS", hash, Chunk(2)), new byte[200]);
+
+            var input = EndfieldVfsInput.Find(root)!;
+            var loader = new EndfieldVfsLoader(input.Primary, input.Fallback);
+            var bundles = loader.DiscoverCatalog().Where(entry => entry.CanonicalInfo?.BlockType == EndfieldVfsBlockType.Bundle).ToList();
+            var maps = EndfieldDecompileGame.CabMapRoots(loader, input, bundles).ToDictionary(map => map.Name);
+            AssertEqual("endfield-bundle,endfield-persistent", string.Join(",", maps.Keys.Order(StringComparer.Ordinal)), "one map per root");
+            AssertEqual(string.Join(";", new[] { 0L, 150L }.Select(offset => $"{Path.Combine(streaming, "VFS", hash, Chunk(2))}@{offset}")),
+                string.Join(";", maps["endfield-bundle"].Bundles.Select(slot => $"{slot.Source}@{slot.Offset}")), "StreamingAssets slots");
+            AssertEqual($"{Path.Combine(persistent, "VFS", hash, Chunk(1))}@0",
+                string.Join(";", maps["endfield-persistent"].Bundles.Select(slot => $"{slot.Source}@{slot.Offset}")), "overlay slots exclude the staged chunk");
+
+            var filter = maps["endfield-persistent"].Bundles.Select(slot => new AnimeStudio.AssetsManager.AssetFilterDataItem { Source = slot.Source, Offset = slot.Offset });
+            var overlayFiles = Directory.GetFiles(Path.Combine(persistent, "VFS", hash), "*.chk");
+            AssertEqual(Chunk(1), string.Join(",", AnimeStudio.AssetsHelper.FilesWithSelectedBundles(overlayFiles, filter).Select(Path.GetFileName)),
+                "map builds open only chunks with listed bundles");
+            AssertEqual(overlayFiles.Length, AnimeStudio.AssetsHelper.FilesWithSelectedBundles(overlayFiles, null).Length, "no filter keeps every input");
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
     }
 
     private static void TestLegacyChunkDigestRule()
