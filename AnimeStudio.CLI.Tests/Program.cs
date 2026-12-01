@@ -52,6 +52,7 @@ static class Program
         if (args.Length == 1 && args[0] == "wwise")
         {
             TestEndfieldAudioLanguageSelection();
+            VideoDialogTests.Run();
             WwiseIndexTests.Run();
             return 0;
         }
@@ -99,6 +100,7 @@ static class Program
         }
         TestStringCacheCollisionSafety();
         UnityProjectTests.Run();
+        VideoDialogTests.Run();
         TestEndfieldFactoryDataTextDecoding();
         TestTexture2DNativeMipLayout();
         TestEnemySettlementBattleGraphPayload();

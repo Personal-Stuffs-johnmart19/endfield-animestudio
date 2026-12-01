@@ -122,7 +122,7 @@ namespace AnimeStudio.CLI
             {
                 foreach (var video in videos)
                 {
-                    var languagesWithAudio = catalog.Has(video.FmvId) ? Languages.Where(l => catalog.TimelineOf(video.FmvId, l.AudioLang) != null).Select(l => l.Name).ToArray() : Array.Empty<string>();
+                    var languagesWithAudio = catalog.Has(video.FmvId) ? Languages.Where(l => catalog.TimelineOf(video.FmvId, l.AudioLang) != null || catalog.DialogClipsOf(video.FmvId) != null).Select(l => l.Name).ToArray() : Array.Empty<string>();
                     Console.WriteLine(JsonConvert.SerializeObject(new { path = video.Relative, fmvId = video.FmvId, languages = languagesWithAudio }));
                 }
                 return 0;
@@ -186,6 +186,9 @@ namespace AnimeStudio.CLI
             private readonly Dictionary<long, JObject> _docs = new();
             private readonly Dictionary<string, Dictionary<int, long>> _configs = new(StringComparer.OrdinalIgnoreCase);
             private readonly Dictionary<long, List<JObject>> _tracksByParent = new();
+            // Soundtrack Timelines named <video>_Others_AU_<CN|EN|JP|KO|KR>, for videos whose config lacks a language or is empty.
+            private readonly Dictionary<(string FmvId, int AudioLang), long> _named = new();
+            private static readonly Regex NamedTimeline = new(@"^(?<prefix>[mf]_cutscene_|)(?<id>.+)_Others_AU_(?<lang>CN|EN|JP|KO|KR)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
             public static FmvCatalog Load(string source, TextWriter log)
             {
@@ -217,7 +220,9 @@ namespace AnimeStudio.CLI
                 }
                 foreach (var file in files)
                     catalog.Add(JObject.Parse(File.ReadAllText(file)));
-                log.WriteLine($"[videos] {catalog._configs.Count} cutscenes with audio Timelines ({marker} bundle chunks read)");
+                catalog.LoadDialogs(System.IO.Path.Combine(source, "_decompile", EndfieldDecompileGame.FmvDialogFolder),
+                    System.IO.Path.Combine(source, "_decompile", EndfieldDecompileGame.FmvCutsceneFolder));
+                log.WriteLine($"[videos] {catalog._configs.Count} cutscenes with audio Timelines and {catalog._dialogClips.Count} videos played in dialogs ({marker} bundle chunks read)");
                 return catalog;
             }
 
@@ -236,6 +241,15 @@ namespace AnimeStudio.CLI
                 if (pathId == null)
                     return;
                 _docs[pathId.Value] = doc;
+                if (doc["m_Clips"] == null && (string?)doc["m_Name"] is { } name && NamedTimeline.Match(name) is { Success: true } named)
+                {
+                    var audioLang = named.Groups["lang"].Value.ToUpperInvariant() switch { "CN" => 0, "EN" => 1, "JP" => 2, _ => 3 };
+                    // m_cutscene_<id> is the male-protagonist variant of the cs_video_<id> video.
+                    var id = named.Groups["prefix"].Length > 0 ? named.Groups["prefix"].Value[..2] + "cs_video_" + named.Groups["id"].Value : named.Groups["id"].Value;
+                    _named[(id, audioLang)] = pathId.Value;
+                    if (named.Groups["prefix"].Length > 0)
+                        _named.TryAdd(("cs_video_" + named.Groups["id"].Value, audioLang), pathId.Value);
+                }
                 if (doc["m_Clips"] is JArray && (long?)doc["m_Parent"]?["m_PathID"] is { } parent and not 0)
                 {
                     if (!_tracksByParent.TryGetValue(parent, out var tracks))
@@ -255,15 +269,119 @@ namespace AnimeStudio.CLI
                 }
             }
 
-            public bool Has(string fmvId) => _configs.ContainsKey(fmvId);
+            public bool Has(string fmvId) => _configs.ContainsKey(fmvId) || _dialogClips.ContainsKey(fmvId) || Languages.Any(l => _named.ContainsKey((fmvId, l.AudioLang)));
+
+            // Videos played by a dialog Timeline: the sounds and voiced lines that play during the video clip, on the video's clock.
+            private readonly Dictionary<string, List<Clip>> _dialogClips = new(StringComparer.OrdinalIgnoreCase);
+            private static readonly Regex DialogName = new(@"/dialog/timeline/([^/]+?)(?:\.prefab|\.playable)?(?:/|$)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+            public List<Clip>? DialogClipsOf(string fmvId) => _dialogClips.TryGetValue(fmvId, out var clips) ? clips : null;
+
+            /// <summary>
+            /// Reads the dialog Timeline objects collected per chunk. A dialog plays a video from a Beyond FMV track and its
+            /// sounds and voice from the audio and dialog tracks of the same dialog (all sub-Timelines share the dialog's
+            /// clock), so the video's soundtrack is every unmuted sound or voiced line overlapping the video clip.
+            /// </summary>
+            internal void LoadDialogs(params string[] roots)
+            {
+                var docs = new Dictionary<long, (JObject Doc, string Dialog)>();
+                foreach (var root in roots.Where(Directory.Exists))
+                    foreach (var file in Directory.EnumerateDirectories(root, "MonoBehaviour", SearchOption.AllDirectories).SelectMany(d => Directory.EnumerateFiles(d, "*.json")))
+                    {
+                        var doc = JObject.Parse(File.ReadAllText(file));
+                        if ((long?)doc["$animestudio"]?["pathId"] is not { } id)
+                            continue;
+                        // The dialog (dlgtl_<id>_sub_N): its sub-Timelines are under <dialog>/playable/, some tracks in <dialog>.prefab.
+                        // A bundle without container paths (a protagonist variant of a dialog's actor) is grouped by its serialized file.
+                        var container = (string?)doc["$animestudio"]?["container"] ?? "";
+                        var dialog = DialogName.Match(container);
+                        // The same object can be exported by both passes; the copy with its dialog container path wins.
+                        if (!dialog.Success && docs.ContainsKey(id))
+                            continue;
+                        docs[id] = (doc, dialog.Success ? dialog.Groups[1].Value : (string?)doc["$animestudio"]?["sourceFile"] ?? container);
+                    }
+                var tracks = docs.Values.Where(d => d.Doc["m_Clips"] is JArray && (int?)d.Doc["m_Muted"] != 1).GroupBy(d => d.Dialog)
+                    .ToDictionary(g => g.Key, g => g.Select(d => d.Doc).ToList(), StringComparer.Ordinal);
+
+                List<Clip> Collect(List<JObject> groupTracks, double windowStart, double windowEnd, double videoZero, string fmvId)
+                {
+                    var clips = new List<Clip>();
+                    foreach (var track in groupTracks)
+                        foreach (var clip in (JArray)track["m_Clips"]!)
+                        {
+                            if ((long?)clip["m_Asset"]?["m_PathID"] is not { } assetId || !docs.TryGetValue(assetId, out var sound))
+                                continue;
+                            var start = (double?)clip["m_Start"] ?? 0;
+                            var duration = (double?)clip["m_Duration"] ?? 0;
+                            // A sound that does not stop at its clip end (music, one-shot effects) may still play during the video;
+                            // placing it skips what has already ended.
+                            var stopsAtEnd = (int?)sound.Doc["_stopEventAtClipEnd"] == 1 || sound.Doc["_trunkId"] != null;
+                            if (start >= windowEnd || stopsAtEnd && start + duration <= windowStart)
+                                continue;
+                            var clipIn = (double?)clip["m_ClipIn"] ?? 0;
+                            var onVideo = start - videoZero;
+                            if (onVideo < 0)
+                            {
+                                clipIn -= onVideo;
+                                duration += onVideo;
+                                onVideo = 0;
+                            }
+                            var name = (string?)track["m_Name"] ?? "";
+                            if ((string?)sound.Doc["_audioEventKey"] is { Length: > 0 } eventKey)
+                                clips.Add(new Clip(sound.Doc["musicActionType"] != null ? "music" : "event", eventKey, onVideo, duration, clipIn,
+                                    (int?)sound.Doc["_stopEventAtClipEnd"] == 1, name));
+                            else if ((int?)sound.Doc["playVoice"] == 1 && (string?)sound.Doc["_trunkId"] is { Length: > 0 } trunk)
+                                // The protagonist variant (f_/m_ video) picks the line's _f/_m recording where the line has both.
+                                clips.Add(new Clip("trunk", fmvId.StartsWith("f_", StringComparison.Ordinal) ? trunk + "|f" : fmvId.StartsWith("m_", StringComparison.Ordinal) ? trunk + "|m" : trunk,
+                                    onVideo, duration, clipIn, true, name));
+                        }
+                    return clips;
+                }
+
+                foreach (var (fmvAssetId, (asset, dialog)) in docs)
+                {
+                    if ((string?)asset["fmvId"] is not { Length: > 0 } fmvId || !tracks.TryGetValue(dialog, out var dialogTracks))
+                        continue;
+                    var videoClip = dialogTracks.SelectMany(t => (JArray)t["m_Clips"]!).FirstOrDefault(c => (long?)c["m_Asset"]?["m_PathID"] == fmvAssetId);
+                    if (videoClip == null)
+                        continue;
+                    var windowStart = (double?)videoClip["m_Start"] ?? 0;
+                    var windowEnd = windowStart + ((double?)videoClip["m_Duration"] ?? 0);
+                    var videoZero = windowStart - ((double?)videoClip["m_ClipIn"] ?? 0);
+                    var clips = Collect(dialogTracks, windowStart, windowEnd, videoZero, fmvId);
+                    // A protagonist variant's actor bundle holds only the video clip; the sound is in the dialog the video is
+                    // named after ([mf]_cs_video_<base><letter> plays in dlgtl_<base>_sub_N), on the same clock.
+                    if (clips.Count == 0 && VideoBase.Match(fmvId) is { Success: true } match)
+                        foreach (var (key, other) in tracks)
+                            if (key.StartsWith("dlgtl_" + match.Groups["base"].Value + "_sub_", StringComparison.OrdinalIgnoreCase) &&
+                                Collect(other, windowStart, windowEnd, videoZero, fmvId) is { Count: > 0 } found && found.Count > clips.Count)
+                                clips = found;
+                    // A video reused by several dialogs keeps the dialog with the most sound.
+                    if (clips.Count > 0 && (!_dialogClips.TryGetValue(fmvId, out var existing) || existing.Count < clips.Count))
+                        _dialogClips[fmvId] = clips.OrderBy(c => c.Start).ThenBy(c => c.Key, StringComparer.Ordinal).ToList();
+                }
+            }
+
+            private static readonly Regex VideoBase = new(@"^(?:[mf]_)?cs_video_(?:dlg_)?(?<base>.+?)(?:[a-z]|_\d\d)?$", RegexOptions.CultureInvariant);
 
             // A Timeline is present when its tracks are; the TimelineAsset object itself carries no audio.
             private bool Present(long timeline) => _tracksByParent.ContainsKey(timeline) || _docs.ContainsKey(timeline);
 
-            public long? TimelineOf(string fmvId, int audioLang) =>
-                !_configs.TryGetValue(fmvId, out var map) ? null
-                : map.TryGetValue(audioLang, out var own) && Present(own) ? own
-                : map.TryGetValue(-1, out var fallback) && Present(fallback) ? fallback : null;
+            /// <summary>
+            /// The language's Timeline from the video's config, else the Timeline named for the video and language, else the
+            /// config's default, else the video's Chinese (default) Timeline.
+            /// </summary>
+            public long? TimelineOf(string fmvId, int audioLang)
+            {
+                _configs.TryGetValue(fmvId, out var map);
+                if (map != null && map.TryGetValue(audioLang, out var own) && Present(own))
+                    return own;
+                if (_named.TryGetValue((fmvId, audioLang), out var named) && Present(named))
+                    return named;
+                if (map != null && map.TryGetValue(-1, out var fallback) && Present(fallback))
+                    return fallback;
+                return _named.TryGetValue((fmvId, 0), out var chinese) && Present(chinese) ? chinese : null;
+            }
 
             internal sealed record Clip(string Kind, string Key, double Start, double Duration, double ClipIn, bool StopAtEnd, string Track);
 
@@ -311,6 +429,7 @@ namespace AnimeStudio.CLI
             private readonly EndfieldVgmstreamConverter _vgmstream;
             private readonly EndfieldWwiseIndex _wwise;
             private readonly Dictionary<string, string> _dialog;
+            private readonly Dictionary<string, string> _dialogByName;
             private readonly FmvCatalog _catalog;
             private readonly List<Language> _languages;
             private readonly string _container;
@@ -326,6 +445,7 @@ namespace AnimeStudio.CLI
                 _vgmstream = vgmstream;
                 _wwise = wwise;
                 _dialog = dialog;
+                _dialogByName = dialog.Values.GroupBy(v => System.IO.Path.GetFileNameWithoutExtension(v), StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
                 _catalog = catalog;
                 _languages = languages;
                 _container = container;
@@ -356,12 +476,12 @@ namespace AnimeStudio.CLI
                     {
                         var info = new JObject();
                         languageRows[language.Name] = info;
-                        if (_catalog.TimelineOf(video.FmvId, language.AudioLang) is not { } timeline)
+                        var clips = _catalog.TimelineOf(video.FmvId, language.AudioLang) is { } timeline ? _catalog.ClipsOf(timeline) : _catalog.DialogClipsOf(video.FmvId);
+                        if (clips == null)
                         {
                             info["status"] = "no-timeline";
                             continue;
                         }
-                        var clips = _catalog.ClipsOf(timeline);
                         var placed = new List<Placed>();
                         var notes = new List<string>();
                         foreach (var clip in clips)
@@ -405,9 +525,12 @@ namespace AnimeStudio.CLI
             private IEnumerable<Placed> Place(FmvCatalog.Clip clip, Language language, List<string> notes)
             {
                 var end = clip.Start + clip.Duration;
-                if (clip.Kind == "voice")
+                if (clip.Kind is "voice" or "trunk")
                 {
-                    if (!_dialog.TryGetValue(clip.Key, out var path) || _wwise.FindVoice(path, language.Name) is not { } voice)
+                    // A dialog line (trunk) is voiced by au_<trunk id> in the AudioDialog table.
+                    string? path = null;
+                    var found = clip.Kind == "voice" ? _dialog.TryGetValue(clip.Key, out path) : TrunkVoice(clip.Key, out path);
+                    if (!found || _wwise.FindVoice(path!, language.Name) is not { } voice)
                     {
                         notes.Add($"voice line {clip.Key} is not in the {language.Name} voice data");
                         yield break;
@@ -435,6 +558,19 @@ namespace AnimeStudio.CLI
                         continue;
                     yield return new Placed(Decode(playback.Media), start, offset, length, playback.GainDb);
                 }
+            }
+
+            /// <summary>The AudioDialog path of a dialog line: au_&lt;trunk&gt;, else its _f/_m recording (the video's variant first).</summary>
+            private bool TrunkVoice(string key, out string? path)
+            {
+                var parts = key.Split('|');
+                var name = "au_" + parts[0];
+                var variants = parts.Length > 1 ? new[] { "", "_" + parts[1], parts[1] == "f" ? "_m" : "_f" } : new[] { "", "_m", "_f" };
+                foreach (var variant in variants)
+                    if (_dialogByName.TryGetValue(name + variant, out path))
+                        return true;
+                path = null;
+                return false;
             }
 
             private string Decode(EndfieldWwiseMedia media)

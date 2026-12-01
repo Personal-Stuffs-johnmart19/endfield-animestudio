@@ -920,6 +920,12 @@ namespace AnimeStudio.CLI
         }
 
         internal const string FmvTimelinesFolder = "fmv-timelines";
+        internal const string FmvDialogFolder = "fmv-dialog";
+        internal const string FmvPlayablesFolder = "fmv-playables";
+        internal const string FmvCutsceneFolder = "fmv-cutscene";
+
+        /// <summary>The dialog Timeline objects a dialog video's soundtrack needs: the video clip, audio and dialog tracks, sounds and voiced lines.</summary>
+        internal const string DialogTimelineNames = "^(BeyondFMVPlayableAsset|Beyond FMV Track|Audio Track|AudioDlgEventPlayable|AudioMusicPlayable|AudioEventPlayable|Dialog Trunk Track|DialogLipSyncPlayableAsset)";
 
         /// <summary>
         /// Collects the cutscene subtitle and soundtrack Timelines (MonoBehaviours under /gamedata/subtitle/) from every
@@ -943,27 +949,81 @@ namespace AnimeStudio.CLI
             var chunks = loader.DiscoverCatalog().Where(IsBundle).SelectMany(e => e.CanonicalInfo!.Chunks.Select(c => (Entry: e, Chunk: c))).ToList();
             if (chunks.Count == 0)
                 return false;
-            var root = Path.Combine(output, "_decompile", FmvTimelinesFolder);
             var dummyDlls = Path.Combine(output, "il2cpp", "DummyDll");
-            var pending = chunks.Count(c => !File.Exists(Path.Combine(root, c.Entry.HashDirectory, c.Chunk.FileName, ".done")));
+            // Filtered passes per chunk: the cutscene subtitle configs and their soundtrack Timelines; the parts of the dialog
+            // Timelines that play a video or a sound (dialog videos have no subtitle config); and every video playable, to find
+            // the cutscene bundles outside the dialog folders that play one.
+            var passes = new[]
+            {
+                (Folder: Path.Combine(output, "_decompile", FmvTimelinesFolder), Label: "cutscene Timelines",
+                    Filter: new[] { "--containers", "/gamedata/subtitle/" }),
+                (Folder: Path.Combine(output, "_decompile", FmvDialogFolder), Label: "dialog Timelines",
+                    Filter: new[] { "--containers", "/gameplay/dialog/timeline/", "--names", DialogTimelineNames }),
+                (Folder: Path.Combine(output, "_decompile", FmvPlayablesFolder), Label: "video playables",
+                    Filter: new[] { "--names", "^BeyondFMVPlayableAsset" }),
+            };
+            var pending = chunks.Sum(c => passes.Count(pass => !File.Exists(Path.Combine(pass.Folder, c.Entry.HashDirectory, c.Chunk.FileName, ".done"))));
             if (pending > 0)
-                log.WriteLine($"[videos] collecting cutscene Timelines from {pending} of {chunks.Count} bundle chunks (once per output)");
-            var done = chunks.Count - pending;
+                log.WriteLine($"[videos] reading cutscene and dialog Timelines: {pending} of {chunks.Count * passes.Length} chunk passes left (once per output)");
+            var done = chunks.Count * passes.Length - pending;
             foreach (var (entry, chunk, chunkPath, missing) in ResolveBundleChunks(loader, chunks))
             {
-                var target = Path.Combine(root, entry.HashDirectory, chunk.FileName);
+                foreach (var pass in passes)
+                {
+                    var target = Path.Combine(pass.Folder, entry.HashDirectory, chunk.FileName);
+                    if (File.Exists(Path.Combine(target, ".done")))
+                        continue;
+                    if (chunkPath == null)
+                    {
+                        log.WriteLine($"[videos] {entry.HashDirectory}/{chunk.FileName}: {missing}");
+                        continue;
+                    }
+                    if (Directory.Exists(target))
+                        Directory.Delete(target, recursive: true);
+                    var args = new List<string> { chunkPath, target, "--game", "ArknightsEndfield", "--silent", "--types", "MonoBehaviour", "--export_type", "JSON",
+                        "--map_op", "CABMap,Load", "--map_name", Path.GetFileNameWithoutExtension(maps[0]), "--cab_map_dir", Path.GetDirectoryName(maps[0])! };
+                    args.AddRange(pass.Filter);
+                    if (maps.Count > 1)
+                    {
+                        args.Add("--fallback_cab_map");
+                        args.AddRange(maps.Skip(1));
+                    }
+                    if (Directory.Exists(dummyDlls))
+                        args.AddRange(new[] { "--dummy_dlls", dummyDlls });
+                    var child = RunChild(args, $"[videos] {pass.Label} in {entry.CanonicalInfo!.BlockType} {chunk.FileName} ({++done}/{chunks.Count * passes.Length})");
+                    if (child.Complete)
+                    {
+                        Directory.CreateDirectory(target);
+                        File.WriteAllText(Path.Combine(target, ".done"), DateTime.UtcNow.ToString("o"));
+                    }
+                    else
+                        log.WriteLine($"[videos] {entry.HashDirectory}/{chunk.FileName}: {child.Diagnostic}");
+                }
+            }
+            // Bundles outside the dialog folders that play a video (cutscene prefabs without a container path): read only
+            // those bundles for their audio and dialog tracks.
+            var cutsceneBundles = Directory.Exists(passes[2].Folder)
+                ? Directory.EnumerateFiles(passes[2].Folder, "*.json", SearchOption.AllDirectories)
+                    .Select(file => Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(file)))
+                    .Where(doc => (string?)doc["fmvId"] is { Length: > 0 } &&
+                        !((string?)doc["$animestudio"]?["container"] ?? "").Contains("/dialog/timeline/", StringComparison.OrdinalIgnoreCase))
+                    .Select(doc => (Source: (string?)doc["$animestudio"]?["sourceOriginalPath"] ?? "", Offset: (long?)doc["$animestudio"]?["sourceOffset"] ?? -1))
+                    .Where(b => b.Source.Length > 0 && File.Exists(b.Source)).Distinct().GroupBy(b => b.Source, StringComparer.OrdinalIgnoreCase).ToList()
+                : new List<IGrouping<string, (string Source, long Offset)>>();
+            foreach (var bundles in cutsceneBundles)
+            {
+                var target = Path.Combine(output, "_decompile", FmvCutsceneFolder, Path.GetFileName(Path.GetDirectoryName(bundles.Key)!), Path.GetFileName(bundles.Key));
                 if (File.Exists(Path.Combine(target, ".done")))
                     continue;
-                if (chunkPath == null)
-                {
-                    log.WriteLine($"[videos] {entry.HashDirectory}/{chunk.FileName}: {missing}");
-                    continue;
-                }
                 if (Directory.Exists(target))
                     Directory.Delete(target, recursive: true);
-                var args = new List<string> { chunkPath, target, "--game", "ArknightsEndfield", "--silent", "--types", "MonoBehaviour", "--export_type", "JSON",
-                    "--containers", "/gamedata/subtitle/", "--map_op", "CABMap,Load", "--map_name", Path.GetFileNameWithoutExtension(maps[0]),
-                    "--cab_map_dir", Path.GetDirectoryName(maps[0])! };
+                Directory.CreateDirectory(target);
+                var filter = Path.Combine(output, "_decompile", FmvCutsceneFolder + "-filters", Path.GetFileName(bundles.Key) + ".bundles.json");
+                Directory.CreateDirectory(Path.GetDirectoryName(filter)!);
+                File.WriteAllText(filter, JsonConvert.SerializeObject(bundles.Select(b => new { b.Source, b.Offset })));
+                var args = new List<string> { bundles.Key, target, "--game", "ArknightsEndfield", "--silent", "--types", "MonoBehaviour", "--export_type", "JSON",
+                    "--names", DialogTimelineNames, "--filter_data", filter,
+                    "--map_op", "CABMap,Load", "--map_name", Path.GetFileNameWithoutExtension(maps[0]), "--cab_map_dir", Path.GetDirectoryName(maps[0])! };
                 if (maps.Count > 1)
                 {
                     args.Add("--fallback_cab_map");
@@ -971,14 +1031,11 @@ namespace AnimeStudio.CLI
                 }
                 if (Directory.Exists(dummyDlls))
                     args.AddRange(new[] { "--dummy_dlls", dummyDlls });
-                var child = RunChild(args, $"[videos] Timelines in {entry.CanonicalInfo!.BlockType} {chunk.FileName} ({++done}/{chunks.Count})");
+                var child = RunChild(args, $"[videos] cutscene Timelines in {bundles.Count()} bundles of {Path.GetFileName(bundles.Key)}");
                 if (child.Complete)
-                {
-                    Directory.CreateDirectory(target);
                     File.WriteAllText(Path.Combine(target, ".done"), DateTime.UtcNow.ToString("o"));
-                }
                 else
-                    log.WriteLine($"[videos] {entry.HashDirectory}/{chunk.FileName}: {child.Diagnostic}");
+                    log.WriteLine($"[videos] {bundles.Key}: {child.Diagnostic}");
             }
             return true;
         }
