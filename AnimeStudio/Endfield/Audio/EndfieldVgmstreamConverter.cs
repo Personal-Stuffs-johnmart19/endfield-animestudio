@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using CUETools.Codecs.FLAKE;
 
 namespace AnimeStudio.Endfield
@@ -27,7 +28,11 @@ namespace AnimeStudio.Endfield
                 Path.Combine(Environment.CurrentDirectory, "tools", "fluffy-dumper-src", "vgmstream", "bin", "windows", "vgmstream-cli.exe"),
             };
 
-            foreach (var candidate in candidates)
+            var onPath = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .Select(directory => directory.Trim('"'))
+                .Where(directory => directory.Length > 0 && directory.IndexOfAny(Path.GetInvalidPathChars()) < 0)
+                .Select(directory => Path.Combine(directory, "vgmstream-cli.exe"));
+            foreach (var candidate in candidates.Concat(onPath))
             {
                 if (!string.IsNullOrEmpty(candidate) && File.Exists(candidate))
                 {
@@ -36,7 +41,7 @@ namespace AnimeStudio.Endfield
             }
 
             throw new FileNotFoundException(
-                "vgmstream-cli.exe not found. Run scripts\\animestudio\\setup_vgmstream.bat, set ANIMESTUDIO_VGMSTREAM_CLI, or place vgmstream-cli.exe beside AnimeStudio.CLI."
+                "vgmstream-cli.exe not found. Install vgmstream (https://github.com/vgmstream/vgmstream/releases), then set ANIMESTUDIO_VGMSTREAM_CLI to vgmstream-cli.exe or place it in a vgmstream folder beside AnimeStudio.CLI."
             );
         }
 

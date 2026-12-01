@@ -17,7 +17,7 @@ Columns: **Open** = AnimeStudio reads and lists it; **Preview** = shows its deco
 | Lua (`19E3AE45`) | 1,567 | XXTEA Lua sources and 2 Markdown files | Decrypted source | Source preview and export | Done |
 | InitBundle (`0CE8FA57`) | 1,082 | Unity bundles of the first-run set | As Bundle | As Bundle (verified: 5,642 assets listed, 3,752 MonoBehaviours with fields) | Done |
 | Table (`42A8FCA6`) | 799 | SparkBuffer tables | JSON | JSON preview and export | Done |
-| Video (`55FC21C6`) | 747 | CRI USM | MP4 with ffmpeg, else demuxed streams | Export to MP4 / streams; no in-app playback | Done (no playback) |
+| Video (`55FC21C6`) | 747 | CRI USM (VP9, no audio) | MP4 with ffmpeg, else demuxed streams; `export-videos` adds the per-language soundtrack from the cutscene Timelines and Wwise banks | Export to MP4 / streams; Export videos with soundtrack (language selection); no in-app playback | Done (no playback) |
 | IV (`A63D7E6A`) | 302 | Irradiance volume data | Raw | Hex preview, raw export | Gap |
 | Audio, HotfixAudio, InitAudio, Audio{Chinese,English,Japanese,Korean} | 25 | Wwise AKPK packages (16 GB) | Split to decrypted BNK and WEM | Too large to preview; raw export | Gap: GUI does not split AKPK |
 | ExtendData (`D6E622F7`), InitialExtendData (`3C9D9D2D`) | 4 | `CompressData.bin` records; `InitStringPathHash.bin` | CompressData and path hash lists to JSON | CompressData JSON; path hash lists raw | Partial: GUI shows path hash lists raw |

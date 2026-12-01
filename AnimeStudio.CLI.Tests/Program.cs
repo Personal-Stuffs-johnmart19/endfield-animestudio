@@ -37,9 +37,15 @@ static class Program
             Console.WriteLine("Document store fixtures passed");
             return 0;
         }
+        if (args.Length == 1 && args[0] == "wwise")
+        {
+            WwiseIndexTests.Run();
+            return 0;
+        }
         if (args.Length == 1 && args[0] == "resource-export")
         {
             ResourceExportTests.Run();
+        WwiseIndexTests.Run();
             return 0;
         }
         if (args.Length == 1 && args[0] == "spark-buffer")
@@ -127,6 +133,7 @@ static class Program
         NativeLibraryTests.Run();
         CabMapFallbackTests.Run();
         ResourceExportTests.Run();
+        WwiseIndexTests.Run();
         DocumentStoreTests.Run();
         Il2CppTests.Run();
         Console.WriteLine("Managed-reference and VFS recovery tests passed.");

@@ -183,6 +183,24 @@ The 1.7.2 APK-only index reported 299 chunk references with 230 absent. The comb
 - Block metadata of the earliest catalogue builds ends with the VFS protocol word before the ten-byte trailer (fourteen bytes). Their chunk `ContentMd5` covers the chunk with its encrypted file ranges decrypted, while the package manifest checks the stored bytes. `--verify-md5` verifies that digest for those blocks only; blocks with the current trailer must match the stored bytes.
 - Some early packages ship an eight-byte `global-metadata.dat` placeholder instead of IL2CPP metadata. The managed dump and MemoryPack decoding stop with that reason; VFS extraction, CAB maps and bundle export still run.
 
+## Videos with their soundtrack
+
+The USM videos carry no audio: VP9 video only (cutscenes are 2340x1080 at 60 fps, about 8 Mbit/s), and `vfs` copies that stream into MP4 without re-encoding. A cutscene's sound is played next to it by the game: `I18NSingleFMVSubtitleConfig` (`gamedata/subtitle/fmv/singleconfigs/<video>.asset`) names one Timeline per voice language (`AudioLang` Chinese 0, English 1, Japanese 2, Korean 3), and its audio tracks hold `AudioEventPlayable`, `AudioDlgEventPlayable` and `AudioMusicPlayable` clips (a Wwise event name, start, duration) and `DialogVoiceAudioPlayableAsset` clips (an `AudioDialog` voice line).
+
+```powershell
+& $cli export-videos (Join-Path $work 'decompiled') -o (Join-Path $work 'videos') --languages english,japanese
+& $cli export-videos (Join-Path $work 'decompiled') --list
+```
+
+`export-videos` reads those Timelines from the bundle export of a `decompile-game` output (steps `vfs` and `assets`) and resolves each event in the language's banks (`Audio`, `InitAudio`, `Audio<Language>`):
+
+- Event ids are FNV-1 32 of the lowercase name; play actions lead to sounds, layers and actor-mixers (all children), random/sequence and switch containers (the first child, noted in the report).
+- Music clips set states (`SetState` actions); the music switch whose decision tree uses those states is evaluated level by level, nested switches included, down to a segment whose tracks give media, play-at time and trims.
+- Voice lines are external files named by FNV-1 64 of `voice/<language>/<AudioDialog path>` in lowercase (`VoiceI18n.GetVoicePath`).
+- Each sound's Wwise Volume property and its parents' are applied. Bus volumes, RTPC curves, 3D positioning and the game's ducking are not, and a -1 dBFS limiter catches peaks the summed layers push over full scale.
+
+Media are decoded with vgmstream (`ANIMESTUDIO_VGMSTREAM_CLI`, a `vgmstream` folder beside the CLI, or `PATH`), mixed at their clip times with ffmpeg and muxed with the untouched video: MKV with one lossless FLAC track per language (default) or MP4 with AAC 320 kbit/s (`--container mp4`). Each track is tagged with its language. `videos-report.jsonl` lists, per video and language, the clips, every placed sound with its gain, offset and length, and any event that did not resolve. Videos without a soundtrack Timeline (UI loops, guides) are written without audio and reported as such. In the GUI, **Endfield > Export videos with soundtrack** lists the videos with the languages each has, and exports the selected videos in the selected languages.
+
 ## Packages and downloads
 
 `AnimeStudio.CLI packages <command>` and **Endfield > Packages and downloads** list, browse, diff and download the publicly served content: game packages (full and patch) of every channel and version found in the live API, the community archive and archive.org, their per-file manifests, the resource CDN of every platform, the launcher installers, launcher page content, official news and the public SKPORT map data. Run `packages help` for every option; [ENDFIELD-ENDPOINTS.md](ENDFIELD-ENDPOINTS.md) documents every endpoint and format.

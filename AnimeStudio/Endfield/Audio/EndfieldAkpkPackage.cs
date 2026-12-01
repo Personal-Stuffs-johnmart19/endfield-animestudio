@@ -3959,6 +3959,10 @@ namespace AnimeStudio.Endfield
             return HircFrameExact(cursor, body.Length, groups, selectors);
         }
 
+        /// <summary>Advances <paramref name="cursor"/> past NodeBaseParams (the nine shared node groups) of a v150 HIRC body.</summary>
+        internal static bool TrySkipNodeBaseParams(ReadOnlySpan<byte> body, ref int cursor) =>
+            FrameHircNodeGroups(body, ref cursor, new Dictionary<string, uint>(), new Dictionary<string, uint>(), out _);
+
         // The nine node groups are shared by every HIRC type whose body opens with
         // this node frame. Extents are proven by whole-corpus exact closure, and the
         // field names come from the Wwise 2023.1.17 SDK's own deserializer

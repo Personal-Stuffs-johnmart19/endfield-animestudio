@@ -18,14 +18,14 @@ namespace AnimeStudio.CLI
                 return false;
 
             var command = args[0].ToLowerInvariant();
-            if (command is not ("il2cpp-dump" or "memorypack-decode" or EndfieldDecompileGame.Command or EndfieldResourceExport.Command))
+            if (command is not ("il2cpp-dump" or "memorypack-decode" or EndfieldDecompileGame.Command or EndfieldResourceExport.Command or EndfieldVideoExport.Command))
                 return false;
 
             try
             {
                 if (args.Skip(1).Any(a => a is "-h" or "--help" or "-?"))
                 {
-                    Console.WriteLine(command switch { "il2cpp-dump" => DumpHelp, "memorypack-decode" => DecodeHelp, EndfieldResourceExport.Command => EndfieldResourceExport.Help, _ => EndfieldDecompileGame.Help });
+                    Console.WriteLine(command switch { "il2cpp-dump" => DumpHelp, "memorypack-decode" => DecodeHelp, EndfieldResourceExport.Command => EndfieldResourceExport.Help, EndfieldVideoExport.Command => EndfieldVideoExport.Help, _ => EndfieldDecompileGame.Help });
                     return true;
                 }
                 exitCode = command switch
@@ -33,6 +33,7 @@ namespace AnimeStudio.CLI
                     "il2cpp-dump" => RunDump(args),
                     "memorypack-decode" => RunDecode(args),
                     EndfieldResourceExport.Command => EndfieldResourceExport.Run(args),
+                    EndfieldVideoExport.Command => EndfieldVideoExport.Run(args),
                     _ => EndfieldDecompileGame.Run(args),
                 };
             }
