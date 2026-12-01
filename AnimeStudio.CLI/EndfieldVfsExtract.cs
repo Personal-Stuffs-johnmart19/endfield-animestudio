@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using AnimeStudio.Endfield;
@@ -46,6 +47,7 @@ namespace AnimeStudio.CLI
             public bool KeepContainers { get; set; }
             public int Jobs { get; set; } = Math.Min(8, Environment.ProcessorCount);
             public HashSet<string> BlockHashes { get; } = new(StringComparer.OrdinalIgnoreCase);
+            public List<Regex> FilePatterns { get; } = new();
         }
 
         internal enum FileStatus { Decoded, Raw, Failed, Missing }
@@ -120,6 +122,9 @@ namespace AnimeStudio.CLI
                         if (hash.Length != 8 || !hash.All(Uri.IsHexDigit))
                             throw new ArgumentException($"--block-hash must be an 8-digit hex directory name: {hash}");
                         options.BlockHashes.Add(hash);
+                        break;
+                    case "--file-regex":
+                        options.FilePatterns.Add(new Regex(Next(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
                         break;
                     default:
                         throw new ArgumentException($"unexpected argument: {token}");
@@ -202,7 +207,7 @@ namespace AnimeStudio.CLI
                 }
 
                 var blockOutput = Path.Combine(output, SafeBlockDirectory(block));
-                log.WriteLine($"{entry.HashDirectory} {block.BlockType}: {info.Chunks.Sum(c => c.Files.Count)} files, decoder {block.Decoder}");
+                log.WriteLine($"{entry.HashDirectory} {block.BlockType}: {info.Chunks.Sum(c => c.Files.Count)} catalogued files, decoder {block.Decoder}");
                 var chunksDone = 0;
                 var updateEvery = Math.Max(1, info.Chunks.Count / 20);
                 foreach (var chunk in info.Chunks)
@@ -219,7 +224,8 @@ namespace AnimeStudio.CLI
                     }
 
                     Parallel.ForEach(
-                        chunk.Files.Where(file => !string.IsNullOrEmpty(file.FileName) && !file.FileName.EndsWith('/') && !file.FileName.EndsWith('\\')),
+                        chunk.Files.Where(file => !string.IsNullOrEmpty(file.FileName) && !file.FileName.EndsWith('/') && !file.FileName.EndsWith('\\') &&
+                            (options.FilePatterns.Count == 0 || options.FilePatterns.Any(pattern => pattern.IsMatch(file.FileName.Replace('\\', '/'))))),
                         new ParallelOptions { MaxDegreeOfParallelism = options.Jobs },
                         file =>
                         {
@@ -720,6 +726,7 @@ namespace AnimeStudio.CLI
                 "      --keep-containers                     Also keep decoded containers (.pck, tables, ...) raw.",
                 "  -j, --jobs <JOBS>                         Files decoded in parallel per chunk. [default: min(8, CPUs)]",
                 "      --block-hash <8-HEX-DIRECTORY>        Repeatable: only these block directories.",
+                "      --file-regex <REGEX>                  Repeatable: match logical VFS paths (forward slashes).",
                 "",
                 "State: <OUTPUT>/_extract/ledger.jsonl (resume), failures.jsonl, summary.json.",
                 "Exit code 2 when any file or block failed."));

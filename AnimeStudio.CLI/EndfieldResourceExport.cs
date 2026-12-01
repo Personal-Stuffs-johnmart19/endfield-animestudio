@@ -54,6 +54,7 @@ namespace AnimeStudio.CLI
                                           and .gitattributes are written; other files are left alone.
                   --platform <NAME>       Platform folder name (default: pc).
                   --label <TEXT>          Version label recorded in the manifest and README, for example 1.7.2.
+                              Default: the game version detected from the output's game folder.
             """;
 
         public static int Run(string[] args)
@@ -83,6 +84,11 @@ namespace AnimeStudio.CLI
             }
             if (source == null || repository == null)
                 throw new ArgumentException("Give the decompile-game output folder and the repository folder with -o.");
+            if (label == null && EndfieldGameVersion.Detect(source) is { } detected)
+            {
+                label = detected.Version;
+                Console.WriteLine($"[resources] version label {label} ({detected.Source})");
+            }
             var summary = Export(source, repository, platform, label, Console.Out);
             return summary.Failed > 0 ? 2 : 0;
         }

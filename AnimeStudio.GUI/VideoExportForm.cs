@@ -27,7 +27,7 @@ namespace AnimeStudio.GUI
         private readonly Button _chooseSource = new() { Text = "Browse…", AutoSize = true };
         private readonly Button _chooseOutput = new() { Text = "Browse…", AutoSize = true };
         private readonly Button _load = new() { Text = "Load videos", AutoSize = true };
-        private readonly TextBox _filter = new() { Width = 260, PlaceholderText = "Filter by path (Enter)" };
+        private readonly TextBox _filter = new() { Width = 260, PlaceholderText = "Filter by path" };
         private readonly CheckBox _withSoundtrack = new() { Text = "Only videos with a soundtrack", AutoSize = true, Checked = true };
         private readonly Button _selectAll = new() { Text = "Select shown", AutoSize = true };
         private readonly Button _selectNone = new() { Text = "Clear selection", AutoSize = true };
@@ -107,12 +107,18 @@ namespace AnimeStudio.GUI
                 SuggestOutput();
             };
             _load.Click += async (_, _) => await LoadVideosAsync();
-            _filter.KeyDown += (_, e) =>
+            var filterDelay = new Timer { Interval = 250 };
+            filterDelay.Tick += (_, _) =>
             {
-                if (e.KeyCode != Keys.Enter) return;
-                e.SuppressKeyPress = true;
+                filterDelay.Stop();
                 ShowRows();
             };
+            _filter.TextChanged += (_, _) =>
+            {
+                filterDelay.Stop();
+                filterDelay.Start();
+            };
+            FormClosed += (_, _) => filterDelay.Dispose();
             _withSoundtrack.CheckedChanged += (_, _) => ShowRows();
             _selectAll.Click += (_, _) => SetShownChecked(true);
             _selectNone.Click += (_, _) =>

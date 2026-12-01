@@ -13,8 +13,11 @@ namespace AnimeStudio.CLI
             Usage: AnimeStudio.CLI.exe inspect-extraction <FOLDER> [--find <TEXT>] [--limit <COUNT>]
 
             List AnimeStudio decompile outputs and generated platform trees in a folder.
-            --find lists existing output paths that include the given text. Default limit: 100 per extraction.
             The result includes the recorded VFS version, managed binary hash and the source of the version label.
+
+            Options:
+              --find <TEXT>    List existing output paths that contain the text.
+              --limit <COUNT>  Maximum matching paths per extraction (default: 100).
             """;
 
         internal static int Run(string[] args)

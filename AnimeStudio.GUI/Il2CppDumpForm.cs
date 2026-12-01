@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using AnimeStudio.Il2Cpp;
+using AssetRipper.Primitives;
 
 namespace AnimeStudio.GUI
 {
@@ -15,6 +16,9 @@ namespace AnimeStudio.GUI
     {
         private readonly TextBox _game = new() { Dock = DockStyle.Fill };
         private readonly TextBox _output = new() { Dock = DockStyle.Fill };
+        private readonly TextBox _metadata = new() { Dock = DockStyle.Fill, PlaceholderText = "Optional: found next to the game files when empty" };
+        private readonly TextBox _unityVersion = new() { Width = 160, PlaceholderText = "e.g. 2021.3.34f1", AccessibleName = "Unity version" };
+        private readonly Button _openOutput = new() { Text = "Open output folder", AutoSize = true };
         private readonly CheckBox _dummyDll = new() { Text = "Dummy assemblies (MonoBehaviour fields)", Checked = true, AutoSize = true };
         private readonly CheckBox _map = new() { Text = "Address map (code browser)", Checked = true, AutoSize = true };
         private readonly CheckBox _memoryPack = new() { Text = "MemoryPack schema (JsonData)", Checked = true, AutoSize = true };
@@ -42,39 +46,50 @@ namespace AnimeStudio.GUI
                     _output.Text = DefaultOutput(_game.Text);
             };
 
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 7, Padding = new Padding(8) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 9, Padding = new Padding(8) };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            for (var i = 0; i < 5; i++)
+            for (var i = 0; i < 7; i++)
                 layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             layout.Controls.Add(new Label { Text = "Game folder or GameAssembly.dll", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
             layout.Controls.Add(_game, 1, 0);
-            layout.Controls.Add(BrowseButton(_game, folder: true), 2, 0);
+            layout.Controls.Add(Buttons(BrowseButton(_game, folder: true, "Folder…"),
+                BrowseButton(_game, folder: false, "File…", "Game binary|GameAssembly.dll;libil2cpp.so|All files|*.*")), 2, 0);
             layout.Controls.Add(new Label { Text = "Output folder", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
             layout.Controls.Add(_output, 1, 1);
-            layout.Controls.Add(BrowseButton(_output, folder: true), 2, 1);
+            layout.Controls.Add(BrowseButton(_output, folder: true, "Browse…"), 2, 1);
+            layout.Controls.Add(new Label { Text = "Metadata", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
+            layout.Controls.Add(_metadata, 1, 2);
+            layout.Controls.Add(BrowseButton(_metadata, folder: false, "Browse…", "IL2CPP metadata|*.dat|All files|*.*"), 2, 2);
+            layout.Controls.Add(new Label { Text = "Unity version", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 3);
+            layout.Controls.Add(Buttons(_unityVersion, new Label { Text = "Optional: read from globalgamemanagers when empty", AutoSize = true, Padding = new Padding(0, 6, 0, 0) }), 1, 3);
 
             var outputs = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
             outputs.Controls.AddRange(new Control[] { _dummyDll, _map, _memoryPack, _cs, _isil });
-            layout.Controls.Add(new Label { Text = "Outputs", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
-            layout.Controls.Add(outputs, 1, 2);
+            layout.Controls.Add(new Label { Text = "Outputs", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 4);
+            layout.Controls.Add(outputs, 1, 4);
             layout.SetColumnSpan(outputs, 2);
 
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-            buttons.Controls.AddRange(new Control[] { _start, _cancel });
-            layout.Controls.Add(buttons, 1, 3);
-            layout.Controls.Add(_progress, 0, 4);
+            layout.Controls.Add(Buttons(_start, _cancel, _openOutput), 1, 5);
+            layout.Controls.Add(_progress, 0, 6);
             layout.SetColumnSpan(_progress, 3);
-            layout.Controls.Add(_log, 0, 5);
+            layout.Controls.Add(_log, 0, 7);
             layout.SetColumnSpan(_log, 3);
-            layout.Controls.Add(_status, 0, 6);
+            layout.Controls.Add(_status, 0, 8);
             layout.SetColumnSpan(_status, 3);
             Controls.Add(layout);
 
+            _output.TextChanged += (_, _) => _openOutput.Enabled = Directory.Exists(_output.Text);
+            _openOutput.Enabled = Directory.Exists(_output.Text);
+            _openOutput.Click += (_, _) =>
+            {
+                if (Directory.Exists(_output.Text))
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_output.Text) { UseShellExecute = true });
+            };
             _start.Click += async (_, _) => await StartAsync();
             _cancel.Click += (_, _) =>
             {
@@ -99,16 +114,31 @@ namespace AnimeStudio.GUI
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnimeStudio", "il2cpp", name);
         }
 
-        private static Button BrowseButton(TextBox target, bool folder)
+        private static FlowLayoutPanel Buttons(params Control[] controls)
         {
-            var button = new Button { Text = "...", AutoSize = true };
+            var panel = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
+            panel.Controls.AddRange(controls);
+            return panel;
+        }
+
+        private Button BrowseButton(TextBox target, bool folder, string text, string filter = "All files|*.*")
+        {
+            var button = new Button { Text = text, AutoSize = true };
             button.Click += (_, _) =>
             {
                 if (folder)
                 {
                     using var dialog = new FolderBrowserDialog { SelectedPath = Directory.Exists(target.Text) ? target.Text : "" };
-                    if (dialog.ShowDialog() == DialogResult.OK)
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
                         target.Text = dialog.SelectedPath;
+                }
+                else
+                {
+                    using var dialog = new OpenFileDialog { Filter = filter, CheckFileExists = true };
+                    if (File.Exists(target.Text))
+                        dialog.FileName = target.Text;
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                        target.Text = dialog.FileName;
                 }
             };
             return button;
@@ -128,14 +158,28 @@ namespace AnimeStudio.GUI
         private async Task StartAsync()
         {
             Il2CppInputs inputs;
+            UnityVersion? unityVersion = null;
             try
             {
-                inputs = Il2CppInputs.Locate(_game.Text);
+                var metadata = _metadata.Text.Trim();
+                inputs = Il2CppInputs.Locate(_game.Text.Trim(), metadata.Length > 0 ? metadata : null);
             }
-            catch (Exception e) when (e is ArgumentException or FileNotFoundException)
+            catch (Exception e) when (e is ArgumentException or FileNotFoundException or DirectoryNotFoundException)
             {
                 MessageBox.Show(this, e.Message + "\n\nPick the game folder: the one that contains GameAssembly.dll and Endfield_Data.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
+            }
+            if (_unityVersion.Text.Trim() is { Length: > 0 } versionText)
+            {
+                try
+                {
+                    unityVersion = UnityVersion.Parse(versionText);
+                }
+                catch (Exception e) when (e is ArgumentException or FormatException)
+                {
+                    MessageBox.Show(this, $"\"{versionText}\" is not a Unity version. Use the form 2021.3.34f1, or leave it empty.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
             }
             var outputs = SelectedOutputs();
             if (outputs == ManagedDumpOutputs.None || string.IsNullOrWhiteSpace(_output.Text))
@@ -166,7 +210,7 @@ namespace AnimeStudio.GUI
             var token = _cts.Token;
             try
             {
-                var result = await Task.Run(() => ManagedDumper.Run(new ManagedDumpOptions(inputs, output) { Outputs = outputs }, Log, token));
+                var result = await Task.Run(() => ManagedDumper.Run(new ManagedDumpOptions(inputs, output) { Outputs = outputs, UnityVersion = unityVersion }, Log, token));
                 Session = Il2CppSession.Open(output);
                 _progress.Value = _progress.Maximum;
                 _status.Text = $"Done in {result.Seconds["total"]:F0} s: {result.TypeDefinitions:N0} types, {result.MethodDefinitions:N0} methods. The dump is now loaded.";
@@ -186,6 +230,7 @@ namespace AnimeStudio.GUI
                 _cts = null;
                 _start.Enabled = true;
                 _cancel.Enabled = false;
+                _openOutput.Enabled = Directory.Exists(_output.Text);
             }
         }
     }

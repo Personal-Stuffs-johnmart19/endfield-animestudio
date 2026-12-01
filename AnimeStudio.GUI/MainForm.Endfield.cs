@@ -19,7 +19,7 @@ namespace AnimeStudio.GUI
             menu.DropDownItems.Add(new ToolStripSeparator());
             menu.DropDownItems.Add(new ToolStripMenuItem("Decompile game...", null, (_, _) => ShowGameDecompile()));
             menu.DropDownItems.Add(new ToolStripMenuItem("Open existing extraction...", null, (_, _) => ShowExistingExtraction()));
-            menu.DropDownItems.Add(new ToolStripMenuItem("Export resources repository...", null, (_, _) => new ToolRunnerForm("export-resources").Show(this)));
+            menu.DropDownItems.Add(new ToolStripMenuItem("Export resources repository...", null, (_, _) => new ResourceExportForm(null).Show(this)));
             menu.DropDownItems.Add(new ToolStripMenuItem("Export videos with soundtrack...", null, (_, _) => new VideoExportForm(null).Show(this)));
             menu.DropDownItems.Add(new ToolStripMenuItem("Export audio...", null, (_, _) => new AudioExportForm(RememberedGameFolder()).Show(this)));
             menu.DropDownItems.Add(new ToolStripSeparator());

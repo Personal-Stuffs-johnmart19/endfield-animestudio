@@ -6,6 +6,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -17,22 +18,33 @@ namespace AnimeStudio.GUI
     /// </summary>
     internal sealed class ToolRunnerForm : Form
     {
-        internal sealed record Tool(string Command, string Group, string Title, string Description, string Template, bool HasHelp = true);
+        internal sealed record Tool(string Command, string Group, string Title, string Description, string Template)
+        {
+            public string[] Prefix => Command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            public string DisplayCommand => Command.Length == 0 ? "AnimeStudio.CLI.exe" : Command;
+        }
+
+        internal sealed record HelpOption(string Flag, string? Value)
+        {
+            public override string ToString() => Value == null ? Flag : Flag + " " + (Value.Length > 42 ? "<VALUE>" : Value);
+        }
 
         internal static readonly Tool[] Tools =
         {
             new("decompile-game", "Workflows", "Decompile game", "The whole resumable job: managed code, VFS, index, MemoryPack JSON, CAB maps, Unity assets, report and the optional resources repository.",
-                "<GAME_FOLDER> -o <OUTPUT> --resources-repo <REPOSITORY> --resources-label <VERSION>"),
+                "<GAME_FOLDER> -o <OUTPUT>"),
             new("export-resources", "Workflows", "Export resources repository", "Rebuild the text and data repository tree from a decompile-game output (status per file, committed text, type map, coverage).",
                 "<DECOMPILE_OUTPUT> -o <REPOSITORY> --platform pc --label <VERSION>"),
             new("export-videos", "Workflows", "Export videos with soundtrack", "Videos of a decompile-game output with one soundtrack per voice language. Add --list to see what is available.",
                 "<DECOMPILE_OUTPUT> -o <OUTPUT> --languages english,japanese --container mkv"),
             new("audio", "Workflows", "Export audio", "Wwise packages decoded to FLAC or WAV per block and voice language.",
                 "-s <STREAMING_OR_PERSISTENT_ROOT> -o <OUTPUT> -l all -f flac -b all"),
+            new("game-version", "Workflows", "Detect game version", "Find the game version of a local install, extracted package or decompile output, offline.",
+                "<GAME_OR_OUTPUT_FOLDER>"),
             new("inspect-extraction", "Workflows", "Inspect existing extraction", "Find saved game versions and search their local files.",
                 "<FOLDER> --find <TEXT> --limit 100"),
-            new("packages", "Workflows", "Packages and downloads", "Launcher packages, manifests, diffs, resource CDN, catalogue recheck and downloads. Run with help for every command.",
-                "help"),
+            new("", "Unity assets", "Export Unity assets", "Convert, dump, index or map Unity assets using the main CLI command.",
+                "<INPUT> <OUTPUT> --game ArknightsEndfield"),
             new("il2cpp-dump", "Managed code", "Dump managed code (Cpp2IL)", "DummyDll, type map, MemoryPack schema, and optionally C# and ISIL method bodies.",
                 "<GAME_FOLDER> -o <OUTPUT> --outputs dummydll,map,memorypack"),
             new("memorypack-decode", "Managed code", "Decode MemoryPack data", "JsonData and JsonLip binaries to JSON with a managed dump's schema.",
@@ -57,29 +69,45 @@ namespace AnimeStudio.GUI
                 "--input <COMPRESS_DATA.bin> -o <OUTPUT>"),
             new("audio-audit", "VFS", "Audit audio", "Wwise package and bank structure census of the audio blocks.",
                 "-s <VFS_ROOT> -o <OUTPUT>"),
+            new("packages", "Packages", "Package commands", "Overview of package commands, filters and defaults.", "help"),
+            new("packages channels", "Packages", "List channels", "Show known launcher channels.", ""),
+            new("packages latest", "Packages", "Latest version", "Query the selected channel for its latest release.", "--channel global"),
+            new("packages versions", "Packages", "Version history", "List known versions or refresh their availability.", "--channel global"),
+            new("packages manifest", "Packages", "Package manifest", "List the files in a version's manifest.", "--version <VERSION>"),
+            new("packages diff", "Packages", "Compare package versions", "Compare two game file manifests.", "--from <VERSION> --to <VERSION>"),
+            new("packages patchinfo", "Packages", "Patch manifest", "Inspect a patch package.", "--from <VERSION>"),
+            new("packages resources", "Packages", "Resource files", "List, export or download the resource files for a platform.", "--platform Windows"),
+            new("packages download", "Packages", "Download package", "Download a full package, patch, selected files or AnimeStudio inputs.", "--version <VERSION> --animestudio --dry-run"),
+            new("packages install", "Packages", "Check installed files", "Compare the installed files with their manifests.", "--game <GAME_FOLDER>"),
+            new("packages recheck", "Packages", "Refresh catalogue", "Check known package and resource files and update the local catalogue.", ""),
+            new("packages catalogue", "Packages", "Browse catalogue", "Filter the last saved catalogue.", ""),
+            new("packages get", "Packages", "Download catalogue files", "Choose and download files from the saved catalogue.", "--dry-run"),
+            new("packages config", "Packages", "Package settings", "Show or update download paths.", ""),
             new("inspect-object", "Recovery", "Inspect object", "Look up an object by path id (and optional source and type) in an export object index (JSONL).",
-                "--index <OBJECT_INDEX.jsonl> --path-id <PATH_ID>", HasHelp: false),
+                "--index <OBJECT_INDEX.jsonl> --path-id <PATH_ID>"),
             new("audit-refs", "Recovery", "Audit references", "Check every PPtr reference recorded in an export object index.",
-                "--index <OBJECT_INDEX.jsonl>", HasHelp: false),
+                "--index <OBJECT_INDEX.jsonl>"),
             new("certify-index", "Recovery", "Certify index", "Validate an export object index's rows and summary.",
-                "--index <OBJECT_INDEX.jsonl>", HasHelp: false),
+                "--index <OBJECT_INDEX.jsonl>"),
             new("replay", "Recovery", "Replay lookups", "Run a JSONL file of object lookups against an export object index.",
-                "--index <OBJECT_INDEX.jsonl> --requests <REQUESTS.jsonl>", HasHelp: false),
+                "--index <OBJECT_INDEX.jsonl> --requests <REQUESTS.jsonl>"),
             new("dummydll-index", "Recovery", "Index DummyDll", "Types and fields of a DummyDll folder as an index.",
-                "--input <DummyDll> --output <FILE.json>", HasHelp: false),
+                "--input <DUMMY_DLLS> --output <FILE.json>"),
             new("schema-diff", "Recovery", "Compare schemas", "Differences between two schema JSON files.",
-                "--left <A.json> --right <B.json>", HasHelp: false),
+                "--left <A.json> --right <B.json>"),
             new("shader-recover", "Recovery", "Recover shader", "Decompile one SPIR-V shader blob to HLSL.",
-                "--input <SHADER.bin> --output <FILE.hlsl>", HasHelp: false),
+                "--input <SHADER.bin> --output <FILE.hlsl>"),
         };
 
         private readonly ListView _tools = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false };
         private readonly TextBox _help = new()
         {
-            Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false,
+            Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true,
             Font = new System.Drawing.Font(FontFamily.GenericMonospace, 9f),
         };
         private readonly TextBox _arguments = new() { Dock = DockStyle.Fill, Font = new System.Drawing.Font(FontFamily.GenericMonospace, 9.5f) };
+        private readonly ComboBox _options = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 295, DropDownWidth = 460, Enabled = false, AccessibleName = "CLI option" };
+        private readonly Button _addOption = new() { Text = "Add option", AutoSize = true, Enabled = false };
         private readonly Button _insertFolder = new() { Text = "Insert folder…", AutoSize = true };
         private readonly Button _insertFile = new() { Text = "Insert file…", AutoSize = true };
         private readonly Button _run = new() { Text = "Run", AutoSize = true };
@@ -93,6 +121,9 @@ namespace AnimeStudio.GUI
         };
         private readonly CliRunner _runner;
         private readonly Dictionary<string, string> _helpCache = new(StringComparer.Ordinal);
+        private CliRunner? _helpRunner;
+        private static readonly Regex OptionLine = new(@"^ *(?:-[A-Za-z?], *)*(?<flag>--[\w-]+)(?:[ =]+(?<value><[^>]+>))?", RegexOptions.CultureInvariant);
+        private static readonly Regex Placeholder = new(@"(?<!\S)<[A-Z][\w.-]*>(?!\S)", RegexOptions.CultureInvariant);
 
         public ToolRunnerForm(string? command = null)
         {
@@ -108,11 +139,12 @@ namespace AnimeStudio.GUI
                 var listGroup = new ListViewGroup(group.Key);
                 _tools.Groups.Add(listGroup);
                 foreach (var tool in group)
-                    _tools.Items.Add(new ListViewItem(new[] { tool.Title, tool.Command }, listGroup) { Tag = tool });
+                    _tools.Items.Add(new ListViewItem(new[] { tool.Title, tool.DisplayCommand }, listGroup) { Tag = tool });
             }
 
-            var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(6, 0, 0, 0) };
+            var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new Padding(6, 0, 0, 0) };
             right.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+            right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -121,11 +153,14 @@ namespace AnimeStudio.GUI
             right.Controls.Add(_help, 0, 0);
             right.Controls.Add(new Label { Text = "Arguments", AutoSize = true, Padding = new Padding(0, 6, 0, 0) }, 0, 1);
             right.Controls.Add(_arguments, 0, 2);
+            var optionActions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+            optionActions.Controls.AddRange(new Control[] { _options, _addOption });
+            right.Controls.Add(optionActions, 0, 3);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
             actions.Controls.AddRange(new Control[] { _insertFolder, _insertFile, _run, _stop, _copy });
-            right.Controls.Add(actions, 0, 3);
-            right.Controls.Add(_status, 0, 4);
-            right.Controls.Add(_log, 0, 5);
+            right.Controls.Add(actions, 0, 4);
+            right.Controls.Add(_status, 0, 5);
+            right.Controls.Add(_log, 0, 6);
 
             var split = new SplitContainer { Dock = DockStyle.Fill };
             split.Panel1.Controls.Add(_tools);
@@ -136,14 +171,29 @@ namespace AnimeStudio.GUI
             _tools.SelectedIndexChanged += async (_, _) => await SelectToolAsync();
             _insertFolder.Click += (_, _) => InsertPath(folder: true);
             _insertFile.Click += (_, _) => InsertPath(folder: false);
+            _addOption.Click += (_, _) =>
+            {
+                if (_options.SelectedItem is HelpOption option)
+                {
+                    if (_arguments.TextLength > 0 && !char.IsWhiteSpace(_arguments.Text[^1]))
+                        _arguments.AppendText(" ");
+                    _arguments.AppendText(option.Flag);
+                    if (option.Value != null)
+                    {
+                        _arguments.AppendText(" <VALUE>");
+                        _arguments.Select(_arguments.TextLength - "<VALUE>".Length, "<VALUE>".Length);
+                    }
+                    _arguments.Focus();
+                }
+            };
             _run.Click += async (_, _) => await RunAsync();
             _stop.Click += (_, _) => _runner.Cancel();
             _copy.Click += (_, _) =>
             {
-                if (SelectedTool is { } tool)
-                    Clipboard.SetText(CliRunner.CommandLine(new[] { tool.Command }.Concat(SplitArguments(_arguments.Text))));
+                if (SelectedTool is { } tool && TryReadArguments(out var args))
+                    Clipboard.SetText(CliRunner.CommandLine(tool.Prefix.Concat(args), DecompileGameForm.FindCli() ?? "AnimeStudio.CLI.exe"));
             };
-            FormClosing += (_, _) => _runner.Cancel();
+            FormClosing += (_, _) => { _runner.Cancel(); _helpRunner?.Cancel(); };
             Shown += (_, _) =>
             {
                 var index = Array.FindIndex(Tools, t => t.Command == command);
@@ -165,27 +215,46 @@ namespace AnimeStudio.GUI
 
         private async Task SelectToolAsync()
         {
+            _helpRunner?.Cancel();
+            _helpRunner = null;
+            _options.Items.Clear();
+            _options.Enabled = _addOption.Enabled = false;
             if (SelectedTool is not { } tool)
                 return;
             _arguments.Text = tool.Template;
-            var header = $"{tool.Title}  ({tool.Command})\r\n{tool.Description}\r\n\r\n";
-            if (!tool.HasHelp)
-            {
-                _help.Text = header + "Arguments: " + tool.Template;
-                return;
-            }
+            var header = $"{tool.Title}  ({tool.DisplayCommand})\r\n{tool.Description}\r\n\r\n";
             if (!_helpCache.TryGetValue(tool.Command, out var help))
             {
                 _help.Text = header + "Loading help…";
                 var lines = new StringBuilder();
                 var runner = new CliRunner(this, line => lines.AppendLine(line));
-                await runner.RunAsync(new[] { (IReadOnlyList<string>)(tool.Command == "packages" ? new[] { "packages", "help" } : new[] { tool.Command, "--help" }) });
-                help = string.Join("\r\n", lines.ToString().Split('\n').Select(l => l.TrimEnd('\r')).Where(l => !l.StartsWith("> ", StringComparison.Ordinal) && !l.StartsWith("Exit code", StringComparison.Ordinal)));
-                _helpCache[tool.Command] = help;
+                _helpRunner = runner;
+                var exit = await runner.RunAsync(new[] { (IReadOnlyList<string>)tool.Prefix.Append("--help").ToArray() });
+                if (!ReferenceEquals(_helpRunner, runner) || IsDisposed)
+                    return;
+                _helpRunner = null;
+                help = string.Join("\r\n", lines.ToString().Split('\n').Select(l => l.TrimEnd('\r'))
+                    .Where(l => !l.StartsWith("> ", StringComparison.Ordinal) && !l.StartsWith("Exit code", StringComparison.Ordinal))
+                    .Select(l => OptionLine.IsMatch(l) ? "  " + Regex.Replace(l.TrimStart(), " {3,}", "  ") : l));
+                if (exit == 0)
+                    _helpCache[tool.Command] = help;
             }
             if (SelectedTool == tool)
+            {
                 _help.Text = header + help;
+                var options = ReadHelpOptions(help);
+                _options.Items.AddRange(options);
+                _options.Enabled = _addOption.Enabled = options.Length > 0;
+                if (options.Length > 0)
+                    _options.SelectedIndex = 0;
+            }
         }
+
+        internal static HelpOption[] ReadHelpOptions(string help) =>
+            help.Split('\n').Select(line => OptionLine.Match(line))
+                .Where(match => match.Success)
+                .Select(match => new HelpOption(match.Groups["flag"].Value, match.Groups["value"].Success ? match.Groups["value"].Value : null))
+                .DistinctBy(option => option.Flag).ToArray();
 
         private void InsertPath(bool folder)
         {
@@ -202,65 +271,50 @@ namespace AnimeStudio.GUI
             }
             if (path == null)
                 return;
-            var quoted = path.Contains(' ') ? $"\"{path}\"" : path;
-            // Replace the first remaining placeholder when there is one, else insert at the cursor.
+            var quoted = CliArguments.Quote(path);
             var text = _arguments.Text;
-            var start = text.IndexOf('<');
-            var end = start >= 0 ? text.IndexOf('>', start) : -1;
-            if (start >= 0 && end > start)
-                _arguments.Text = text[..start] + quoted + text[(end + 1)..];
+            if (_arguments.SelectionLength == 0 && Placeholder.Match(text) is { Success: true } match)
+                _arguments.Select(match.Index, match.Length);
+            if (_arguments.SelectionLength > 0)
+                _arguments.SelectedText = quoted;
             else
             {
                 var cursor = _arguments.SelectionStart;
-                _arguments.Text = text.Insert(cursor, (cursor > 0 && text[cursor - 1] != ' ' ? " " : "") + quoted);
+                var before = cursor > 0 && !char.IsWhiteSpace(text[cursor - 1]) ? " " : "";
+                var after = cursor < text.Length && !char.IsWhiteSpace(text[cursor]) ? " " : "";
+                _arguments.SelectedText = before + quoted + after;
             }
         }
 
-        /// <summary>Splits like a command line: spaces separate arguments, double quotes group them.</summary>
-        internal static List<string> SplitArguments(string text)
+        private bool TryReadArguments(out List<string> arguments)
         {
-            var result = new List<string>();
-            var current = new StringBuilder();
-            var quoted = false;
-            var any = false;
-            foreach (var c in text)
+            try
             {
-                if (c == '"')
-                {
-                    quoted = !quoted;
-                    any = true;
-                }
-                else if (char.IsWhiteSpace(c) && !quoted)
-                {
-                    if (any) result.Add(current.ToString());
-                    current.Clear();
-                    any = false;
-                }
-                else
-                {
-                    current.Append(c);
-                    any = true;
-                }
+                arguments = CliArguments.Split(_arguments.Text);
+                return true;
             }
-            if (any) result.Add(current.ToString());
-            return result;
+            catch (FormatException error)
+            {
+                _status.Text = error.Message;
+                arguments = new List<string>();
+                return false;
+            }
         }
 
         private async Task RunAsync()
         {
-            if (SelectedTool is not { } tool)
+            if (SelectedTool is not { } tool || !TryReadArguments(out var arguments))
                 return;
-            var arguments = SplitArguments(_arguments.Text);
-            if (arguments.FirstOrDefault(a => a.StartsWith('<') && a.EndsWith('>')) is { } placeholder)
+            if (Placeholder.Match(_arguments.Text) is { Success: true } placeholder)
             {
-                _status.Text = $"Replace {placeholder} first (Insert folder/file fills the next placeholder).";
+                _status.Text = $"Replace {placeholder.Value} first. Use Insert folder or Insert file for paths.";
                 return;
             }
             _log.Clear();
             _run.Enabled = _tools.Enabled = false;
             _stop.Enabled = true;
             _status.Text = $"Running {tool.Title}…";
-            var exit = await _runner.RunAsync(new[] { (IReadOnlyList<string>)new[] { tool.Command }.Concat(arguments).ToList() });
+            var exit = await _runner.RunAsync(new[] { (IReadOnlyList<string>)tool.Prefix.Concat(arguments).ToArray() });
             if (IsDisposed)
                 return;
             _run.Enabled = _tools.Enabled = true;

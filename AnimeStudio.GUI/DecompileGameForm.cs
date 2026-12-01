@@ -39,9 +39,15 @@ namespace AnimeStudio.GUI
         private readonly Button _chooseRepository = new() { Text = "Browse…", AutoSize = true };
         private readonly CheckBox _resources = new() { Text = "Resources repository", AutoSize = true };
         private readonly TextBox _resourcesLabel = new() { Width = 90, PlaceholderText = "Version" };
+        private readonly Label _detectedVersion = new() { AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = SystemColors.GrayText };
+        private readonly TextBox _resourcesPlatform = new() { Width = 74, Text = "pc", AccessibleName = "Repository platform" };
+        private readonly NumericUpDown _maxChunks = new() { Width = 90, Maximum = int.MaxValue, AccessibleName = "Bundle chunk limit" };
+        private readonly FlowLayoutPanel _advanced = new() { AutoSize = true, Dock = DockStyle.Fill };
         private readonly CheckBox _managed = new() { Text = "Managed code", Checked = true, AutoSize = true };
         private readonly CheckBox _vfs = new() { Text = "Game files", Checked = true, AutoSize = true };
+        private readonly CheckBox _index = new() { Text = "VFS index", Checked = true, AutoSize = true };
         private readonly CheckBox _json = new() { Text = "Gameplay and lip-sync JSON", Checked = true, AutoSize = true };
+        private readonly CheckBox _cabmaps = new() { Text = "CAB maps", Checked = true, AutoSize = true };
         private readonly CheckBox _assets = new() { Text = "Unity assets", Checked = true, AutoSize = true };
         private readonly CheckBox _cs = new() { Text = "C# declarations", AutoSize = true };
         private readonly CheckBox _isil = new() { Text = "ISIL method bodies", AutoSize = true };
@@ -77,11 +83,11 @@ namespace AnimeStudio.GUI
             _game.Text = gameFolder ?? "";
             _output.Text = SuggestedOutput(_game.Text);
 
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 11, Padding = new Padding(10) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 12, Padding = new Padding(10) };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            for (var row = 0; row < 10; row++)
+            for (var row = 0; row < 11; row++)
                 layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.Controls.Add(RowLabel("Game folder"), 0, 0);
@@ -96,25 +102,31 @@ namespace AnimeStudio.GUI
             layout.Controls.Add(RowLabel("Repository"), 0, 3);
             layout.Controls.Add(_repository, 1, 3);
             layout.Controls.Add(_chooseRepository, 2, 3);
-            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _json, _assets, _cs, _isil, _loose, _strict, _resources, _resourcesLabel });
+            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _index, _json, _cabmaps, _assets, _cs, _isil, _loose, _strict, _resources });
             layout.Controls.Add(RowLabel("Extract"), 0, 4);
             layout.Controls.Add(_selection, 1, 4);
             layout.SetColumnSpan(_selection, 2);
+            _advanced.Controls.AddRange(new Control[] { RowLabel("Bundle chunk limit (0 = all)"), _maxChunks,
+                RowLabel("Repository platform"), _resourcesPlatform, RowLabel("Version"), _resourcesLabel, _detectedVersion,
+                RowLabel("MD5 verification and report are automatic") });
+            layout.Controls.Add(RowLabel("Options"), 0, 5);
+            layout.Controls.Add(_advanced, 1, 5);
+            layout.SetColumnSpan(_advanced, 2);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
             actions.Controls.AddRange(new Control[] { _start, _resumeTask, _cancel, _openOutput });
-            layout.Controls.Add(actions, 1, 5);
+            layout.Controls.Add(actions, 1, 6);
             layout.SetColumnSpan(actions, 2);
-            layout.Controls.Add(RowLabel("Overall"), 0, 6);
-            layout.Controls.Add(_steps, 1, 6);
+            layout.Controls.Add(RowLabel("Overall"), 0, 7);
+            layout.Controls.Add(_steps, 1, 7);
             layout.SetColumnSpan(_steps, 2);
-            layout.Controls.Add(RowLabel("Current step"), 0, 7);
-            layout.Controls.Add(_progress, 1, 7);
+            layout.Controls.Add(RowLabel("Current step"), 0, 8);
+            layout.Controls.Add(_progress, 1, 8);
             layout.SetColumnSpan(_progress, 2);
-            layout.Controls.Add(_status, 0, 8);
+            layout.Controls.Add(_status, 0, 9);
             layout.SetColumnSpan(_status, 3);
-            layout.Controls.Add(_results, 0, 9);
+            layout.Controls.Add(_results, 0, 10);
             layout.SetColumnSpan(_results, 3);
-            layout.Controls.Add(_log, 0, 10);
+            layout.Controls.Add(_log, 0, 11);
             layout.SetColumnSpan(_log, 3);
             Controls.Add(layout);
 
@@ -132,6 +144,11 @@ namespace AnimeStudio.GUI
             _chooseOutput.Click += (_, _) => ChooseFolder(_output, true);
             _chooseRepository.Click += (_, _) => ChooseRepository();
             _repository.TextChanged += (_, _) => _resources.Checked = _repository.Text.Trim().Length > 0;
+            _resources.CheckedChanged += (_, _) => UpdateRepositoryChoices();
+            _assets.CheckedChanged += (_, _) => _maxChunks.Enabled = _assets.Checked;
+            UpdateRepositoryChoices();
+            _game.TextChanged += (_, _) => ProposeVersion();
+            ProposeVersion();
             _output.TextChanged += (_, _) => _openOutput.Enabled = Directory.Exists(_output.Text);
             _openOutput.Enabled = Directory.Exists(_output.Text);
             UpdateNativeChoices();
@@ -149,10 +166,26 @@ namespace AnimeStudio.GUI
             };
         }
 
+        private void UpdateRepositoryChoices() => _resourcesPlatform.Enabled = _resourcesLabel.Enabled = _resources.Checked;
+
         private static Label RowLabel(string text) => new() { Text = text, AutoSize = true, Anchor = AnchorStyles.Left };
 
         private static string SuggestedOutput(string folder) => !Directory.Exists(folder) ? "" :
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + "-decompiled";
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) +
+            (EndfieldGameVersion.Detect(folder)?.Version is { } version ? $"-{version}" : "") + "-decompiled";
+
+        private string? _proposedLabel;
+
+        /// <summary>Proposes the version found in the game folder as the repository version, unless the user typed another one.</summary>
+        private void ProposeVersion()
+        {
+            var detected = EndfieldGameVersion.Detect(_game.Text);
+            _resourcesLabel.PlaceholderText = detected?.Version ?? "Version";
+            if (_resourcesLabel.Text.Length == 0 || _resourcesLabel.Text == _proposedLabel)
+                _resourcesLabel.Text = detected?.Version ?? "";
+            _proposedLabel = detected?.Version;
+            _detectedVersion.Text = detected == null ? "" : $"Game version {detected.Version}";
+        }
 
         private void ChooseFolder(TextBox field, bool output)
         {
@@ -203,18 +236,21 @@ namespace AnimeStudio.GUI
         private List<string> SelectedSteps()
         {
             var selected = new List<string>();
-            if (_managed.Checked || _json.Checked || _cs.Checked || _isil.Checked)
+            if (_managed.Checked || _cs.Checked || _isil.Checked)
                 selected.Add("il2cpp");
-            if (_vfs.Checked || _json.Checked || _resources.Checked)
-                selected.AddRange(new[] { "vfs", "index" });
+            if (_vfs.Checked || _resources.Checked)
+                selected.Add("vfs");
+            if (_index.Checked || _resources.Checked)
+                selected.Add("index");
             if (_json.Checked)
                 selected.Add("memorypack");
+            if (_cabmaps.Checked)
+                selected.Add("cabmaps");
             if (_assets.Checked)
-                selected.AddRange(new[] { "cabmaps", "assets" });
+                selected.Add("assets");
             if (_loose.Checked)
                 selected.Add("loose");
-            if (selected.Count > 0)
-                selected.Add("report");
+            selected.Add("report");
             if (_resources.Checked)
                 selected.Add("resources");
             return selected;
@@ -250,19 +286,24 @@ namespace AnimeStudio.GUI
                 _game.Text = task.GameFolder;
                 _metadata.Text = task.Metadata ?? "";
                 _repository.Text = task.ResourcesRepository ?? "";
+                _resources.Checked = task.ResourcesRepository != null;
                 _resourcesLabel.Text = task.ResourcesLabel ?? "";
+                _resourcesPlatform.Text = task.ResourcesPlatform ?? "pc";
+                _maxChunks.Value = task.MaxChunks ?? 0;
                 UpdateNativeChoices();
                 _managed.Checked = task.Steps.Contains("il2cpp");
                 _vfs.Checked = task.Steps.Contains("vfs");
+                _index.Checked = task.Steps.Contains("index");
                 _json.Checked = task.Steps.Contains("memorypack");
-                _assets.Checked = task.Steps.Any(step => step is "assets" or "cabmaps");
+                _cabmaps.Checked = task.Steps.Contains("cabmaps");
+                _assets.Checked = task.Steps.Contains("assets");
                 _loose.Checked = task.Steps.Contains("loose");
                 _cs.Checked = task.ManagedOutputs?.Split(',').Contains("cs") == true;
                 _isil.Checked = task.ManagedOutputs?.Split(',').Contains("isil") == true;
                 _strict.Checked = task.RequireFullyDecoded;
                 await StartAsync(task);
             }
-            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException)
             {
                 _status.Text = e.Message;
             }
@@ -284,11 +325,6 @@ namespace AnimeStudio.GUI
             }
             UpdateNativeChoices();
             _activeSteps = task?.Steps.ToList() ?? SelectedSteps();
-            if (_activeSteps.Count == 0)
-            {
-                _status.Text = "Select at least one kind of content to extract.";
-                return;
-            }
             if (_resources.Checked && _repository.Text.Trim().Length == 0)
             {
                 _status.Text = "Choose the resources repository folder, or clear Resources repository.";
@@ -352,9 +388,13 @@ namespace AnimeStudio.GUI
                 args.AddRange(new[] { "--il2cpp-outputs", _cs.Checked && _isil.Checked ? "cs,isil" : _cs.Checked ? "cs" : "isil" });
             if (_strict.Checked)
                 args.Add("--require-fully-decoded");
+            if (_assets.Checked && _maxChunks.Value > 0)
+                args.AddRange(new[] { "--max-chunks", _maxChunks.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) });
             if (_resources.Checked)
             {
                 args.AddRange(new[] { "--resources-repo", _repository.Text.Trim() });
+                if (_resourcesPlatform.Text.Trim() is { Length: > 0 } platform)
+                    args.AddRange(new[] { "--resources-platform", platform });
                 if (_resourcesLabel.Text.Trim() is { Length: > 0 } label)
                     args.AddRange(new[] { "--resources-label", label });
             }
@@ -364,6 +404,7 @@ namespace AnimeStudio.GUI
         private void SetRunning(bool running)
         {
             _start.Enabled = _selection.Enabled = _chooseGame.Enabled = _chooseOutput.Enabled = _chooseRepository.Enabled = _chooseMetadata.Enabled = !running;
+            _advanced.Enabled = !running;
             _resumeTask.Enabled = !running;
             _game.ReadOnly = _output.ReadOnly = _repository.ReadOnly = _metadata.ReadOnly = running;
             _cancel.Enabled = running;

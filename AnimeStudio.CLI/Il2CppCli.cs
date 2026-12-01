@@ -18,7 +18,7 @@ namespace AnimeStudio.CLI
                 return false;
 
             var command = args[0].ToLowerInvariant();
-            if (command is not ("il2cpp-dump" or "memorypack-decode" or EndfieldDecompileGame.Command or EndfieldResourceExport.Command or EndfieldVideoExport.Command or EndfieldInspectExtraction.Command))
+            if (command is not ("il2cpp-dump" or "memorypack-decode" or EndfieldDecompileGame.Command or EndfieldResourceExport.Command or EndfieldVideoExport.Command or EndfieldInspectExtraction.Command or EndfieldGameVersionCli.Command))
                 return false;
 
             try
@@ -32,6 +32,7 @@ namespace AnimeStudio.CLI
                         EndfieldResourceExport.Command => EndfieldResourceExport.Help,
                         EndfieldVideoExport.Command => EndfieldVideoExport.Help,
                         EndfieldInspectExtraction.Command => EndfieldInspectExtraction.Help,
+                        EndfieldGameVersionCli.Command => EndfieldGameVersionCli.Help,
                         _ => EndfieldDecompileGame.Help,
                     });
                     return true;
@@ -43,6 +44,7 @@ namespace AnimeStudio.CLI
                     EndfieldResourceExport.Command => EndfieldResourceExport.Run(args),
                     EndfieldVideoExport.Command => EndfieldVideoExport.Run(args),
                     EndfieldInspectExtraction.Command => EndfieldInspectExtraction.Run(args),
+                    EndfieldGameVersionCli.Command => EndfieldGameVersionCli.Run(args),
                     _ => EndfieldDecompileGame.Run(args),
                 };
             }

@@ -127,6 +127,14 @@ The `index` stage writes `index/vfs-index.jsonl`, every logical file of every bl
 & $cli inspect-extraction '<ResourcesRepository>' --find 'FacBoneTRS' --limit 10
 ```
 
+### Game version
+
+```powershell
+& $cli game-version '<GameDir>' '<DecompileOutput>'
+```
+
+AnimeStudio recognises the game version locally, without network access. For an install, an extracted package or a `*_Data` folder it reads the player's bundle version (the game's `Application.version`, for example `1.7.2`) from `*_Data/globalgamemanagers`. For a decompile output it uses, in order: the `gameVersion` recorded in `decompile-report.json`; the source game folder, but only while its `GameAssembly.dll` still has the SHA-256 recorded in `il2cpp/dump-manifest.json`, so an updated install is never mistaken for the dumped build; the saved repository label; and finally a version in the output folder name. The GUI proposes the detected version for the repository label and the output folder name, and the extraction browser shows it with its source.
+
 ### Resources repository
 
 ```powershell
@@ -134,7 +142,7 @@ The `index` stage writes `index/vfs-index.jsonl`, every logical file of every bl
 & $cli export-resources (Join-Path $work 'decompiled') -o '<RepositoryDir>' --platform pc --label 1.7.2
 ```
 
-The first form runs the decompile and then exports; the second exports an existing decompile output. `<RepositoryDir>/<platform>/` is rebuilt on every run and is byte-identical for the same inputs and tool build. It holds the committed text outputs (Lua, tables, decoded MemoryPack JSON in place of the raw binaries), the VFS index split per block, a status row per logical file (`decoded`, `raw`, `undecoded` or `failed`, with every output's location), the IL2CPP type map split per assembly, the MemoryPack schema, bundle chunk asset counts and `export-manifest.json` with the tool build and decompile input identity. Media, binary content and files over 45 MiB stay in the decompile output and are listed with their reason in `coverage/local-only`. The command also writes the repository `README.md` and a `.gitattributes` that stores files byte for byte. A platform folder it did not write is never replaced.
+The first form runs the decompile and then exports; the second exports an existing decompile output. Without `--resources-label` or `--label`, the version detected locally is used (see below). `<RepositoryDir>/<platform>/` is rebuilt on every run and is byte-identical for the same inputs and tool build. It holds the committed text outputs (Lua, tables, decoded MemoryPack JSON in place of the raw binaries), the VFS index split per block, a status row per logical file (`decoded`, `raw`, `undecoded` or `failed`, with every output's location), the IL2CPP type map split per assembly, the MemoryPack schema, bundle chunk asset counts and `export-manifest.json` with the tool build and decompile input identity. Media, binary content and files over 45 MiB stay in the decompile output and are listed with their reason in `coverage/local-only`. The command also writes the repository `README.md` and a `.gitattributes` that stores files byte for byte. A platform folder it did not write is never replaced.
 
 For selected stages, pass `--steps` with a comma-separated list. For example, `--steps cabmaps,assets` exports Unity bundles and their dependencies. Each run writes a report. `[progress]` lines give the stage, processed units, and total units.
 

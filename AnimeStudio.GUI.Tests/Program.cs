@@ -86,8 +86,14 @@ internal static class Program
         using (var decompile = new DecompileGameForm(game, _ => { }))
         {
             Show(decompile, "decompile-game", 800);
-            foreach (var control in new[] { "_cs", "_isil", "_strict" })
+            foreach (var control in new[] { "_cs", "_isil", "_strict", "_index", "_cabmaps" })
                 Expect(Field<CheckBox>(decompile, control).Visible, $"decompile exposes {control}");
+            Expect(Field<NumericUpDown>(decompile, "_maxChunks").Visible, "decompile exposes the bundle chunk limit");
+            Expect(Field<TextBox>(decompile, "_resourcesPlatform").Visible, "decompile exposes the repository platform");
+            if (AnimeStudio.Endfield.EndfieldGameVersion.Detect(game) is { } gameVersion)
+                Expect(Field<TextBox>(decompile, "_resourcesLabel").Text == gameVersion.Version &&
+                       Field<TextBox>(decompile, "_output").Text.Contains(gameVersion.Version, StringComparison.Ordinal),
+                    "decompile proposes the detected game version for the label and output folder");
             Expect(Field<Button>(decompile, "_resumeTask").Enabled, "the saved task picker is available");
             var extractionInput = Option(args, "--extract-test-input");
             if (extractionInput != null)
@@ -95,8 +101,11 @@ internal static class Program
                 Field<TextBox>(decompile, "_game").Text = extractionInput;
                 var output = Path.Combine(_shots, "selected-vfs");
                 Field<TextBox>(decompile, "_output").Text = output;
-                foreach (var control in new[] { "_assets", "_managed", "_json", "_loose" })
+                foreach (var control in new[] { "_assets", "_cabmaps", "_managed", "_json", "_loose" })
                     Field<CheckBox>(decompile, control).Checked = false;
+                var repository = Path.Combine(_shots, "generated-repository");
+                Field<TextBox>(decompile, "_repository").Text = repository;
+                Field<TextBox>(decompile, "_resourcesPlatform").Text = "test-pc";
                 var start = Field<Button>(decompile, "_start");
                 start.PerformClick();
                 WaitFor(() => start.Enabled, 180_000);
@@ -108,9 +117,17 @@ internal static class Program
                     using var extractionReport = System.Text.Json.JsonDocument.Parse(File.ReadAllText(reportPath));
                     var root = extractionReport.RootElement;
                     Expect(root.GetProperty("selectionComplete").GetBoolean(), "the chosen VFS stages complete");
-                    Expect(root.GetProperty("selectedSteps").EnumerateArray().Select(s => s.GetString()).SequenceEqual(new[] { "vfs", "index", "report" }),
+                    Expect(root.GetProperty("selectedSteps").EnumerateArray().Select(s => s.GetString()).SequenceEqual(new[] { "vfs", "index", "report", "resources" }),
                         "the GUI passes only the requested stages");
                 }
+                Expect(File.Exists(Path.Combine(repository, "test-pc", "export-manifest.json")),
+                    "the command uses the custom platform entered in the form");
+                Field<TextBox>(decompile, "_repository").Clear();
+                Field<CheckBox>(decompile, "_vfs").Checked = false;
+                start.PerformClick();
+                WaitFor(() => start.Enabled, 60_000);
+                var task = AnimeStudio.Endfield.EndfieldDecompileTask.Load(output);
+                Expect(task.Steps.SequenceEqual(new[] { "index", "report" }), "the VFS index can run on its own");
             }
             Close(decompile);
         }
@@ -139,7 +156,38 @@ internal static class Program
                 "standalone audio offers all four voice languages");
             if (game != null)
                 Expect(Field<TextBox>(audio, "_output").Text.Length > 0, "audio suggests an output for the supplied game");
+            Expect(Field<CheckBox>(audio, "_separateVoices").Visible && Field<NumericUpDown>(audio, "_jobs").Visible &&
+                   Field<TextBox>(audio, "_sharedOutput").Visible, "audio exposes voice folders, parallel jobs and the shared folder");
+            var block = Field<ComboBox>(audio, "_block");
+            block.SelectedIndex = 2;
+            Expect(!languages[0].Enabled && Field<TextBox>(audio, "_sharedOutput").Enabled, "shared-only audio disables the voice languages");
+            block.SelectedIndex = 1;
+            Expect(languages[0].Enabled && !Field<TextBox>(audio, "_sharedOutput").Enabled, "voice-only audio disables the shared folder");
+            block.SelectedIndex = 0;
             Close(audio);
+        }
+
+        using (var resources = new ResourceExportForm(decompileOutput))
+        {
+            Show(resources, "export-resources", 800);
+            Expect(Field<TextBox>(resources, "_platform").Text.Length > 0, "resources export proposes a platform folder");
+            if (decompileOutput != null)
+            {
+                var repository = Path.Combine(_shots, "resource-form-repository");
+                Field<TextBox>(resources, "_repository").Text = repository;
+                Field<TextBox>(resources, "_platform").Text = "gui-pc";
+                Field<TextBox>(resources, "_label").Text = "gui-test";
+                var start = Field<Button>(resources, "_start");
+                start.PerformClick();
+                WaitFor(() => start.Enabled, 600_000);
+                if (ResourceExportForm.MissingInput(decompileOutput) == null)
+                    Expect(File.Exists(Path.Combine(repository, "gui-pc", "export-manifest.json")), "the resources window exports the repository tree");
+                else
+                    Expect(Field<Label>(resources, "_status").Text.Contains("decompile-game with the", StringComparison.Ordinal),
+                        "the resources window shows why an incomplete output cannot be exported");
+                Capture(resources, "export-resources-done");
+            }
+            Close(resources);
         }
 
         using (var videos = new VideoExportForm(decompileOutput))
@@ -180,6 +228,10 @@ internal static class Program
             Show(tools, "command-line-tools", 1500);
             var list = Field<ListView>(tools, "_tools");
             var help = Field<TextBox>(tools, "_help");
+            var options = Field<ComboBox>(tools, "_options");
+            var arguments = Field<TextBox>(tools, "_arguments");
+            var log = Field<TextBox>(tools, "_log");
+            var run = Field<Button>(tools, "_run");
             Expect(list.Items.Count == ToolRunnerForm.Tools.Length, "every tool is listed");
             foreach (ListViewItem item in list.Items)
             {
@@ -188,23 +240,71 @@ internal static class Program
                 item.Selected = true;
                 WaitFor(() => !help.Text.Contains("Loading help…"), 60_000);
                 var text = help.Text;
-                Expect(text.Contains(tool.Command), $"{tool.Command}: the help names the command");
-                if (tool.HasHelp)
-                    Expect(text.Contains("Usage", StringComparison.OrdinalIgnoreCase) || text.Contains("Commands", StringComparison.OrdinalIgnoreCase),
-                        $"{tool.Command}: the CLI's help is shown");
-                Expect(!text.Contains("Unexpected argument") && !text.Contains("Unknown", StringComparison.Ordinal), $"{tool.Command}: the help request is accepted");
-                foreach (var argument in ToolRunnerForm.SplitArguments(tool.Template).Where(a => a.StartsWith('-')))
-                    Expect(!tool.HasHelp || text.Contains(argument.TrimStart('-').Split('=')[0], StringComparison.Ordinal), $"{tool.Command}: template option {argument} is in its help");
+                Expect(text.Contains(tool.DisplayCommand), $"{tool.DisplayCommand} help names the command");
+                Expect(text.Contains("Usage", StringComparison.OrdinalIgnoreCase) || text.Contains("Commands", StringComparison.OrdinalIgnoreCase),
+                    $"{tool.DisplayCommand} shows CLI help");
+                Expect(!text.Contains("Unexpected argument") && !text.Contains("Unknown command", StringComparison.Ordinal), $"{tool.DisplayCommand} accepts help");
+                foreach (var argument in CliArguments.Split(tool.Template).Where(a => a.StartsWith("--")))
+                    Expect(options.Items.Cast<ToolRunnerForm.HelpOption>().Any(option => option.Flag == argument.Split('=')[0]),
+                        $"{tool.DisplayCommand} has a picker entry for {argument}");
             }
+
+            var quotedArguments = new[] { "", "D:\\Space Folder\\", "a \"quoted\" regex", @"^a\b$", "<file>", "a b" };
+            Expect(CliArguments.Split(string.Join(" ", quotedArguments.Select(CliArguments.Quote))).SequenceEqual(quotedArguments),
+                "quoted paths, empty arguments and embedded quotes round-trip");
+
+            ChooseTool("");
+            arguments.Clear();
+            var version = options.Items.Cast<ToolRunnerForm.HelpOption>().FirstOrDefault(option => option.Flag == "--version");
+            Expect(version != null, "root Unity command exposes --version");
+            if (version != null)
+            {
+                options.SelectedItem = version;
+                Field<Button>(tools, "_addOption").PerformClick();
+                Expect(arguments.Text == "--version", "the option picker inserts a switch without a value field");
+                run.PerformClick();
+                WaitFor(() => run.Enabled, 30_000);
+                Expect(log.Text.Contains("Exit code 0."), "the root Unity command runs through the GUI");
+            }
+
+            ChooseTool("packages channels");
+            run.PerformClick();
+            WaitFor(() => run.Enabled, 30_000);
+            Expect(log.Text.Contains("launcher_appcode") && log.Text.Contains("Exit code 0."),
+                "package subcommands are dispatched as separate arguments");
+
+            ChooseTool("schema-diff");
+            var left = Path.Combine(_shots, "left & sample.json");
+            var right = Path.Combine(_shots, "right sample.json");
+            File.WriteAllText(left, "{\"left\":1}");
+            File.WriteAllText(right, "{\"right\":1}");
+            arguments.Text = string.Join(" ", new[] { left, right }.Select(CliArguments.Quote));
+            run.PerformClick();
+            WaitFor(() => run.Enabled, 30_000);
+            Expect(log.Text.Contains("\"equal\": false") && log.Text.Contains("Exit code 2."),
+                "schema diff compares both files with quoted positional paths");
+
             list.SelectedItems.Clear();
             list.Items[1].Selected = true;
             Pump(1500);
             Capture(tools, "command-line-tools-export-resources");
             Close(tools);
+
+            void ChooseTool(string command)
+            {
+                list.SelectedItems.Clear();
+                list.Items.Cast<ListViewItem>().Single(item => ((ToolRunnerForm.Tool)item.Tag!).Command == command).Selected = true;
+                WaitFor(() => !help.Text.Contains("Loading help…"), 30_000);
+            }
         }
 
         using (var dump = new Il2CppDumpForm(game))
-            ShowAndClose(dump, "dump-managed-code", 800);
+        {
+            Show(dump, "dump-managed-code", 800);
+            Expect(Field<TextBox>(dump, "_metadata").Visible && Field<TextBox>(dump, "_unityVersion").Visible,
+                "the managed dump exposes the metadata file and Unity version");
+            Close(dump);
+        }
 
         var report = Path.Combine(_shots, "result.txt");
         File.WriteAllLines(report, Failures.Count == 0 ? new[] { "GUI smoke test passed." } : Failures);

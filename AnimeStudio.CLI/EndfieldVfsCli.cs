@@ -2065,6 +2065,8 @@ namespace AnimeStudio.CLI
                         "          Any selected audio or JsonLip block is conditionally ignored only when all declared chunks are missing.",
                         "      --hirc-only",
                         "          Skip media magic verification and emit numeric BNK/HIRC framing census",
+                        "      --named-hash-file <FILE>",
+                        "          Newline-delimited hexadecimal Wwise object hashes to follow during the audit.",
                         "  -h, --help",
                         "          Print help");
                     break;

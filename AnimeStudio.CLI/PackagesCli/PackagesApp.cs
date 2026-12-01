@@ -41,7 +41,10 @@ namespace AnimeStudio.CLI.Packages
             Console.CancelKeyPress += onCancel;
             try
             {
-                var app = new App(new Args(args[1..]), cts.Token);
+                var commandArgs = args[1..];
+                if (commandArgs.Length is 1 or 2 && commandArgs[^1] == "-h")
+                    commandArgs[^1] = "--help";
+                var app = new App(new Args(commandArgs), cts.Token);
                 exitCode = app.RunAsync().GetAwaiter().GetResult();
             }
             catch (UsageException ex)
@@ -110,8 +113,46 @@ namespace AnimeStudio.CLI.Packages
             Settings:  config [--root DIR] [--game DIR] [--protect DIR]   saved per user; nothing machine specific is built in
             Download options: --root DIR (default: config root, else %ENDFIELD_PACKAGES_ROOT%, else %LOCALAPPDATA%\EndfieldPackages)
                               --concurrency N (16)  --chunk-mb N (16)  --min-free-gb N (25)  --no-verify
+            Run a command with --help to show its options.
             While downloading: p = pause/resume, c or Ctrl+C = cancel (partial data is kept and resumed next time).
             """;
+
+        private static bool PrintCommandHelp(string command)
+        {
+            const string filter = "--search <TEXT>|--ext <EXTENSIONS>|--glob <PATTERNS>|--prefix <FOLDER>";
+            const string download = "--concurrency <N>|--chunk-mb <N>|--min-free-gb <N>|--no-verify";
+            const string select = "--source <SOURCE>|--state <STATE>|--unavailable";
+            var options = command switch
+            {
+                "channels" => "",
+                "latest" => "--channel <KEY>|--from <VERSION>|--raw",
+                "versions" => "--channel <KEY>|--refresh|--verify|--concurrency <N>|--sources <SOURCES>|--json",
+                "manifest" => $"--channel <KEY>|--version <VERSION>|--tree|--depth <N>|{filter}|--export <JSON>",
+                "diff" => $"--channel <KEY>|--from <VERSION>|--to <VERSION>|{filter}|--export <JSON>",
+                "patchinfo" => "--channel <KEY>|--from <VERSION>|--to <VERSION>|--export <JSON>",
+                "resources" => $"--channel <KEY>|--platform <PLATFORM>|--bundle <BUNDLES>|{filter}|--export <JSON>|--saved-index <JSON>|--as-vfs|--download|--dry-run|{download}",
+                "download" => $"--channel <KEY>|--version <VERSION>|--full|--from <VERSION>|--files|--animestudio|{filter}|--dry-run|{download}",
+                "install" => $"--game <DIR>|--channel <KEY>|--platform <PLATFORM>|--category <CATEGORIES>|--game-files|--hash|--export <JSON>|--download|--apply|--no-index-update|--dry-run|{download}",
+                "recheck" => "--sources <SOURCES>|--channel <KEY>|--platforms <PLATFORMS>|--historical-resources|--historical-categories <CATEGORIES>|--no-archive|--no-wayback|--news-lang <LANGUAGES>|--no-check|--hash-local|--restart|--concurrency <N>",
+                "catalog" or "catalogue" => $"{select}|{filter}|--tree|--depth <N>|--export <JSON>",
+                "get" => $"{select}|{filter}|--dry-run|{download}",
+                "config" => "--game <DIR>|--protect <DIR>",
+                _ => null,
+            };
+            if (options == null)
+                return false;
+
+            Console.WriteLine($"Usage: AnimeStudio.CLI.exe packages {command} [OPTIONS]\n\nOptions:");
+            foreach (var option in options.Split('|', StringSplitOptions.RemoveEmptyEntries))
+                Console.WriteLine("  " + option);
+            Console.WriteLine("  --root <DIR>\n  --help");
+            if (command == "download")
+                Console.WriteLine("\nChoose exactly one of --full, --from, --files and --animestudio.");
+            if (command == "resources")
+                Console.WriteLine("\nUse main or initial for --bundle and Windows, Android, iOS or PlayStation for --platform.");
+            Console.WriteLine("\nRun 'AnimeStudio.CLI packages help' for descriptions and defaults.");
+            return true;
+        }
 
         private readonly string? _rootOverride = a.Get("root");
         private string Root => _rootOverride ?? DownloadLayout.DefaultRoot;
@@ -119,6 +160,8 @@ namespace AnimeStudio.CLI.Packages
 
         public async Task<int> RunAsync()
         {
+            if (a.Flag("help") && PrintCommandHelp(a.Command.ToLowerInvariant()))
+                return 0;
             switch (a.Command.ToLowerInvariant())
             {
                 case "help":

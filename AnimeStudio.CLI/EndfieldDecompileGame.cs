@@ -45,6 +45,7 @@ namespace AnimeStudio.CLI
 
             Options:
               -o, --output <OUTPUT>    Output folder (required).
+                  --resume <OUTPUT>    Resume a saved task using the options from its output folder.
                   --steps <LIST>       Comma list of steps. Defaults to decoding; loose copies are opt-in.
                   --il2cpp-outputs <LIST>  Add C# and/or ISIL to the managed dump (cs,isil or all).
                   --metadata <FILE>    Metadata from the same game build, if supplied separately.
@@ -488,7 +489,7 @@ namespace AnimeStudio.CLI
                 RunStep("report", () =>
                 {
                     Complete("report");
-                    var report = BuildReport(output, catalog, state, steps, looseCopies.Select(file => file.Relative).ToArray(), out fullyDecoded);
+                    var report = BuildReport(output, catalog, state, steps, looseCopies.Select(file => file.Relative).ToArray(), EndfieldGameVersion.Detect(game), out fullyDecoded);
                     WriteAtomic(Path.Combine(output, "decompile-report.json"), JsonConvert.SerializeObject(report, Formatting.Indented));
                     Console.WriteLine($"[report] decompile-report.json written; {state.Failures.Count} current failures in failures.jsonl.");
                 }, mark: false);
@@ -498,7 +499,7 @@ namespace AnimeStudio.CLI
                 Console.WriteLine("[resources] starting");
                 try
                 {
-                    var exported = EndfieldResourceExport.Export(output, resourcesRepo!, resourcesPlatform, resourcesLabel, Console.Out);
+                    var exported = EndfieldResourceExport.Export(output, resourcesRepo!, resourcesPlatform, resourcesLabel ?? EndfieldGameVersion.Detect(game)?.Version, Console.Out);
                     if (exported.Failed > 0)
                         Console.Error.WriteLine($"[resources] {exported.Failed:N0} files have the failed status; see coverage/files in the repository.");
                 }
@@ -772,7 +773,7 @@ namespace AnimeStudio.CLI
 
         /// <summary>Per block and per asset type: how many files exist, were decoded, kept raw or failed.</summary>
         private static object BuildReport(string output, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, State state,
-            HashSet<string> selected, string[] looseFiles, out bool fullyDecoded)
+            HashSet<string> selected, string[] looseFiles, EndfieldGameVersion.Detected? gameVersion, out bool fullyDecoded)
         {
             var blocks = catalog.Select(e => new
             {
@@ -844,6 +845,8 @@ namespace AnimeStudio.CLI
             return new
             {
                 generatedUtc = DateTime.UtcNow.ToString("o"),
+                gameVersion = gameVersion?.Version,
+                gameVersionSource = gameVersion?.Source,
                 selectedSteps = Steps.Where(selected.Contains),
                 // The resources export runs after the report and is rebuilt every time, so it has no saved state.
                 selectionComplete = Steps.Where(step => step != "resources" && selected.Contains(step)).All(state.Done.ContainsKey) && !state.Failures.Any(f => selected.Contains(f.Step)),

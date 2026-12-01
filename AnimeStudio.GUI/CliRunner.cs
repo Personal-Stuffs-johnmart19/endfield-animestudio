@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -31,15 +32,9 @@ namespace AnimeStudio.GUI
         public bool Running => _process != null;
         public bool Cancelled => _cancelled;
 
-        /// <summary>Formats an argument list the way a shell would need it, for the log and for copying.</summary>
-        public static string CommandLine(IEnumerable<string> arguments)
-        {
-            var parts = new List<string> { "AnimeStudio.CLI" };
-            foreach (var argument in arguments)
-                parts.Add(argument.Length == 0 || argument.IndexOfAny(new[] { ' ', '\t', '"', '&', '|', '<', '>', '^' }) >= 0
-                    ? "\"" + argument.Replace("\"", "\\\"") + "\"" : argument);
-            return string.Join(" ", parts);
-        }
+        /// <summary>Formats the arguments using Windows command-line quoting.</summary>
+        public static string CommandLine(IEnumerable<string> arguments, string executable = "AnimeStudio.CLI.exe") =>
+            string.Join(" ", arguments.Prepend(executable).Select(CliArguments.Quote));
 
         /// <summary>Runs each argument list in turn; stops at the first non-zero exit other than 2 (finished with reported failures).</summary>
         public async Task<int> RunAsync(IReadOnlyList<IReadOnlyList<string>> runs)

@@ -244,8 +244,11 @@ namespace AnimeStudio.GUI.PackageBrowser
             tips.SetToolTip(_quickCrawlButton, "Crawl every source without HEAD-checking each item");
             tips.SetToolTip(_recheckButton, "Crawl every source and HEAD-check every item (size and MD5)");
             tips.SetToolTip(_clearCacheButton, "Clear cached manifests and install scans");
+            var commandLine = new Button { Text = "Command line…", AutoSize = true };
+            commandLine.Click += (_, _) => new ToolRunnerForm("packages").Show(this);
+            tips.SetToolTip(commandLine, "Every package command with all of its options (patch info, chunk size, free space, recheck sources, ...)");
             var toolbar = Bar(Caption("Download root"), _rootBox, browseRoot, Caption("Concurrency"), _concurrencyBox, _verifyMd5Check, _forceManifestRefresh,
-                _quickCrawlButton, _recheckButton, _clearCacheButton, _pauseButton, _cancel);
+                _quickCrawlButton, _recheckButton, _clearCacheButton, _pauseButton, _cancel, commandLine);
 
             // Catalogue
             var catalogue = new Panel { Dock = DockStyle.Fill };

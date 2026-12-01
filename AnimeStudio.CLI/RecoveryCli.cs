@@ -28,6 +28,11 @@ internal static class RecoveryCli
     {
         exitCode = 0;
         if (args.Length == 0 || !IsCommand(args[0])) return false;
+        if (args.Skip(1).Any(arg => arg is "-h" or "--help" or "-?"))
+        {
+            PrintHelp(args[0].ToLowerInvariant());
+            return true;
+        }
         try
         {
             exitCode = args[0].ToLowerInvariant() switch
@@ -58,6 +63,25 @@ internal static class RecoveryCli
         || value.Equals("dummydll-index", StringComparison.OrdinalIgnoreCase)
         || value.Equals("replay", StringComparison.OrdinalIgnoreCase)
         || value.Equals("schema-diff", StringComparison.OrdinalIgnoreCase);
+
+    private static void PrintHelp(string command)
+    {
+        var index = "  --index <OBJECT_INDEX>    Exported JSONL object index.";
+        string[] options = command switch
+        {
+            "inspect-object" => [index, "  --path-id <PATH_ID>        Signed object path ID.", "  --source <SOURCE>         Restrict to a source path.", "  --type <TYPE>             Restrict to a Unity type."],
+            "audit-refs" or "certify-index" => [index],
+            "replay" => [index, "  --requests <REQUESTS>     JSONL lookup requests."],
+            "dummydll-index" => ["  --input <DUMMY_DLLS>      Directory containing DummyDll assemblies.", "  --output <OUTPUT>         JSON index to write."],
+            "schema-diff" => ["  --left <LEFT_SCHEMA>      First JSON schema.", "  --right <RIGHT_SCHEMA>    Second JSON schema."],
+            "shader-recover" => ["  --input <SHADER>          SPIR-V binary.", "  --output <OUTPUT>         HLSL destination. Defaults to the input with a .hlsl extension."],
+            _ => [],
+        };
+        Console.WriteLine($"Usage: AnimeStudio.CLI.exe {command} [OPTIONS]\n\nOptions:");
+        foreach (var option in options)
+            Console.WriteLine(option);
+        Console.WriteLine("  -h, --help                Print help.");
+    }
 
     private static int ShaderRecover(string[] args)
     {
@@ -303,7 +327,7 @@ internal static class RecoveryCli
     private static int SchemaDiff(string[] args)
     {
         var left = JToken.Parse(File.ReadAllText(RequiredPath(args, "--left", 1)));
-        var right = JToken.Parse(File.ReadAllText(RequiredPath(args, "--right", 1)));
+        var right = JToken.Parse(File.ReadAllText(RequiredPath(args, "--right", 2)));
         var differences = new List<object>();
         CompareShape(left, right, "$", differences);
         Console.WriteLine(JsonConvert.SerializeObject(new

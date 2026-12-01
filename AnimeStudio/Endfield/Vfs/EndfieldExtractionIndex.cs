@@ -63,6 +63,11 @@ namespace AnimeStudio.Endfield
             var dump = ReadJson(Path.Combine(root, "il2cpp", "dump-manifest.json"));
             var label = (string?)export?["label"] ?? (string?)report?["gameVersion"];
             var labelSource = label != null ? "manifest" : null;
+            if (label == null && EndfieldGameVersion.Detect(root) is { } detected)
+            {
+                label = detected.Version;
+                labelSource = detected.Source;
+            }
             if (label == null && Regex.Match(Path.GetFileName(root), @"^\d+\.\d+\.\d+(?=$|[-_])") is { Success: true } match)
             {
                 label = match.Value;
