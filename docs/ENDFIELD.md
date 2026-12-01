@@ -107,6 +107,7 @@ The **Endfield** menu holds the same tools. Each asks for the game folder once p
 - **Code browser** lists assemblies, namespaces and types with field offsets, method RVAs and addresses, and the C# and ISIL of a dump made with those outputs. Search by type, member name or address.
 - MonoBehaviour previews name the script class and assembly and say whether the fields came from the bundle's type tree or the dump's dummy assemblies.
 - **Decompile game** opens the Windows extraction workflow. Choose an installation or extracted package, an output folder and the content to process. **C# declarations** and **ISIL method bodies** add the corresponding Cpp2IL outputs. Gameplay and lip-sync JSON includes its managed-code and VFS prerequisites. **Metadata file** accepts a separate, matching IL2CPP metadata file when the package does not contain usable metadata. **Stop** leaves the output available to resume. The progress bars show the overall workflow and current stage. The final counters report checksum-verified, decoded, raw, missing, unreadable and decryption-failure results. **Require full decoding** reports failure unless the default workflow completes with verified VFS checksums and no remaining raw VFS formats. Use **Browse game data (VFS)** to pick individual files. With a **Repository** folder and **Resources repository** checked, the same run also writes the text and data repository tree (see below); **Version** labels it.
+- **Open existing extraction** recognizes saved decompile output and generated resources repositories. Select an extraction, search the local output paths and preview an actual file. The version display distinguishes recorded VFS versions from version labels taken from folder names.
 - **Export videos with soundtrack** opens an extracted version's video list. Choose the videos, voice languages and container before exporting. The soundtrack uses the Timelines from the same version's bundle export.
 - **Export audio** reads an installation, extracted Windows package or VFS folder. Choose the audio blocks, voice languages and FLAC, WAV or original WEM. Voice from each selected language goes in its own folder.
 
@@ -121,6 +122,10 @@ The GUI and CLI use this same command. MD5 verification is enabled by default. T
 `--il2cpp-outputs cs,isil` adds C# declarations and ISIL listings. Cpp2IL reports methods it skips in the extraction log. For a package with a metadata placeholder, supply a matching file with `--metadata <FILE>`. A failed managed stage is reported separately and does not stop the selected VFS stage.
 
 The `index` stage writes `index/vfs-index.jsonl`, every logical file of every block with Persistent over StreamingAssets. Its summary counts verified files separately from listed files. A valid MD5 establishes that the extracted bytes match the VFS metadata. A decoder is still needed to interpret a raw file.
+
+```powershell
+& $cli inspect-extraction '<ResourcesRepository>' --find 'FacBoneTRS' --limit 10
+```
 
 ### Resources repository
 

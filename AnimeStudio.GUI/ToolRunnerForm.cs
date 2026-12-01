@@ -29,6 +29,8 @@ namespace AnimeStudio.GUI
                 "<DECOMPILE_OUTPUT> -o <OUTPUT> --languages english,japanese --container mkv"),
             new("audio", "Workflows", "Export audio", "Wwise packages decoded to FLAC or WAV per block and voice language.",
                 "-s <STREAMING_OR_PERSISTENT_ROOT> -o <OUTPUT> -l all -f flac -b all"),
+            new("inspect-extraction", "Workflows", "Inspect existing extraction", "Find saved game versions and search their local files.",
+                "<FOLDER> --find <TEXT> --limit 100"),
             new("packages", "Workflows", "Packages and downloads", "Launcher packages, manifests, diffs, resource CDN, catalogue recheck and downloads. Run with help for every command.",
                 "help"),
             new("il2cpp-dump", "Managed code", "Dump managed code (Cpp2IL)", "DummyDll, type map, MemoryPack schema, and optionally C# and ISIL method bodies.",

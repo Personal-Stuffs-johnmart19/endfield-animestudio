@@ -60,7 +60,7 @@ internal static class Program
             var entries = endfield?.DropDownItems.OfType<ToolStripMenuItem>().Select(i => i.Text).ToList() ?? new List<string?>();
             foreach (var expected in new[]
                      {
-                         "Packages and downloads...", "Browse game data (VFS)...", "Decompile game...", "Export resources repository...",
+                         "Packages and downloads...", "Browse game data (VFS)...", "Decompile game...", "Open existing extraction...", "Export resources repository...",
                          "Export videos with soundtrack...", "Export audio...", "Dump managed code (Cpp2IL)...", "Open managed dump...",
                          "Code browser", "Command-line tools...",
                      })
@@ -111,6 +111,22 @@ internal static class Program
                 }
             }
             Close(decompile);
+        }
+
+        if (Option(args, "--browse-test-extraction") is { } existing)
+        {
+            using var browser = new EndfieldExtractionBrowserForm(existing);
+            Show(browser, "existing-extraction", 600);
+            var sources = Field<ComboBox>(browser, "_sources");
+            var files = Field<ListBox>(browser, "_files");
+            WaitFor(() => sources.Items.Count > 0 && files.Items.Count > 0, 20_000);
+            Expect(sources.Items.Count > 0 && files.Items.Count > 0, "existing extraction is recognized and searchable");
+            if (files.Items.Count > 0)
+            {
+                files.SelectedIndex = 0;
+                Expect(Field<TextBox>(browser, "_preview").Text.Contains("bytes", StringComparison.Ordinal), "the selected extracted file is previewed");
+            }
+            Close(browser);
         }
 
         using (var audio = new AudioExportForm(game))

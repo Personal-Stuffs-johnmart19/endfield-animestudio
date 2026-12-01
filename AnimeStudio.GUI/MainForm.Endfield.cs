@@ -18,6 +18,7 @@ namespace AnimeStudio.GUI
             menu.DropDownItems.Add(new ToolStripMenuItem("Browse game data (VFS)...", null, (_, _) => BrowseEndfieldData()));
             menu.DropDownItems.Add(new ToolStripSeparator());
             menu.DropDownItems.Add(new ToolStripMenuItem("Decompile game...", null, (_, _) => ShowGameDecompile()));
+            menu.DropDownItems.Add(new ToolStripMenuItem("Open existing extraction...", null, (_, _) => ShowExistingExtraction()));
             menu.DropDownItems.Add(new ToolStripMenuItem("Export resources repository...", null, (_, _) => new ToolRunnerForm("export-resources").Show(this)));
             menu.DropDownItems.Add(new ToolStripMenuItem("Export videos with soundtrack...", null, (_, _) => new VideoExportForm(null).Show(this)));
             menu.DropDownItems.Add(new ToolStripMenuItem("Export audio...", null, (_, _) => new AudioExportForm(RememberedGameFolder()).Show(this)));
@@ -29,6 +30,17 @@ namespace AnimeStudio.GUI
             menu.DropDownItems.Add(new ToolStripMenuItem("Command-line tools...", null, (_, _) => new ToolRunnerForm().Show(this)));
             menuStrip1.Items.Insert(Math.Max(0, menuStrip1.Items.IndexOf(miscToolStripMenuItem)), menu);
             Il2CppSession.RestoreLast();
+        }
+
+        private void ShowExistingExtraction()
+        {
+            using var dialog = new FolderBrowserDialog
+            {
+                Description = "Choose an AnimeStudio extraction or resources repository",
+                UseDescriptionForTitle = true,
+            };
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+                new EndfieldExtractionBrowserForm(dialog.SelectedPath).Show(this);
         }
 
         /// <summary>Public launcher packages, manifests, resources, diffs and downloads; finished downloads open in the VFS browser.</summary>
