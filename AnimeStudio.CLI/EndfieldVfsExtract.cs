@@ -61,6 +61,7 @@ namespace AnimeStudio.CLI
             public int Raw;
             public int Failed;
             public int Missing;
+            public int DecodeFailures;
             public int Resumed;
             public string BlockError { get; set; }
             public ConcurrentDictionary<string, int> Formats { get; } = new(StringComparer.Ordinal);
@@ -254,7 +255,11 @@ namespace AnimeStudio.CLI
                                     break;
                             }
                             if (result.Error != null)
+                            {
+                                if (result.Status == FileStatus.Raw)
+                                    Interlocked.Increment(ref block.DecodeFailures);
                                 WriteJson(failures, writeLock, row);
+                            }
                             WriteJson(ledger, writeLock, row);
                         });
                 }
@@ -281,11 +286,14 @@ namespace AnimeStudio.CLI
             byte[] data;
             try
             {
+                if (decoder == "usm" && file.FileName.EndsWith(".usm", StringComparison.OrdinalIgnoreCase))
+                    return ExtractVideo(loader, chunkPath, chunk, file, blockOutput, options);
                 if (decoder == "raw" || file.Length > int.MaxValue)
                 {
                     var rawPath = EndfieldDumpProcessors.ResolveContainedPath(blockOutput, file.FileName);
                     var format = WriteRawStreaming(loader, chunkPath, chunk, file, rawPath, options.VerifyMd5);
-                    return new ExtractResult(FileStatus.Raw, format, new[] { rawPath }, null);
+                    var reason = decoder == "raw" ? null : $"{decoder}: file exceeds the decoder's input limit";
+                    return new ExtractResult(FileStatus.Raw, format, new[] { rawPath }, reason);
                 }
 
                 using var buffer = new MemoryStream((int)file.Length);
@@ -315,6 +323,26 @@ namespace AnimeStudio.CLI
                 {
                     return new ExtractResult(FileStatus.Failed, decoder, Array.Empty<string>(), $"{decoder}: {e.Message}; raw write: {writeError.Message}");
                 }
+            }
+        }
+
+        private static ExtractResult ExtractVideo(EndfieldVfsLoader loader, string chunkPath, EndfieldVfsChunkInfo chunk,
+            EndfieldVfsFileInfo file, string blockOutput, Options options)
+        {
+            var rawPath = EndfieldDumpProcessors.ResolveContainedPath(blockOutput, file.FileName);
+            var format = WriteRawStreaming(loader, chunkPath, chunk, file, rawPath, options.VerifyMd5);
+            try
+            {
+                var outputs = EndfieldUsmConverter.ConvertFile(rawPath, Path.ChangeExtension(rawPath, null)).ToList();
+                if (options.KeepContainers)
+                    outputs.Add(rawPath);
+                else
+                    File.Delete(rawPath);
+                return new ExtractResult(FileStatus.Decoded, "usm", outputs, null);
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                return new ExtractResult(FileStatus.Raw, format, new[] { rawPath }, $"usm: {e.Message}");
             }
         }
 
@@ -481,7 +509,7 @@ namespace AnimeStudio.CLI
                 var status = (string)row["status"];
                 if (key == null)
                     continue;
-                if ((status == "decoded" || status == "raw") && row["outputs"] is JArray outputs && outputs.Count > 0)
+                if ((status == "decoded" || status == "raw") && row["error"] == null && row["outputs"] is JArray outputs && outputs.Count > 0)
                     completed[key] = outputs.Select(o => Path.Combine(root, (string)o)).ToArray();
                 else
                     completed.Remove(key);
@@ -511,6 +539,7 @@ namespace AnimeStudio.CLI
                 ["decoded"] = block.Decoded,
                 ["raw"] = block.Raw,
                 ["failed"] = block.Failed,
+                ["decodeFailures"] = block.DecodeFailures,
                 ["missing"] = block.Missing,
                 ["resumed"] = block.Resumed,
                 ["blockError"] = block.BlockError,
@@ -528,6 +557,7 @@ namespace AnimeStudio.CLI
                 ["decoded"] = coverage.Sum(block => block.Decoded),
                 ["raw"] = coverage.Sum(block => block.Raw),
                 ["failed"] = coverage.Sum(block => block.Failed),
+                ["decodeFailures"] = coverage.Sum(block => block.DecodeFailures),
                 ["missing"] = coverage.Sum(block => block.Missing),
                 ["resumed"] = coverage.Sum(block => block.Resumed),
                 ["blocks"] = blocks,

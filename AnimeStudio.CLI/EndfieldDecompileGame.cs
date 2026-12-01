@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using AnimeStudio.Endfield;
 using AnimeStudio.Il2Cpp;
@@ -44,6 +46,8 @@ namespace AnimeStudio.CLI
 
         private sealed class State
         {
+            public string InputIdentity { get; set; } = "";
+            public List<Failure> Failures { get; set; } = new();
             public SortedDictionary<string, string> Done { get; set; } = new(StringComparer.Ordinal);
         }
 
@@ -86,145 +90,377 @@ namespace AnimeStudio.CLI
             if (output == null)
                 throw new ArgumentException("Give the output folder with -o.");
 
+            game = Path.GetFullPath(game);
+            output = Path.GetFullPath(output);
             var roots = FindVfsRoots(game) ?? throw new FileNotFoundException($"No Endfield_Data/Persistent/VFS or StreamingAssets/VFS under {game}.");
+            var loader = new EndfieldVfsLoader(roots.Primary, roots.Fallback);
+            var catalog = loader.DiscoverCatalog();
+            var bundleBlocks = catalog.Where(IsBundle).ToList();
+            Il2CppInputs? inputs = null;
+            try { inputs = Il2CppInputs.Locate(game); }
+            catch (FileNotFoundException) when (!steps.Contains("il2cpp")) { }
+            var identity = InputIdentity(game, roots, catalog, inputs, verify);
             Directory.CreateDirectory(output);
             var stateDir = Path.Combine(output, "_decompile");
             Directory.CreateDirectory(stateDir);
+            using var runLock = new FileStream(Path.Combine(stateDir, "run.lock"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
             var statePath = Path.Combine(stateDir, "state.json");
-            var state = File.Exists(statePath) ? JsonConvert.DeserializeObject<State>(File.ReadAllText(statePath)) ?? new State() : new State();
-            var failures = new List<Failure>();
+            var state = ReadState(statePath, output, identity);
             var failuresPath = Path.Combine(output, "failures.jsonl");
 
-            void Mark(string step)
+            void Save()
             {
-                state.Done[step] = DateTime.UtcNow.ToString("o");
-                File.WriteAllText(statePath, JsonConvert.SerializeObject(state, Formatting.Indented));
+                WriteAtomic(statePath, JsonConvert.SerializeObject(state, Formatting.Indented));
+                WriteAtomic(failuresPath, string.Join(Environment.NewLine, state.Failures.Select(f => JsonConvert.SerializeObject(f))) +
+                    (state.Failures.Count == 0 ? "" : Environment.NewLine));
             }
 
-            bool Should(string step)
+            bool Should(string step, bool outputExists = true)
             {
                 if (!steps.Contains(step))
                     return false;
-                if (state.Done.ContainsKey(step) && step != "assets" && step != "report")
+                if (state.Done.ContainsKey(step) && outputExists && step != "assets" && step != "report")
                 {
                     Console.WriteLine($"[{step}] already done; skipping.");
                     return false;
                 }
+                state.Done.Remove(step);
+                if (step != "assets")
+                    state.Failures.RemoveAll(f => f.Step == step);
                 Console.WriteLine($"[{step}] starting");
                 return true;
             }
 
-            var il2cppDir = Path.Combine(output, "il2cpp");
-            if (Should("il2cpp"))
+            void Complete(string step)
             {
-                ManagedDumper.Run(new ManagedDumpOptions(Il2CppInputs.Locate(game), il2cppDir), line => Console.WriteLine("[il2cpp] " + line));
-                Mark("il2cpp");
+                if (!state.Failures.Any(f => f.Step == step))
+                    state.Done[step] = DateTime.UtcNow.ToString("o");
+                Save();
             }
 
-            var loader = new EndfieldVfsLoader(roots.Primary, roots.Fallback);
-            var catalog = loader.DiscoverCatalog().Where(e => e.CanonicalInfo != null).ToList();
-            var bundleBlocks = catalog.Where(e => e.CanonicalInfo!.BlockType is EndfieldVfsBlockType.Bundle or EndfieldVfsBlockType.InitialBundle).ToList();
+            void Fail(string step, string item, string error)
+            {
+                state.Failures.RemoveAll(f => f.Step == step && f.Item == item);
+                state.Failures.Add(new Failure(step, item, error));
+                Console.Error.WriteLine($"[{step}] {item}: {error}");
+            }
+
+            // Persist the binding before writing outputs so an interrupted first step can resume.
+            Save();
+            var il2cppDir = Path.Combine(output, "il2cpp");
+            var schemaPath = Path.Combine(il2cppDir, "memorypack-schema.json");
+            if (Should("il2cpp", File.Exists(schemaPath) && File.Exists(Path.Combine(il2cppDir, "il2cpp-map.json")) &&
+                File.Exists(Path.Combine(il2cppDir, "dump-manifest.json")) && Directory.Exists(Path.Combine(il2cppDir, "DummyDll"))))
+                RunStep("il2cpp", () => ManagedDumper.Run(new ManagedDumpOptions(inputs!, il2cppDir), line => Console.WriteLine("[il2cpp] " + line)));
 
             var vfsDir = Path.Combine(output, "vfs");
-            if (Should("vfs"))
-            {
-                var options = new EndfieldVfsExtract.Options { Primary = roots.Primary, Fallback = roots.Fallback, Output = vfsDir, VerifyMd5 = verify };
-                foreach (var entry in catalog.Except(bundleBlocks))
-                    options.BlockHashes.Add(entry.HashDirectory);
-                var coverage = EndfieldVfsExtract.Extract(options, Console.Out);
-                foreach (var block in coverage.Where(b => b.Failed > 0))
-                    failures.Add(new Failure("vfs", block.BlockType, $"{block.Failed} files failed; see vfs/_extract/failures.jsonl"));
-                Mark("vfs");
-            }
+            // The extraction ledger verifies individual output paths on rerun.
+            if (Should("vfs", outputExists: false))
+                RunStep("vfs", () =>
+                {
+                    if (catalog.Count == 0)
+                    {
+                        Fail("vfs", "catalog", "No VFS blocks found.");
+                        return;
+                    }
+                    var options = new EndfieldVfsExtract.Options { Primary = roots.Primary, Fallback = roots.Fallback, Output = vfsDir, VerifyMd5 = verify };
+                    foreach (var entry in catalog.Where(e => !IsBundle(e)))
+                        options.BlockHashes.Add(entry.HashDirectory);
+                    if (options.BlockHashes.Count == 0)
+                        return;
+                    foreach (var block in EndfieldVfsExtract.Extract(options, Console.Out))
+                    {
+                        if (block.BlockError != null)
+                            Fail("vfs", block.HashDirectory, block.BlockError);
+                        else if (block.Failed + block.Missing + block.DecodeFailures > 0)
+                            Fail("vfs", block.HashDirectory, $"{block.Failed} failed, {block.Missing} missing, {block.DecodeFailures} kept raw after a decoder failure; see vfs/_extract.");
+                    }
+                });
 
             var decodedDir = Path.Combine(output, "json-decoded");
-            if (Should("memorypack"))
-            {
-                var schemaPath = Path.Combine(il2cppDir, "memorypack-schema.json");
-                var poolDir = MemoryPackStringPool.FindDirectory(Path.Combine(vfsDir, "JsonData", "Data", "Json"));
-                if (!File.Exists(schemaPath) || poolDir == null)
-                    throw new FileNotFoundException("The memorypack step needs il2cpp/memorypack-schema.json and vfs/JsonData/Data/Json/StringPool; run the il2cpp and vfs steps first.");
-                var decoder = new MemoryPackDataDecoder(new MemoryPackDecoder(MemoryPackSchema.Load(schemaPath), MemoryPackStringPool.Load(poolDir)));
-                foreach (var block in Directory.EnumerateDirectories(vfsDir).Select(Path.GetFileName).Where(b => b == "JsonData" || b!.StartsWith("JsonLip", StringComparison.Ordinal)))
+            var binaryBlocks = catalog.Where(e => e.CanonicalInfo is { } info && info.Chunks.Count > 0 &&
+                    (info.BlockType == EndfieldVfsBlockType.JsonData || info.BlockType.ToString().StartsWith("JsonLip", StringComparison.Ordinal)))
+                .Select(e => e.CanonicalInfo!.BlockType.ToString()).Distinct(StringComparer.Ordinal).ToArray();
+            if (Should("memorypack", !state.Failures.Any(f => f.Step is "il2cpp" or "vfs") &&
+                binaryBlocks.All(b => MemoryPackComplete(Path.Combine(decodedDir, b)))))
+                RunStep("memorypack", () =>
                 {
-                    var json = Path.Combine(vfsDir, block!, "Data", "Json");
-                    if (!Directory.Exists(json))
-                        continue;
-                    var summary = decoder.DecodeTree(json, Path.Combine(decodedDir, block!), line => Console.WriteLine($"[memorypack] {block}/{line}"));
-                    if (summary.Failed > 0)
-                        failures.Add(new Failure("memorypack", block!, $"{summary.Failed} files did not decode exactly; see json-decoded/{block}/decode-results.jsonl"));
-                }
-                Mark("memorypack");
-            }
+                    if (state.Failures.Any(f => f.Step is "il2cpp" or "vfs"))
+                    {
+                        Fail("memorypack", "prerequisites", "Resolve the failed managed dump or VFS extraction first.");
+                        return;
+                    }
+                    if (binaryBlocks.Length == 0)
+                        return;
+                    var poolDir = MemoryPackStringPool.FindDirectory(Path.Combine(vfsDir, "JsonData", "Data", "Json"));
+                    if (!File.Exists(schemaPath) || poolDir == null)
+                    {
+                        Fail("memorypack", "prerequisites", "Run the il2cpp and vfs steps to produce the schema and StringPool first.");
+                        return;
+                    }
+                    var decoder = new MemoryPackDataDecoder(new MemoryPackDecoder(MemoryPackSchema.Load(schemaPath), MemoryPackStringPool.Load(poolDir)));
+                    foreach (var block in binaryBlocks)
+                    {
+                        var json = Path.Combine(vfsDir, block, "Data", "Json");
+                        if (!Directory.Exists(json))
+                        {
+                            Fail("memorypack", block, "Extracted input directory is missing.");
+                            continue;
+                        }
+                        var summary = decoder.DecodeTree(json, Path.Combine(decodedDir, block), line => Console.WriteLine($"[memorypack] {block}/{line}"));
+                        if (summary.Failed > 0)
+                            Fail("memorypack", block, $"{summary.Failed} files did not decode exactly; see json-decoded/{block}/decode-results.jsonl");
+                    }
+                });
 
             var mapsDir = Path.Combine(output, "cabmaps");
-            var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate the CLI executable for child exports.");
-            if (Should("cabmaps"))
-            {
-                Directory.CreateDirectory(mapsDir);
-                foreach (var (name, dir) in CabMapRoots(roots, bundleBlocks))
+            var mapSources = CabMapRoots(roots, bundleBlocks).OrderBy(m => m.Name, StringComparer.Ordinal).ToList();
+            var mapPaths = mapSources.Select(m => Path.Combine(mapsDir, m.Name + ".bin")).ToList();
+            if (Should("cabmaps", mapPaths.All(File.Exists)))
+                RunStep("cabmaps", () =>
                 {
-                    var exit = RunChild(exe, new[] { dir, Path.Combine(stateDir, "cabmap-scratch"), "--game", "ArknightsEndfield", "--map_op", "CABMap", "--map_name", name, "--cab_map_dir", mapsDir, "--silent" }, $"[cabmaps] {name}");
-                    if (exit != 0)
-                        failures.Add(new Failure("cabmaps", name, $"exit code {exit}"));
-                }
-                Mark("cabmaps");
-            }
+                    Directory.CreateDirectory(mapsDir);
+                    foreach (var (name, dir) in mapSources)
+                    {
+                        var target = Path.Combine(mapsDir, name + ".bin");
+                        File.Delete(target);
+                        var exit = RunChild(new[] { dir, Path.Combine(stateDir, "cabmap-scratch"), "--game", "ArknightsEndfield", "--map_op", "CABMap", "--map_name", name, "--cab_map_dir", mapsDir,
+                            "--strict_export", "--silent" }, $"[cabmaps] {name}");
+                        if (exit != 0 || !File.Exists(target))
+                            Fail("cabmaps", name, $"No complete CAB map was produced (exit code {exit}).");
+                    }
+                });
 
             var assetsDir = Path.Combine(output, "assets");
             if (Should("assets"))
-            {
-                var maps = Directory.Exists(mapsDir) ? Directory.EnumerateFiles(mapsDir, "*.bin").OrderBy(p => p, StringComparer.Ordinal).ToList() : new List<string>();
-                var mainMap = maps.FirstOrDefault(m => Path.GetFileNameWithoutExtension(m) == "endfield-bundle");
-                var chunks = bundleBlocks.SelectMany(e => e.CanonicalInfo!.Chunks.Select(c => (Entry: e, Chunk: c))).ToList();
-                var exported = 0;
-                var done = 0;
-                foreach (var (entry, chunk) in chunks)
+                RunStep("assets", () =>
                 {
-                    var target = Path.Combine(assetsDir, entry.CanonicalInfo!.BlockType.ToString(), Path.GetFileNameWithoutExtension(chunk.FileName));
-                    var marker = Path.Combine(target, ".done");
-                    if (File.Exists(marker))
+                    if (state.Failures.Any(f => f.Step == "cabmaps"))
                     {
-                        done++;
-                        continue;
+                        Fail("assets", "prerequisites", "Resolve CAB map errors before exporting bundles.");
+                        return;
                     }
-                    if (maxChunks != null && exported >= maxChunks)
-                        break;
-                    var chunkPath = loader.ResolveChunkPath(entry, chunk);
-                    var childArgs = new List<string> { chunkPath, target, "--game", "ArknightsEndfield", "--export_type", "Convert", "--silent" };
-                    if (mainMap != null)
+                    state.Failures.RemoveAll(f => f.Step == "assets" && f.Item is "step" or "prerequisites");
+                    var maps = mapPaths.Where(File.Exists).ToList();
+                    var chunks = bundleBlocks.SelectMany(e => e.CanonicalInfo!.Chunks.Select(c => (Entry: e, Chunk: c))).ToList();
+                    var attempts = 0;
+                    var done = 0;
+                    foreach (var (entry, chunk) in chunks)
                     {
-                        childArgs.AddRange(new[] { "--map_op", "CABMap,Load", "--map_name", "endfield-bundle", "--cab_map_dir", mapsDir });
-                        var fallbacks = maps.Where(m => m != mainMap).ToList();
-                        if (fallbacks.Count > 0)
+                        var key = entry.HashDirectory + "/" + chunk.FileName;
+                        var target = ChunkTarget(assetsDir, entry, chunk);
+                        if (ChunkComplete(target))
                         {
-                            childArgs.Add("--fallback_cab_map");
-                            childArgs.AddRange(fallbacks);
+                            state.Failures.RemoveAll(f => f.Step == "assets" && f.Item == key);
+                            done++;
+                            continue;
+                        }
+                        if (maxChunks.HasValue && attempts >= maxChunks.Value)
+                            continue;
+                        attempts++;
+                        var staging = Path.Combine(stateDir, "chunk-staging");
+                        try
+                        {
+                            var chunkPath = loader.ResolveChunkPath(entry, chunk);
+                            if (new FileInfo(chunkPath).Length != chunk.Length)
+                                throw new InvalidDataException($"Chunk length differs from metadata: {chunkPath}");
+                            if (verify)
+                                loader.VerifyChunkContentMd5AtPath(chunkPath, chunk);
+                            DeleteChunkStaging(stateDir, staging);
+                            Directory.CreateDirectory(staging);
+                            var childArgs = new List<string> { chunkPath, staging, "--game", "ArknightsEndfield", "--export_type", "Convert", "--strict_export", "--silent" };
+                            if (maps.Count > 0)
+                            {
+                                childArgs.AddRange(new[] { "--map_op", "CABMap,Load", "--map_name", Path.GetFileNameWithoutExtension(maps[0]), "--cab_map_dir", mapsDir });
+                                if (maps.Count > 1)
+                                {
+                                    childArgs.Add("--fallback_cab_map");
+                                    childArgs.AddRange(maps.Skip(1));
+                                }
+                            }
+                            var exit = RunChild(childArgs, $"[assets] {entry.CanonicalInfo!.BlockType} {chunk.FileName} ({done + 1}/{chunks.Count})");
+                            if (exit != 0)
+                            {
+                                Fail("assets", key, $"Bundle export exited with code {exit}.");
+                                Save();
+                                continue;
+                            }
+                            var files = Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories)
+                                .Select(f => Path.GetRelativePath(staging, f)).ToArray();
+                            File.WriteAllText(Path.Combine(staging, ".done"), JsonConvert.SerializeObject(files));
+                            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                            if (Directory.Exists(target))
+                            {
+                                // Keep the previous, incomplete afterimage until the clean replacement is ready.
+                                var retired = Path.Combine(stateDir, "chunk-retired");
+                                DeleteChunkStaging(stateDir, retired);
+                                Directory.Move(target, retired);
+                            }
+                            Directory.Move(staging, target);
+                            state.Failures.RemoveAll(f => f.Step == "assets" && f.Item == key);
+                            Save();
+                            done++;
+                        }
+                        catch (Exception e) when (IsStepFailure(e))
+                        {
+                            Fail("assets", key, e.Message);
+                            Save();
+                        }
+                        finally
+                        {
+                            DeleteChunkStaging(stateDir, staging);
+                            DeleteChunkStaging(stateDir, Path.Combine(stateDir, "chunk-retired"));
                         }
                     }
-                    var exit = RunChild(exe, childArgs, $"[assets] {entry.CanonicalInfo.BlockType} {chunk.FileName} ({done + exported + 1}/{chunks.Count})");
-                    exported++;
-                    if (exit == 0)
-                        File.WriteAllText(marker, DateTime.UtcNow.ToString("o"));
+                    if (done < chunks.Count)
+                    {
+                        Console.WriteLine($"[assets] {done} of {chunks.Count} chunks exported; re-run to resume.");
+                        Save();
+                    }
                     else
-                        failures.Add(new Failure("assets", chunk.FileName, $"exit code {exit}"));
-                }
-                if (done + exported >= chunks.Count && failures.All(f => f.Step != "assets"))
-                    Mark("assets");
-                Console.WriteLine($"[assets] {done + exported} of {chunks.Count} chunks exported so far.");
-            }
-
-            if (failures.Count > 0)
-                File.AppendAllLines(failuresPath, failures.Select(f => JsonConvert.SerializeObject(f)));
+                        Complete("assets");
+                }, mark: false);
 
             if (Should("report"))
+                RunStep("report", () =>
+                {
+                    Complete("report");
+                    var report = BuildReport(output, catalog, state);
+                    WriteAtomic(Path.Combine(output, "decompile-report.json"), JsonConvert.SerializeObject(report, Formatting.Indented));
+                    Console.WriteLine($"[report] decompile-report.json written; {state.Failures.Count} current failures in failures.jsonl.");
+                }, mark: false);
+            return state.Failures.Count > 0 ? 2 : 0;
+
+            void RunStep(string step, Action run, bool mark = true)
             {
-                var report = BuildReport(output, catalog, state);
-                File.WriteAllText(Path.Combine(output, "decompile-report.json"), JsonConvert.SerializeObject(report, Formatting.Indented));
-                Console.WriteLine($"[report] decompile-report.json written; {CountLines(failuresPath)} failures recorded in failures.jsonl.");
-                Mark("report");
+                try
+                {
+                    run();
+                    if (mark)
+                        Complete(step);
+                }
+                catch (Exception e) when (IsStepFailure(e))
+                {
+                    state.Done.Remove(step);
+                    Fail(step, "step", e.Message);
+                    Save();
+                }
             }
-            return failures.Count > 0 ? 2 : 0;
+        }
+
+        private static bool IsStepFailure(Exception e) => e is IOException or UnauthorizedAccessException or JsonException or
+            InvalidDataException or InvalidOperationException or EndfieldVfsException or
+            Cpp2IL.Core.Exceptions.LibCpp2ILInitializationException or System.ComponentModel.Win32Exception;
+
+        private static bool IsBundle(EndfieldVfsCatalogEntry entry) =>
+            entry.CanonicalInfo?.BlockType is EndfieldVfsBlockType.Bundle or EndfieldVfsBlockType.InitialBundle;
+
+        private static State ReadState(string path, string output, string identity)
+        {
+            if (File.Exists(path))
+            {
+                var state = JsonConvert.DeserializeObject<State>(File.ReadAllText(path));
+                if (state != null && string.Equals(state.InputIdentity, identity, StringComparison.Ordinal))
+                    return state;
+            }
+            else if (!new[] { "il2cpp", "vfs", "json-decoded", "cabmaps", "assets", "decompile-report.json", "failures.jsonl" }
+                .Any(name => File.Exists(Path.Combine(output, name)) || Directory.Exists(Path.Combine(output, name))))
+                return new State { InputIdentity = identity };
+
+            throw new InvalidDataException("This output contains a legacy or different decompile run (game, VFS metadata, tool build, or MD5 policy changed). Choose a fresh output folder.");
+        }
+
+        private static string InputIdentity(string game, (string Primary, string? Fallback) roots, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, Il2CppInputs? inputs, bool verify)
+        {
+            var rows = new List<string?> { "endfield-decompile-v2", game, roots.Primary, roots.Fallback, verify.ToString() };
+            foreach (var assembly in new[] { typeof(EndfieldDecompileGame).Assembly, typeof(EndfieldVfsLoader).Assembly,
+                         typeof(ManagedDumper).Assembly, typeof(Cpp2IL.Core.Exceptions.LibCpp2ILInitializationException).Assembly })
+                rows.Add(assembly.ManifestModule.ModuleVersionId.ToString());
+            void AddFile(string? path)
+            {
+                rows.Add(path);
+                if (path == null || !File.Exists(path))
+                {
+                    rows.Add(null);
+                    return;
+                }
+                using var file = File.OpenRead(path);
+                rows.Add(Convert.ToHexString(SHA256.HashData(file)));
+            }
+            AddFile(inputs?.BinaryPath);
+            AddFile(inputs?.MetadataPath);
+            AddFile(inputs?.GameDataPath is { } data ? Path.Combine(data, "globalgamemanagers") : null);
+            AddFile(inputs?.UnityPlayerPath);
+            foreach (var entry in catalog.OrderBy(e => e.HashDirectory, StringComparer.OrdinalIgnoreCase))
+            {
+                rows.Add(entry.HashDirectory);
+                AddFile(entry.PrimaryMetadataPath);
+                AddFile(entry.FallbackMetadataPath);
+            }
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(rows))));
+        }
+
+        private static string ChunkTarget(string assets, EndfieldVfsCatalogEntry entry, EndfieldVfsChunkInfo chunk) =>
+            Path.Combine(assets, entry.CanonicalInfo!.BlockType.ToString(), entry.HashDirectory, Path.GetFileNameWithoutExtension(chunk.FileName));
+
+        private static bool ChunkComplete(string path)
+        {
+            var marker = Path.Combine(path, ".done");
+            if (!File.Exists(marker))
+                return false;
+            try
+            {
+                var files = JsonConvert.DeserializeObject<string[]>(File.ReadAllText(marker));
+                return files != null && files.All(f => File.Exists(EndfieldDumpProcessors.ResolveContainedPath(path, f)));
+            }
+            catch (Exception e) when (IsStepFailure(e) || e is ArgumentException)
+            {
+                return false;
+            }
+        }
+
+        private static bool MemoryPackComplete(string path)
+        {
+            var summary = Path.Combine(path, "decode-summary.json");
+            var results = Path.Combine(path, "decode-results.jsonl");
+            if (!File.Exists(summary) || !File.Exists(results))
+                return false;
+            try
+            {
+                var counts = JsonConvert.DeserializeObject<MemoryPackTreeSummary>(File.ReadAllText(summary));
+                if (counts == null || counts.Failed > 0)
+                    return false;
+                var seen = 0;
+                foreach (var line in File.ReadLines(results))
+                {
+                    var file = JsonConvert.DeserializeObject<MemoryPackFileResult>(line);
+                    if (file == null || !file.Exact)
+                        return false;
+                    var relative = file.Path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? file.Path : file.Path + ".json";
+                    if (!File.Exists(EndfieldDumpProcessors.ResolveContainedPath(path, relative)))
+                        return false;
+                    seen++;
+                }
+                return seen == counts.Decoded;
+            }
+            catch (Exception e) when (IsStepFailure(e) || e is ArgumentException)
+            {
+                return false;
+            }
+        }
+
+        private static void DeleteChunkStaging(string stateDir, string path)
+        {
+            var safe = EndfieldDumpProcessors.ResolveContainedPath(stateDir, Path.GetFileName(path), rejectReparsePoints: true);
+            if (Directory.Exists(safe))
+                Directory.Delete(safe, recursive: true);
+        }
+
+        private static void WriteAtomic(string path, string contents)
+        {
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, contents);
+            File.Move(temp, path, overwrite: true);
         }
 
         private static (string Primary, string? Fallback)? FindVfsRoots(string folder)
@@ -255,10 +491,13 @@ namespace AnimeStudio.CLI
             }
         }
 
-        private static int RunChild(string exe, IEnumerable<string> args, string label)
+        private static int RunChild(IEnumerable<string> args, string label)
         {
             Console.WriteLine(label);
-            var info = new ProcessStartInfo(exe) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate the CLI executable for child exports.");
+            var info = new ProcessStartInfo(exe) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+            if (string.Equals(Path.GetFileNameWithoutExtension(exe), "dotnet", StringComparison.OrdinalIgnoreCase))
+                info.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
             foreach (var a in args)
                 info.ArgumentList.Add(a);
             using var process = Process.Start(info) ?? throw new InvalidOperationException($"Could not start {exe}.");
@@ -270,17 +509,17 @@ namespace AnimeStudio.CLI
             return process.ExitCode;
         }
 
-        private static int CountLines(string path) => File.Exists(path) ? File.ReadLines(path).Count() : 0;
-
         /// <summary>Per block and per asset type: how many files exist, were decoded, kept raw or failed.</summary>
         internal static object BuildReport(string output, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, object state)
         {
             var blocks = catalog.Select(e => new
             {
-                block = e.CanonicalInfo!.BlockType.ToString(),
+                block = e.CanonicalInfo?.BlockType.ToString() ?? "Unreadable",
                 hashDirectory = e.HashDirectory,
-                files = e.CanonicalInfo.Chunks.Sum(c => c.Files.Count),
-                chunks = e.CanonicalInfo.Chunks.Count,
+                files = e.CanonicalInfo?.Chunks.Sum(c => c.Files.Count),
+                chunks = e.CanonicalInfo?.Chunks.Count,
+                primaryError = e.PrimaryError,
+                fallbackError = e.FallbackError,
             }).ToList();
 
             object? vfs = null;
@@ -306,10 +545,12 @@ namespace AnimeStudio.CLI
             var chunksDone = 0;
             if (Directory.Exists(assets))
             {
-                foreach (var chunkDir in Directory.EnumerateDirectories(assets).SelectMany(Directory.EnumerateDirectories))
+                foreach (var (entry, chunk) in catalog.Where(IsBundle).SelectMany(e => e.CanonicalInfo!.Chunks.Select(c => (e, c))))
                 {
-                    if (File.Exists(Path.Combine(chunkDir, ".done")))
-                        chunksDone++;
+                    var chunkDir = ChunkTarget(assets, entry, chunk);
+                    if (!ChunkComplete(chunkDir))
+                        continue;
+                    chunksDone++;
                     foreach (var typeDir in Directory.EnumerateDirectories(chunkDir))
                     {
                         var name = Path.GetFileName(typeDir);
@@ -331,7 +572,7 @@ namespace AnimeStudio.CLI
                 blocks,
                 vfs,
                 memoryPack,
-                assets = new { chunksExported = chunksDone, chunksTotal = catalog.Where(e => e.CanonicalInfo!.BlockType is EndfieldVfsBlockType.Bundle or EndfieldVfsBlockType.InitialBundle).Sum(e => e.CanonicalInfo!.Chunks.Count), filesByType = assetTypes },
+                assets = new { chunksExported = chunksDone, chunksTotal = catalog.Where(IsBundle).Sum(e => e.CanonicalInfo!.Chunks.Count), filesByType = assetTypes },
             };
         }
 

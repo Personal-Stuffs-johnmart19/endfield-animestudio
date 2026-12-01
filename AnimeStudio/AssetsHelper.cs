@@ -216,7 +216,7 @@ namespace AnimeStudio
         }
 
         public static void BuildCABMap(string[] files, string mapName, string baseFolder, Game game,
-            IEnumerable<AssetsManager.AssetFilterDataItem> filterData = null)
+            IEnumerable<AssetsManager.AssetFilterDataItem> filterData = null, bool strict = false)
         {
             Logger.Info("Building CABMap...");
             try
@@ -228,7 +228,9 @@ namespace AnimeStudio
                 BaseFolder = baseFolder;
                 assetsManager.Game = game;
                 assetsManager.SetFilterData(filterData);
-                ForEachLoadedBundle(files, file => BuildCABMap(file, ref collision));
+                if (strict)
+                    files = files.Where(f => Path.GetExtension(f).Equals(".chk", StringComparison.OrdinalIgnoreCase)).ToArray();
+                ForEachLoadedBundle(files, file => BuildCABMap(file, ref collision), strict);
 
                 DumpCABMap(mapName);
 
@@ -236,6 +238,8 @@ namespace AnimeStudio
             }
             catch (Exception e)
             {
+                if (strict)
+                    throw;
                 Logger.Warning($"CABMap was not build, {e}");
             }
             finally
@@ -249,8 +253,10 @@ namespace AnimeStudio
         /// loaded. For multi-bundle blocks (HSR ENCR .block) this fires once per inner bundle
         /// so callers can flush map entries and release streams before the next bundle loads.
         /// </summary>
-        private static void ForEachLoadedBundle(string[] files, Action<string> process)
+        private static void ForEachLoadedBundle(string[] files, Action<string> process, bool strict = false)
         {
+            if (files.Length == 0)
+                throw new InvalidDataException("No files found to build a CAB map.");
             var path = Path.GetDirectoryName(Path.GetFullPath(files[0]));
             // Merge splits once for the whole batch — not once per file inside AssetsManager.LoadFiles.
             ImportHelper.MergeSplitAssets(path);
@@ -306,6 +312,9 @@ namespace AnimeStudio
                     process(file);
                     processedViaCallback = true;
                 }
+
+                if (strict && !processedViaCallback && assetsManager.ResourceFileCount == 0)
+                    throw new InvalidDataException($"No bundles or resources loaded from {Path.GetFileName(file)}.");
 
                 var msg = processedViaCallback
                     ? $"Processed {Path.GetFileName(file)}"

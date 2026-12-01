@@ -113,7 +113,9 @@ The **Endfield** menu holds the same tools. Each asks for the game folder once p
 & $cli decompile-game '<GameDir>' -o (Join-Path $work 'decompiled')
 ```
 
-It runs `il2cpp-dump`, `vfs-extract` of every block except the bundle blocks, `memorypack-decode` of JsonData and the JsonLip blocks, CAB maps for Bundle, InitBundle and the Persistent overlay, and a Convert export of every bundle chunk into `assets/<block>/<chunk>/`. `decompile-report.json` gives per-block and per-asset-type coverage, and `failures.jsonl` lists what failed. Every step and chunk records its completion under `_decompile/`, so running the command again resumes. `--steps` runs a subset and `--max-chunks N` limits the bundle export of one run. The complete job takes many hours and more free disk than the install itself (70 GB for 1.7.2). See [ENDFIELD-AUDIT.md](ENDFIELD-AUDIT.md) for what each kind of file becomes.
+The command runs `il2cpp-dump`, extracts non-bundle VFS files, decodes JsonData and JsonLip, builds CAB maps, and exports bundle chunks to `assets/<block>/<block-hash>/<chunk>/`. `decompile-report.json` shows coverage. `failures.jsonl` lists unresolved failures, which cause exit code 2 and can be retried by rerunning the same command.
+
+Resume state in `_decompile/` is tied to the game binaries, VFS metadata, tool build and MD5 policy. Use a fresh output directory for a legacy run or when any of these inputs changes. `--steps` selects stages and `--max-chunks N` limits the number of bundle chunks attempted per run. A full export takes many hours and more free disk than the install itself (70 GB for 1.7.2). [Endfield coverage audit](ENDFIELD-AUDIT.md)
 
 ### Exporting one chunk at a time
 

@@ -24,6 +24,13 @@ static class Program
 
     private static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "decompile-resume")
+        {
+            TestEndfieldFullDecompileResume();
+            TestEndfieldUsmStreamingExport();
+            Console.WriteLine("Full decompile resume and streaming video fixtures passed.");
+            return 0;
+        }
         if (args.Length == 1 && args[0] == "document-store")
         {
             DocumentStoreTests.Run();
@@ -88,6 +95,8 @@ static class Program
         TestEndfieldVfsExtractDecoderTable();
         TestFfmpegResolution();
         TestEndfieldVfsExtractCoverageAndResume();
+        TestEndfieldFullDecompileResume();
+        TestEndfieldUsmStreamingExport();
         TestEndfieldJsonLipBlocks();
         TestEndfieldAudioAuditConditionalMissing();
         StreamExtensionsTests.Run();
@@ -582,7 +591,7 @@ static class Program
             BuildUsmBlock("CRID", 0, payloadLength: 0),
             BuildUsmBlock("@SFV", 0, payloadLength: 16));
         var inspection = EndfieldUsmConverter.Inspect(valid);
-        AssertEqual(valid.Length, inspection.ByteLength, "USM inspected byte length");
+        AssertEqual((long)valid.Length, inspection.ByteLength, "USM inspected byte length");
         AssertEqual(2, inspection.BlockCount, "USM inspected block count");
         AssertEqual(1, inspection.BlockCounts["@SFV"], "USM video block count");
         AssertEqual((byte)0, inspection.VideoStreamIds[0], "USM video stream identity");
@@ -1364,6 +1373,70 @@ static class Program
         {
             if (Directory.Exists(root))
                 Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static void TestEndfieldFullDecompileResume()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"animestudio-full-decompile-{Guid.NewGuid():N}");
+        var install = Path.Combine(root, "game");
+        var streaming = Path.Combine(install, "Endfield_Data", "StreamingAssets");
+        var output = Path.Combine(root, "out");
+        var args = new[] { "decompile-game", install, "-o", output, "--steps", "vfs,report" };
+        try
+        {
+            byte[] content = [1, 2, 3];
+            var hash = EndfieldVfsHash.VfsBlockHash("Terrain", EndfieldVfsKeys.UnityHashSecret);
+            WriteAuditBlock(streaming, EndfieldVfsBlockType.Terrain, "Data/terrain.bin", content, writeChunk: false);
+            AssertEqual(2, EndfieldDecompileGame.Run(args), "missing payload prevents a successful run");
+            AssertEqual(2, EndfieldDecompileGame.Run(args), "missing payload still fails after resume");
+            File.WriteAllBytes(Path.Combine(streaming, "VFS", hash, new string('0', 32) + ".chk"), content);
+            AssertEqual(0, EndfieldDecompileGame.Run(args), "same metadata resumes when its payload arrives");
+            AssertEqual("", File.ReadAllText(Path.Combine(output, "failures.jsonl")), "resolved failures clear");
+            var file = Path.Combine(output, "vfs", "Terrain", "Data", "terrain.bin");
+            File.Delete(file);
+            AssertEqual(0, EndfieldDecompileGame.Run(args), "deleted extraction output can be restored");
+            AssertBytesEqual(content, File.ReadAllBytes(file), "restored output bytes");
+
+            WriteAuditBlock(streaming, EndfieldVfsBlockType.Terrain, "Data/terrain.bin", [4, 5, 6]);
+            AssertThrowsWithMessage<InvalidDataException>(() => EndfieldDecompileGame.Run(args),
+                "different decompile run", "changed metadata cannot mix builds in one output");
+            AssertBytesEqual(content, File.ReadAllBytes(file), "identity refusal preserves existing output");
+
+            Directory.CreateDirectory(Path.Combine(streaming, "VFS", "DEADBEEF"));
+            var unreadable = Path.Combine(root, "unreadable");
+            AssertEqual(2, EndfieldDecompileGame.Run(["decompile-game", install, "-o", unreadable, "--steps", "vfs,report"]),
+                "unreadable block prevents a successful run");
+            if (!File.ReadAllText(Path.Combine(unreadable, "decompile-report.json")).Contains("DEADBEEF", StringComparison.Ordinal))
+                throw new InvalidOperationException("Unreadable block disappeared from the report.");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static void TestEndfieldUsmStreamingExport()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"animestudio-usm-stream-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var video = BuildUsmBlock("@SFV", 0, 16);
+            "DKIF"u8.CopyTo(video.AsSpan(32));
+            var data = BuildSyntheticUsm(BuildUsmBlock("CRID", 0, 0), video);
+            using var stream = new MemoryStream(data);
+            var result = EndfieldUsmConverter.ConvertFile(stream, Path.Combine(root, "result"), useConverters: false);
+            AssertEqual(Path.Combine(root, "result.ivf"), result.Single(), "stream fallback detects the video format");
+            AssertBytesEqual(video[32..], File.ReadAllBytes(result[0]), "stream fallback writes the complete payload");
+            AssertThrows<EndfieldVfsException>(() => EndfieldDumpProcessors.ResolveContainedPath(root,
+                Path.Combine("..", Path.GetFileName(root) + "-sibling", "out.mp4"), rejectReparsePoints: true),
+                "sibling directory prefix does not pass export containment");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
         }
     }
 

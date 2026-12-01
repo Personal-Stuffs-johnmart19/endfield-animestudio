@@ -1,4 +1,6 @@
 using System;
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -92,37 +94,49 @@ namespace AnimeStudio.Endfield
                 throw new EndfieldVfsException("invalid USM data: input is null");
             }
 
+            using var input = new MemoryStream(data, writable: false);
+            return Inspect(input);
+        }
+
+        private static UsmInspection Inspect(Stream input, Stream video = null, Stream audio = null)
+        {
             var offset = 0L;
+            var length = input.Length;
+            Span<byte> header = stackalloc byte[8];
+            Span<byte> body = stackalloc byte[24];
+            using var buffer = (video != null || audio != null) ? MemoryPool<byte>.Shared.Rent(64 * 1024) : null;
             var blockCounts = new Dictionary<string, int>(StringComparer.Ordinal);
             var videoStreamIds = new HashSet<byte>();
             var audioStreamIds = new HashSet<byte>();
             var blockOrdinal = 0;
-            while (offset < data.Length)
+            while (offset < length)
             {
-                if (data.Length - offset < 8)
+                if (length - offset < 8)
                 {
                     throw new EndfieldVfsException(
-                        $"invalid USM framing: short block header at offset {offset}; expected=8 actual={data.Length - offset}");
+                        $"invalid USM framing: short block header at offset {offset}; expected=8 actual={length - offset}");
                 }
 
-                var blockId = Encoding.ASCII.GetString(data, checked((int)offset), 4);
+                input.Position = offset;
+                input.ReadExactly(header);
+                var blockId = Encoding.ASCII.GetString(header[..4]);
                 if (blockOrdinal == 0 && !string.Equals(blockId, "CRID", StringComparison.Ordinal))
                 {
                     throw new EndfieldVfsException(
                         $"invalid USM framing: first block must be CRID; actual={blockId} offset={offset}");
                 }
-                if (!IsKnownBlock(data, checked((int)offset)))
+                if (!IsKnownBlock(header[..4]))
                 {
                     throw new EndfieldVfsException(
                         $"invalid USM framing: unknown block id '{blockId}' at offset {offset}; block={blockOrdinal}");
                 }
 
-                var blockSize = ReadUInt32BigEndian(data, checked((int)offset + 4));
+                var blockSize = BinaryPrimitives.ReadUInt32BigEndian(header[4..]);
                 var blockEnd = checked(offset + 8L + blockSize);
-                if (blockEnd > data.Length)
+                if (blockEnd > length)
                 {
                     throw new EndfieldVfsException(
-                        $"invalid USM framing: block overruns input; block={blockOrdinal} id={blockId} offset={offset} declared={blockSize} remaining={data.Length - offset - 8}");
+                        $"invalid USM framing: block overruns input; block={blockOrdinal} id={blockId} offset={offset} declared={blockSize} remaining={length - offset - 8}");
                 }
                 if (blockSize < 24)
                 {
@@ -130,9 +144,9 @@ namespace AnimeStudio.Endfield
                         $"invalid USM framing: block header is truncated; block={blockOrdinal} id={blockId} offset={offset} declared={blockSize} expectedAtLeast=24");
                 }
 
-                var bodyOffset = checked((int)offset + 8);
-                var headerSize = ReadUInt16BigEndian(data, bodyOffset);
-                var footerSize = ReadUInt16BigEndian(data, bodyOffset + 2);
+                input.ReadExactly(body);
+                var headerSize = BinaryPrimitives.ReadUInt16BigEndian(body);
+                var footerSize = BinaryPrimitives.ReadUInt16BigEndian(body[2..]);
                 if (headerSize != 24 || headerSize > blockSize)
                 {
                     throw new EndfieldVfsException(
@@ -145,7 +159,7 @@ namespace AnimeStudio.Endfield
                 }
 
                 blockCounts[blockId] = blockCounts.GetValueOrDefault(blockId) + 1;
-                var streamId = data[bodyOffset + 4];
+                var streamId = body[4];
                 if (string.Equals(blockId, "@SFV", StringComparison.Ordinal))
                 {
                     videoStreamIds.Add(streamId);
@@ -154,6 +168,10 @@ namespace AnimeStudio.Endfield
                 {
                     audioStreamIds.Add(streamId);
                 }
+
+                var destination = blockId == "@SFV" ? video : blockId == "@SFA" ? audio : null;
+                if (destination != null)
+                    CopyRange(input, destination, blockSize - headerSize - footerSize, buffer.Memory.Span);
 
                 offset = blockEnd;
                 blockOrdinal++;
@@ -184,7 +202,7 @@ namespace AnimeStudio.Endfield
 
             return new UsmInspection
             {
-                ByteLength = data.Length,
+                ByteLength = length,
                 BlockCount = blockOrdinal,
                 BlockCounts = blockCounts,
                 VideoStreamIds = videoStreamIds.OrderBy(id => id).ToArray(),
@@ -194,11 +212,15 @@ namespace AnimeStudio.Endfield
 
         private static bool TryConvertWithUsmHelper(byte[] data, string outputPath)
         {
+            using var input = new MemoryStream(data, writable: false);
+            return TryConvertWithUsmHelper(input, outputPath);
+        }
+
+        private static bool TryConvertWithUsmHelper(Stream input, string outputPath)
+        {
             var helper = ResolveUsmConvert();
             if (helper == null)
-            {
                 return false;
-            }
 
             var tempDir = Path.Combine(Path.GetTempPath(), $"AnimeStudioUsmHelper_{Guid.NewGuid():N}");
             var inputPath = Path.Combine(tempDir, "input.usm");
@@ -207,48 +229,153 @@ namespace AnimeStudio.Endfield
             try
             {
                 Directory.CreateDirectory(helperOutputDir);
-                File.WriteAllBytes(inputPath, data);
+                input.Position = 0;
+                using (var source = File.Create(inputPath))
+                    input.CopyTo(source);
 
-                var process = new Process
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = helper,
-                        UseShellExecute = false,
-                        RedirectStandardError = true,
-                        RedirectStandardOutput = true,
-                    },
-                };
-                process.StartInfo.ArgumentList.Add("-o");
-                process.StartInfo.ArgumentList.Add(helperOutputDir);
-                process.StartInfo.ArgumentList.Add(inputPath);
-                process.Start();
+                var info = new ProcessStartInfo(helper) { UseShellExecute = false, CreateNoWindow = true };
+                info.ArgumentList.Add("-o");
+                info.ArgumentList.Add(helperOutputDir);
+                info.ArgumentList.Add(inputPath);
+                using var process = Process.Start(info);
                 process.WaitForExit();
 
-                if (process.ExitCode != 0 || !File.Exists(helperOutputPath))
-                {
+                if (process.ExitCode != 0 || !File.Exists(helperOutputPath) || new FileInfo(helperOutputPath).Length == 0)
                     return false;
-                }
 
                 var parent = Path.GetDirectoryName(outputPath);
                 if (!string.IsNullOrEmpty(parent))
-                {
                     Directory.CreateDirectory(parent);
-                }
                 File.Copy(helperOutputPath, outputPath, overwrite: true);
                 return true;
             }
             finally
             {
-                try
-                {
-                    Directory.Delete(tempDir, recursive: true);
-                }
-                catch
-                {
-                    // Best-effort temp cleanup.
-                }
+                CleanupTemporaryDirectory(tempDir);
             }
+        }
+
+        /// <summary>Converts a local USM file without buffering the container or elementary streams in memory.</summary>
+        public static IReadOnlyList<string> ConvertFile(string inputPath, string outputBasePath)
+        {
+            using var input = File.OpenRead(inputPath);
+            return ConvertFile(input, outputBasePath, useConverters: true);
+        }
+
+        internal static IReadOnlyList<string> ConvertFile(Stream input, string outputBasePath, bool useConverters)
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), $"AnimeStudioUsm_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var videoPayload = Path.Combine(tempDir, "video.payload");
+                var audioPayload = Path.Combine(tempDir, "audio.payload");
+                using (var video = File.Create(videoPayload))
+                using (var audio = File.Create(audioPayload))
+                    Inspect(input, video, audio);
+
+                var mp4 = Path.Combine(tempDir, "converted.mp4");
+                if (useConverters && TryConvertWithUsmHelper(input, mp4))
+                    return Publish(outputBasePath, (mp4, ".mp4"));
+
+                var videoPath = PrepareElementaryFile(videoPayload, DetectVideoExtension);
+                var audioPath = new FileInfo(audioPayload).Length > 0
+                    ? PrepareElementaryFile(audioPayload, DetectAudioExtension)
+                    : null;
+
+                var ffmpeg = useConverters ? ResolveFfmpeg() : null;
+                if (ffmpeg != null)
+                {
+                    var exit = RunFfmpeg(ffmpeg, mp4, videoPath, audioPath);
+                    if (exit != 0 && audioPath != null)
+                        exit = RunFfmpeg(ffmpeg, mp4, videoPath, null);
+                    if (exit != 0 || !File.Exists(mp4) || new FileInfo(mp4).Length == 0)
+                        throw new EndfieldVfsException($"ffmpeg remux did not produce an MP4 (exit code {exit})");
+                    return Publish(outputBasePath, (mp4, ".mp4"));
+                }
+
+                var output = new List<(string File, string Extension)> { (videoPath, Path.GetFileName(videoPath)[Path.GetFileName(videoPayload).Length..]) };
+                if (audioPath != null)
+                    output.Add((audioPath, Path.GetFileName(audioPath)[Path.GetFileName(audioPayload).Length..]));
+                return Publish(outputBasePath, output.ToArray());
+            }
+            finally
+            {
+                CleanupTemporaryDirectory(tempDir);
+            }
+        }
+
+        private static IReadOnlyList<string> Publish(string outputBasePath, params (string File, string Extension)[] outputs)
+        {
+            var parent = Path.GetDirectoryName(outputBasePath);
+            if (!string.IsNullOrEmpty(parent))
+                Directory.CreateDirectory(parent);
+            var result = new List<string>();
+            foreach (var (file, extension) in outputs)
+            {
+                var target = outputBasePath + extension;
+                File.Copy(file, target, overwrite: true);
+                result.Add(target);
+            }
+            return result;
+        }
+
+        private static string PrepareElementaryFile(string source, Func<byte[], string> detectExtension)
+        {
+            using var input = File.OpenRead(source);
+            var header = FindPattern(input, HeaderEnd, 0);
+            var metadata = FindPattern(input, MetadataEnd, 0);
+            var start = Math.Max(header < 0 ? 0 : header + HeaderEnd.Length, metadata < 0 ? 0 : metadata + MetadataEnd.Length);
+            var footer = FindPattern(input, ContentsEnd, start);
+            var length = (footer < 0 ? input.Length : footer) - start;
+            input.Position = start;
+            var signature = new byte[(int)Math.Min(length, 4)];
+            input.ReadExactly(signature);
+            var target = source + detectExtension(signature);
+            input.Position = start;
+            using var output = File.Create(target);
+            using var buffer = MemoryPool<byte>.Shared.Rent(64 * 1024);
+            CopyRange(input, output, length, buffer.Memory.Span);
+            return target;
+        }
+
+        private static long FindPattern(Stream input, byte[] pattern, long start)
+        {
+            input.Position = start;
+            using var rented = MemoryPool<byte>.Shared.Rent(64 * 1024);
+            var buffer = rented.Memory.Span;
+            var overlap = 0;
+            for (var offset = start; ;)
+            {
+                var read = input.Read(buffer[overlap..]);
+                if (read == 0)
+                    return -1;
+                var size = overlap + read;
+                var match = buffer[..size].IndexOf(pattern);
+                if (match >= 0)
+                    return offset + match;
+                overlap = Math.Min(size, pattern.Length - 1);
+                buffer[(size - overlap)..size].CopyTo(buffer);
+                offset += size - overlap;
+            }
+        }
+
+        private static void CopyRange(Stream input, Stream output, long length, Span<byte> buffer)
+        {
+            while (length > 0)
+            {
+                var bytes = buffer[..(int)Math.Min(length, buffer.Length)];
+                input.ReadExactly(bytes);
+                output.Write(bytes);
+                length -= bytes.Length;
+            }
+        }
+
+        private static void CleanupTemporaryDirectory(string path)
+        {
+            try { Directory.Delete(path, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         private static string ResolveUsmConvert()
@@ -397,14 +524,13 @@ namespace AnimeStudio.Endfield
 
         private static int RunFfmpeg(string ffmpeg, string outputPath, string videoPath, string audioPath)
         {
-            var process = new Process
+            using var process = new Process
             {
                 StartInfo = new ProcessStartInfo
                 {
                     FileName = ffmpeg,
                     UseShellExecute = false,
-                    RedirectStandardError = true,
-                    RedirectStandardOutput = true,
+                    CreateNoWindow = true,
                 },
             };
             process.StartInfo.ArgumentList.Add("-y");
@@ -498,7 +624,7 @@ namespace AnimeStudio.Endfield
             return null;
         }
 
-        private static bool IsKnownBlock(byte[] id) =>
+        private static bool IsKnownBlock(ReadOnlySpan<byte> id) =>
             id.SequenceEqual(Crid) ||
             id.SequenceEqual(Sfv) ||
             id.SequenceEqual(Sfa) ||
@@ -506,17 +632,6 @@ namespace AnimeStudio.Endfield
             id.SequenceEqual(Sbt) ||
             id.SequenceEqual(Cue) ||
             id.SequenceEqual(Utf);
-
-        private static bool IsKnownBlock(byte[] data, int offset)
-        {
-            return data.AsSpan(offset, 4).SequenceEqual(Crid) ||
-                data.AsSpan(offset, 4).SequenceEqual(Sfv) ||
-                data.AsSpan(offset, 4).SequenceEqual(Sfa) ||
-                data.AsSpan(offset, 4).SequenceEqual(Alp) ||
-                data.AsSpan(offset, 4).SequenceEqual(Sbt) ||
-                data.AsSpan(offset, 4).SequenceEqual(Cue) ||
-                data.AsSpan(offset, 4).SequenceEqual(Utf);
-        }
 
         private static byte[] StripMarkers(byte[] data)
         {
@@ -608,7 +723,7 @@ namespace AnimeStudio.Endfield
 
         internal sealed class UsmInspection
         {
-            public int ByteLength { get; init; }
+            public long ByteLength { get; init; }
             public int BlockCount { get; init; }
             public IReadOnlyDictionary<string, int> BlockCounts { get; init; }
             public IReadOnlyList<byte> VideoStreamIds { get; init; }

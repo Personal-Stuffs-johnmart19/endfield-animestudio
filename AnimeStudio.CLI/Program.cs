@@ -449,7 +449,7 @@ namespace AnimeStudio.CLI
                 else
                 {
                     AssetsHelper.BuildCABMap(inputFiles.GetInputFiles(), o.MapName, o.Input.FullName, game,
-                        assetsManager.FilterData.Items);
+                        assetsManager.FilterData.Items, o.StrictExport);
                 }
             }
             if (o.MapOp.HasFlag(MapOpType.AssetMap))
@@ -563,9 +563,10 @@ namespace AnimeStudio.CLI
             foreach (var file in toReadFile)
             {
                 assetsManager.LoadPreparedFiles(file);
+                if (assetsManager.assetsFileList.Count > 0 || assetsManager.ResourceFileCount > 0)
+                    loadedBatchCount++;
                 if (assetsManager.assetsFileList.Count > 0)
                 {
-                    loadedBatchCount++;
                     // With dependency resolution the batch also holds the
                     // bundles this file references; they are loaded only so
                     // cross-bundle PPtrs (e.g. a SkinnedMeshRenderer's Mesh)
@@ -592,7 +593,7 @@ namespace AnimeStudio.CLI
                         // Exact-only exclusions are recorded in the export manifest and
                         // are not missing objects; anything else missing is.
                         var skippedCount = result.RequestedCount - result.ExportedCount - result.ExcludedCount;
-                        var incompleteIndex = ObjectIndexJsonlWriter.Current != null && skippedCount > 0;
+                        var incompleteIndex = (ObjectIndexJsonlWriter.Current != null || o.StrictExport) && skippedCount > 0;
                         if (result.ErrorCount > 0 || incompleteIndex)
                         {
                             exportHadErrors = true;
@@ -625,10 +626,10 @@ namespace AnimeStudio.CLI
             }
             LoadTiming.Report("whole export run");
 
-            if (loadedBatchCount == 0 && ObjectIndexJsonlWriter.Current != null)
+            if (loadedBatchCount == 0 && (ObjectIndexJsonlWriter.Current != null || o.StrictExport))
             {
                 exportHadErrors = true;
-                ObjectIndexJsonlWriter.Current.RecordError(
+                ObjectIndexJsonlWriter.Current?.RecordError(
                     "no_loaded_asset_files",
                     "Selected inputs produced no loaded serialized asset files."
                 );

@@ -222,7 +222,12 @@ namespace AnimeStudio.GUI
 
         private const long MaxPreviewBytes = 256L << 20;
 
-        private byte[] Read(VfsFile f) => _loader!.ExtractFileToBytes(f.Block, f.Chunk, f.File);
+        private byte[] Read(VfsFile f)
+        {
+            using var output = new MemoryStream(checked((int)f.File.Length));
+            _loader!.ExtractFileFromPath(_loader.ResolveChunkPath(f.Entry, f.Chunk), f.Chunk, f.File, output);
+            return output.ToArray();
+        }
 
         private string Preview(VfsFile f, CancellationToken token)
         {
@@ -383,6 +388,30 @@ namespace AnimeStudio.GUI
             _main.Activate();
         }
 
+        private void ExportVideo(string root, string relative, string chunkPath, VfsFile file)
+        {
+            var basePath = Path.ChangeExtension(relative, null)!;
+            var staging = EndfieldDumpProcessors.ResolveContainedPath(root, basePath + $".{Guid.NewGuid():N}.partial", rejectReparsePoints: true);
+            var input = staging + ".usm";
+            IReadOnlyList<string> converted = Array.Empty<string>();
+            try
+            {
+                using (var raw = new FileStream(input, FileMode.CreateNew, FileAccess.Write))
+                    _loader!.ExtractFileFromPath(chunkPath, file.Chunk, file.File, raw);
+                converted = EndfieldUsmConverter.ConvertFile(input, staging);
+                var targets = converted.Select(path => EndfieldDumpProcessors.ResolveContainedPath(root,
+                    basePath + path[staging.Length..], rejectReparsePoints: true)).ToArray();
+                for (var i = 0; i < targets.Length; i++)
+                    File.Move(converted[i], targets[i], overwrite: true);
+            }
+            finally
+            {
+                File.Delete(input);
+                foreach (var path in converted)
+                    File.Delete(path);
+            }
+        }
+
         private async Task ExportSelectedAsync()
         {
             var selected = SelectedFiles();
@@ -409,29 +438,31 @@ namespace AnimeStudio.GUI
                         token.ThrowIfCancellationRequested();
                         try
                         {
-                            var target = Path.GetFullPath(Path.Combine(root, f.Block.ToString(), f.File.FileName));
-                            if (!target.StartsWith(Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase))
-                                throw new InvalidDataException($"path escapes the export folder: {f.File.FileName}");
+                            var relative = Path.Combine(f.Block.ToString(), f.File.FileName);
+                            string Resolve(string name) => EndfieldDumpProcessors.ResolveContainedPath(root, name, rejectReparsePoints: true);
+                            var target = Resolve(relative);
                             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                            if (f.File.Length > MaxPreviewBytes || IsBundle(f.Block))
+                            var chunkPath = _loader.ResolveChunkPath(f.Entry, f.Chunk);
+                            if ((f.Block is EndfieldVfsBlockType.Video or EndfieldVfsBlockType.AuditVideo) &&
+                                Path.GetExtension(relative).Equals(".usm", StringComparison.OrdinalIgnoreCase))
                             {
-                                using var output = File.Create(target);
-                                _loader.ExtractFileFromPath(_loader.ResolveChunkPath(f.Entry, f.Chunk), f.Chunk, f.File, output);
-                                raw++;
+                                ExportVideo(root, relative, chunkPath, f);
+                                decoded++;
                             }
-                            else if (f.Block is EndfieldVfsBlockType.Video or EndfieldVfsBlockType.AuditVideo)
+                            else if (f.File.Length > MaxPreviewBytes || IsBundle(f.Block))
                             {
-                                // USM to MP4 through ffmpeg, as vfs-extract does; without ffmpeg the demuxed streams.
-                                var data = Read(f);
+                                var temporary = target + $".{Guid.NewGuid():N}.partial";
                                 try
                                 {
-                                    EndfieldUsmConverter.ConvertBytesToMp4(data, Path.ChangeExtension(target, ".mp4"));
+                                    using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+                                        _loader.ExtractFileFromPath(chunkPath, f.Chunk, f.File, output);
+                                    File.Move(temporary, Resolve(relative), overwrite: true);
                                 }
-                                catch (EndfieldFfmpegMissingException)
+                                finally
                                 {
-                                    EndfieldUsmConverter.DemuxToElementaryStreams(data, Path.ChangeExtension(target, null));
+                                    File.Delete(temporary);
                                 }
-                                decoded++;
+                                raw++;
                             }
                             else
                             {
@@ -439,7 +470,7 @@ namespace AnimeStudio.GUI
                                 var (text, extension, ok) = Decode(f, data);
                                 if (ok)
                                 {
-                                    File.WriteAllText(target + extension, text, new UTF8Encoding(false));
+                                    File.WriteAllText(Resolve(relative + extension), text, new UTF8Encoding(false));
                                     decoded++;
                                 }
                                 else

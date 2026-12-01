@@ -237,7 +237,7 @@ namespace AnimeStudio.Endfield
 
         private static bool IsDigit(char value) => value is >= '0' and <= '9';
 
-        public static string ResolveContainedPath(string output, string relativePath)
+        public static string ResolveContainedPath(string output, string relativePath, bool rejectReparsePoints = false)
         {
             if (string.IsNullOrEmpty(output))
             {
@@ -248,15 +248,33 @@ namespace AnimeStudio.Endfield
                 throw new ArgumentException("relative output path is required", nameof(relativePath));
             }
 
+            if (Path.IsPathRooted(relativePath) || (OperatingSystem.IsWindows() && relativePath.Contains(':')))
+                throw new EndfieldVfsException($"output path must be relative: {relativePath}");
             var root = Path.GetFullPath(output);
             var candidate = Path.GetFullPath(Path.Combine(root, relativePath));
             var rootPrefix = root.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
                 || root.EndsWith(Path.AltDirectorySeparatorChar.ToString(), StringComparison.Ordinal)
                 ? root
                 : root + Path.DirectorySeparatorChar;
-            if (!candidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!candidate.StartsWith(rootPrefix, comparison) || candidate.Length == rootPrefix.Length)
             {
                 throw new EndfieldVfsException($"output path escapes root: {relativePath}");
+            }
+            if (rejectReparsePoints)
+            {
+                // The selected root is trusted, but existing folders/files below it can redirect writes.
+                for (var current = candidate; !string.Equals(Path.TrimEndingDirectorySeparator(current), Path.TrimEndingDirectorySeparator(root), comparison);
+                     current = Path.GetDirectoryName(current)!)
+                {
+                    try
+                    {
+                        if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                            throw new EndfieldVfsException($"output path contains a symbolic link or junction: {relativePath}");
+                    }
+                    catch (FileNotFoundException) { }
+                    catch (DirectoryNotFoundException) { }
+                }
             }
             return candidate;
         }

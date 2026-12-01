@@ -400,7 +400,7 @@ namespace AnimeStudio.Endfield
             VerifyChunkContentMd5AtPath(chunkPath, chunk);
         }
 
-        private void VerifyChunkContentMd5AtPath(string chunkPath, EndfieldVfsChunkInfo chunk)
+        internal void VerifyChunkContentMd5AtPath(string chunkPath, EndfieldVfsChunkInfo chunk)
         {
             var digest = chunkDigests.GetOrAdd(
                 chunkPath,

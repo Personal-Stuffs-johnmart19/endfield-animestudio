@@ -26,6 +26,7 @@ namespace AnimeStudio.CLI
             var rootCommand = new RootCommand();
 
             rootCommand.Options.Add(optionsBinder.Silent);
+            rootCommand.Options.Add(optionsBinder.StrictExport);
             rootCommand.Options.Add(optionsBinder.LoggerFlags);
             rootCommand.Options.Add(optionsBinder.TypeFilter);
             rootCommand.Options.Add(optionsBinder.NameFilter);
@@ -78,6 +79,7 @@ namespace AnimeStudio.CLI
     public class Options
     {
         public bool Silent { get; set; }
+        public bool StrictExport { get; set; }
         public LoggerEvent[] LoggerFlags { get; set; }
         public string[] TypeFilter { get; set; }
         public Regex[] NameFilter { get; set; }
@@ -120,6 +122,7 @@ namespace AnimeStudio.CLI
     public class OptionsBinder
     {
         public readonly Option<bool> Silent;
+        public readonly Option<bool> StrictExport;
         public readonly Option<LoggerEvent[]> LoggerFlags;
         public readonly Option<string[]> TypeFilter;
         public readonly Option<Regex[]> NameFilter;
@@ -163,6 +166,10 @@ namespace AnimeStudio.CLI
             Silent = new Option<bool>("--silent")
             {
                 Description = "Hide log messages."
+            };
+            StrictExport = new Option<bool>("--strict_export")
+            {
+                Description = "Fail when the selected inputs do not load or requested assets cannot be exported."
             };
             LoggerFlags = new Option<LoggerEvent[]>("--logger_flags")
             {
@@ -496,6 +503,7 @@ namespace AnimeStudio.CLI
         new()
         {
             Silent = parseResult.GetValue(Silent),
+            StrictExport = parseResult.GetValue(StrictExport),
             LoggerFlags = parseResult.GetValue(LoggerFlags),
             TypeFilter = parseResult.GetValue(TypeFilter),
             NameFilter = parseResult.GetValue(NameFilter),
