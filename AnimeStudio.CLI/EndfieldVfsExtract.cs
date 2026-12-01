@@ -265,7 +265,9 @@ namespace AnimeStudio.CLI
                             row["status"] = result.Status.ToString().ToLowerInvariant();
                             row["format"] = result.Format;
                             row["outputs"] = new JArray(result.Outputs.Select(path => Path.GetRelativePath(output, path).Replace('\\', '/')));
-                            row["outputLengths"] = new JArray(result.Outputs.Select(path => new FileInfo(path).Length));
+                            var outputFiles = result.Outputs.Select(path => new FileInfo(path)).ToArray();
+                            row["outputLengths"] = new JArray(outputFiles.Select(file => file.Length));
+                            row["outputWriteTicks"] = new JArray(outputFiles.Select(file => file.LastWriteTimeUtc.Ticks));
                             if (result.Error != null)
                                 row["error"] = result.Error;
                             switch (result.Status)
@@ -594,13 +596,14 @@ namespace AnimeStudio.CLI
             return new StreamWriter(file, new UTF8Encoding(false));
         }
 
-        private sealed record OutputFile(string Path, long Length);
+        private sealed record OutputFile(string Path, long Length, long? WriteTicks);
         private sealed record LedgerFile(bool Decoded, string Format, OutputFile[] Outputs);
 
         private static bool IsComplete(OutputFile output)
         {
             var file = new FileInfo(output.Path);
-            return file.Exists && file.Length == output.Length;
+            return file.Exists && file.Length == output.Length &&
+                (output.WriteTicks == null || file.LastWriteTimeUtc.Ticks == output.WriteTicks);
         }
 
         private static Dictionary<string, LedgerFile> LoadLedger(string ledgerPath, string root)
@@ -632,8 +635,10 @@ namespace AnimeStudio.CLI
                 {
                     try
                     {
-                        var outputFiles = outputs.Zip(sizes, (o, s) => new OutputFile(
-                            EndfieldDumpProcessors.ResolveContainedPath(root, (string)o, rejectReparsePoints: true), (long)s)).ToArray();
+                        var ticks = row["outputWriteTicks"] as JArray;
+                        var outputFiles = outputs.Select((path, i) => new OutputFile(
+                            EndfieldDumpProcessors.ResolveContainedPath(root, (string)path, rejectReparsePoints: true),
+                            (long)sizes[i], ticks?.Count == outputs.Count ? (long?)ticks[i] : null)).ToArray();
                         completed[key] = new LedgerFile(status == "decoded", (string)row["format"] ?? "unknown", outputFiles);
                     }
                     catch (Exception e) when (e is EndfieldVfsException or ArgumentException or FormatException or OverflowException)

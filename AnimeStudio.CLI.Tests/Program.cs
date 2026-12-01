@@ -1619,6 +1619,20 @@ static class Program
             File.Delete(file);
             AssertEqual(0, EndfieldDecompileGame.Run(resume), "interrupted ledger rows and missing outputs recover");
             AssertBytesEqual(content, File.ReadAllBytes(file), "restored output bytes");
+            File.WriteAllBytes(file, new byte[content.Length]);
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(1));
+            AssertEqual(0, EndfieldDecompileGame.Run(resume), "a same-size edited output is rebuilt");
+            AssertBytesEqual(content, File.ReadAllBytes(file), "rebuilt bytes match the verified source");
+
+            var cachedIndexRun = Path.Combine(root, "cached-index");
+            AssertEqual(0, EndfieldDecompileGame.Run(["decompile-game", install, "-o", cachedIndexRun, "--steps", "index"]),
+                "write a complete checksum index");
+            var cachedIndex = Path.Combine(cachedIndexRun, "index", "vfs-index.jsonl");
+            File.WriteAllText(cachedIndex, "{\"recordType\":");
+            AssertEqual(0, EndfieldDecompileGame.Run(["decompile-game", "--resume", cachedIndexRun]),
+                "a torn index is verified and rebuilt on resume");
+            using (var indexSummary = JsonDocument.Parse(File.ReadLines(cachedIndex).Last()))
+                AssertEqual(1, indexSummary.RootElement.GetProperty("verifiedFileCount").GetInt32(), "rebuilt index verifies the source");
             AssertEqual(2, EndfieldDecompileGame.Run([.. args, "--require-fully-decoded"]), "strict completion rejects raw or partial output");
 
             WriteAuditBlock(streaming, EndfieldVfsBlockType.Terrain, "Data/terrain.bin", [4, 5, 6]);

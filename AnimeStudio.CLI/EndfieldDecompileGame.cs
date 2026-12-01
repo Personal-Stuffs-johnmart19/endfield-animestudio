@@ -266,7 +266,10 @@ namespace AnimeStudio.CLI
                 });
 
             var indexPath = Path.Combine(output, "index", "vfs-index.jsonl");
-            if (Should("index", File.Exists(indexPath)))
+            var cachedIndex = state.Done.ContainsKey("index") ? ReadIndexSummary(indexPath) : null;
+            var indexComplete = (int?)cachedIndex?["fileCount"] is int indexedFiles &&
+                (int?)cachedIndex?["verifiedFileCount"] == indexedFiles && (int?)cachedIndex?["missingChunkCount"] == 0;
+            if (Should("index", indexComplete))
                 RunStep("index", () =>
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(indexPath)!);
@@ -875,8 +878,16 @@ namespace AnimeStudio.CLI
                     summary = line;
             if (summary == null)
                 return null;
-            var row = JObject.Parse(summary);
-            return (string?)row["recordType"] == "summary" ? row : null;
+            try
+            {
+                var row = JObject.Parse(summary);
+                return (string?)row["recordType"] == "summary" ? row : null;
+            }
+            catch (JsonException)
+            {
+                // A checkpoint may survive a power loss even when the index footer does not.
+                return null;
+            }
         }
 
         private static IEnumerable<string> FindLooseFiles(string gameData)
