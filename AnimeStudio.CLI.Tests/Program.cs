@@ -96,6 +96,7 @@ static class Program
         TestFfmpegResolution();
         TestEndfieldVfsExtractCoverageAndResume();
         TestHistoricalTrailerAndPathHash();
+        TestLegacyChunkDigestRule();
         TestEndfieldFullDecompileResume();
         TestEndfieldUsmStreamingExport();
         TestEndfieldJsonLipBlocks();
@@ -1417,6 +1418,50 @@ static class Program
         AssertThrows<InvalidDataException>(() => EndfieldPathHashIndex.WriteJson(payload.AsSpan(0, 39), TextWriter.Null), "truncated path hash string rejected");
     }
 
+    private static void TestLegacyChunkDigestRule()
+    {
+        var payload = System.Text.Encoding.UTF8.GetBytes("return { legacy = true }");
+        var prefix = new byte[] { 0x55, 0x66 };
+        // (legacy trailer, ContentMd5 over decrypted bytes, accepted)
+        foreach (var (legacy, overDecrypted, accepted) in new[] { (true, true, true), (false, false, true), (false, true, false), (true, false, false) })
+        {
+            var label = $"legacy={legacy} decryptedDigest={overDecrypted}";
+            var root = Path.Combine(Path.GetTempPath(), $"animestudio-vfs-legacy-digest-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(root);
+            try
+            {
+                PrepareAuditCatalog(root);
+                WriteEncryptedAuditBlock(root, EndfieldVfsBlockType.Lua, "Data/LuaScripts/a.lua", payload, 0x0102030405060708L,
+                    legacyTrailer: legacy, contentMd5OverDecrypted: overDecrypted, clearPrefix: prefix);
+                var loader = new EndfieldVfsLoader(root);
+                var block = loader.LoadBlockInfo(EndfieldVfsBlockType.Lua);
+                var chunk = block.Chunks.Single();
+                AssertEqual(legacy ? 14 : 10, block.MetadataTrailer.Length, $"{label}: trailer length");
+                AssertEqual(legacy ? EndfieldVfsChunkDigestRule.DecryptedBytes : EndfieldVfsChunkDigestRule.StoredBytes,
+                    chunk.ContentMd5Rule, $"{label}: digest rule follows the metadata format");
+                if (accepted)
+                {
+                    loader.VerifyChunkContentMd5(EndfieldVfsBlockType.Lua, chunk);
+                    AssertBytesEqual(payload, loader.ExtractFileToBytes(EndfieldVfsBlockType.Lua, chunk, chunk.Files.Single(), verifyMd5: true),
+                        $"{label}: verified extraction");
+                }
+                else
+                {
+                    AssertThrowsWithMessage<EndfieldVfsException>(
+                        () => loader.VerifyChunkContentMd5(EndfieldVfsBlockType.Lua, chunk), "ContentMd5 for", $"{label}: digest rejected");
+                }
+                var audit = RunAudit(root, "legacy", fallback: null, expectSuccess: accepted);
+                var ledger = ReadGzipText(audit.Ledger);
+                if (accepted != !ledger.Contains("chunk_content_md5_mismatch", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"{label}: vfs-audit disagrees with the loader");
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
     private static void TestEndfieldFullDecompileResume()
     {
         var root = Path.Combine(Path.GetTempPath(), $"animestudio-full-decompile-{Guid.NewGuid():N}");
@@ -2042,23 +2087,30 @@ static class Program
         EndfieldVfsBlockType blockType,
         string fileName,
         byte[] decodedPayload,
-        long ivSeed)
+        long ivSeed,
+        bool legacyTrailer = false,
+        bool contentMd5OverDecrypted = false,
+        byte[]? clearPrefix = null)
     {
-        var physicalPayload = (byte[])decodedPayload.Clone();
+        clearPrefix ??= Array.Empty<byte>();
+        var encryptedPayload = (byte[])decodedPayload.Clone();
         var nonce = new byte[12];
         BinaryPrimitives.WriteInt32LittleEndian(nonce.AsSpan(0, 4), EndfieldVfsLoader.VfsProtoVersion);
         BinaryPrimitives.WriteInt64LittleEndian(nonce.AsSpan(4, 8), ivSeed);
         var cipher = new EndfieldChaCha20(EndfieldVfsKeys.ChaChaKey, nonce, 1);
-        cipher.ApplyKeystream(physicalPayload);
+        cipher.ApplyKeystream(encryptedPayload);
+        byte[] physicalPayload = [.. clearPrefix, .. encryptedPayload];
+        byte[] decryptedChunk = [.. clearPrefix, .. decodedPayload];
         var dataMd5 = UInt128FromLittleEndian(System.Security.Cryptography.MD5.HashData(decodedPayload));
-        var contentMd5 = UInt128FromLittleEndian(System.Security.Cryptography.MD5.HashData(physicalPayload));
-        var metadata = BuildAuditMetadata(blockType, 1, physicalPayload.Length, writer =>
+        var contentMd5 = UInt128FromLittleEndian(System.Security.Cryptography.MD5.HashData(
+            contentMd5OverDecrypted ? decryptedChunk : physicalPayload));
+        var metadata = BuildAuditMetadata(blockType.GetName(), (byte)blockType, 1, physicalPayload.Length, writer =>
         {
             writer.Write(1);
             WriteAuditChunkHeader(writer, physicalPayload.Length, 1, contentMd5, blockType);
-            WriteAuditFile(writer, fileName, 0, physicalPayload.Length, 0, dataMd5, blockType,
+            WriteAuditFile(writer, fileName, clearPrefix.Length, encryptedPayload.Length, 0, dataMd5, blockType,
                 encrypted: true, ivSeed: ivSeed);
-        });
+        }, legacyTrailer);
         WriteAuditMetadata(root, blockType, metadata);
         var blockDirectory = Path.Combine(root, "VFS",
             EndfieldVfsHash.VfsBlockHash(blockType.GetName(), EndfieldVfsKeys.UnityHashSecret));
@@ -2092,7 +2144,8 @@ static class Program
         byte blockTypeValue,
         int groupFileCount,
         long groupChunksLength,
-        Action<BinaryWriter> body)
+        Action<BinaryWriter> body,
+        bool legacyTrailer = false)
     {
         using var stream = new MemoryStream();
         using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, true))
@@ -2111,6 +2164,7 @@ static class Program
             writer.Write(groupChunksLength);
             writer.Write(blockTypeValue);
             body(writer);
+            if (legacyTrailer) writer.Write(EndfieldVfsLoader.VfsProtoVersion); // earliest catalogue builds
             writer.Write(new byte[] { 0xE4, 0xC2, 0x96, 0x6A, 0, 0, 0, 0, 0, 0 });
         }
         return stream.ToArray();

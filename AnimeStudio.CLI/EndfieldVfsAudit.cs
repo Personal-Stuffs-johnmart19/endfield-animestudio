@@ -851,6 +851,7 @@ namespace AnimeStudio.CLI
                 ["declaredContentMd5DisplayHex"] = EndfieldVfsFormatting.UInt128Hex(chunk.ContentMd5),
                 ["declaredContentMd5LittleEndianHex"] = ExpectedDigestHex(chunk.ContentMd5),
                 ["recomputedContentMd5"] = rawDigest == null ? JValue.CreateNull() : Convert.ToHexString(rawDigest),
+                ["contentMd5Covers"] = chunk.ContentMd5Rule == EndfieldVfsChunkDigestRule.DecryptedBytes ? "decrypted" : "stored",
                 ["diagnostic"] = message == null ? JValue.CreateNull() : Diagnostic(
                     boundaryStatus, EndfieldVfsBlockTypes.GetName(info.BlockTypeValue), null,
                     chunk.FileName, ChunkSource(loader, chunkPath), chunk.Length, actualChunkLength,
@@ -894,29 +895,25 @@ namespace AnimeStudio.CLI
                 throw new EndfieldVfsException($"chunk length mismatch for {chunk.FileName}: metadata {chunk.Length}, actual {input.Length}");
             }
             using var rawMd5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
+            // Only allocated for metadata whose ContentMd5 covers the decrypted chunk.
+            using var decryptedMd5 = chunk.ContentMd5Rule == EndfieldVfsChunkDigestRule.DecryptedBytes
+                ? IncrementalHash.CreateHash(HashAlgorithmName.MD5) : null;
             var buffer = new byte[64 * 1024];
             long position = 0;
             foreach (var file in chunk.Files.OrderBy(item => item.Offset))
             {
-                ReadAndHash(input, rawMd5, buffer, file.Offset - position, null, ref position);
+                ReadAndHash(input, rawMd5, buffer, file.Offset - position, null, ref position, decryptedMd5: decryptedMd5);
                 using var fileMd5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
-                EndfieldChaCha20 cipher = null;
-                if (file.UseEncrypt)
-                {
-                    var nonce = new byte[12];
-                    BinaryPrimitives.WriteInt32LittleEndian(nonce.AsSpan(0, 4), EndfieldVfsLoader.VfsProtoVersion);
-                    BinaryPrimitives.WriteInt64LittleEndian(nonce.AsSpan(4, 8), file.IvSeed);
-                    cipher = new EndfieldChaCha20(EndfieldVfsKeys.ChaChaKey, nonce, 1);
-                }
-                ReadAndHash(input, rawMd5, buffer, file.Length, cipher, ref position, fileMd5);
+                var cipher = EndfieldVfsLoader.CreateFileCipher(file);
+                ReadAndHash(input, rawMd5, buffer, file.Length, cipher, ref position, fileMd5, decryptedMd5);
                 fileDigests[file] = new FileDigest(fileMd5.GetHashAndReset(), file.Length);
             }
-            ReadAndHash(input, rawMd5, buffer, chunk.Length - position, null, ref position);
+            ReadAndHash(input, rawMd5, buffer, chunk.Length - position, null, ref position, decryptedMd5: decryptedMd5);
             if (position != chunk.Length)
             {
                 throw new EndfieldVfsException($"short VFS range read: expected {chunk.Length} bytes, received {position}");
             }
-            return rawMd5.GetHashAndReset();
+            return (decryptedMd5 ?? rawMd5).GetHashAndReset();
         }
 
         private static void ReadAndHash(
@@ -926,7 +923,8 @@ namespace AnimeStudio.CLI
             long length,
             EndfieldChaCha20 cipher,
             ref long position,
-            IncrementalHash fileMd5 = null)
+            IncrementalHash fileMd5 = null,
+            IncrementalHash decryptedMd5 = null)
         {
             if (length < 0)
             {
@@ -947,6 +945,7 @@ namespace AnimeStudio.CLI
                     cipher.ApplyKeystream(buffer.AsSpan(0, read));
                 }
                 fileMd5?.AppendData(buffer, 0, read);
+                decryptedMd5?.AppendData(buffer, 0, read);
                 remaining -= read;
                 position += read;
             }

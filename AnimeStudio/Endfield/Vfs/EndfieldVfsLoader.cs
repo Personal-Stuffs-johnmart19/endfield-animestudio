@@ -20,7 +20,7 @@ namespace AnimeStudio.Endfield
 
         private readonly string vfsPath;
         private readonly string fallbackVfsPath;
-        private readonly ConcurrentDictionary<string, Lazy<ChunkDigest>> chunkDigests = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<(string Path, EndfieldVfsChunkDigestRule Rule), Lazy<ChunkDigest>> chunkDigests = new(ChunkDigestKeyComparer.Instance);
 
         public EndfieldVfsLoader(string streamingAssetsPath, string fallbackAssetsPath = null)
         {
@@ -368,15 +368,7 @@ namespace AnimeStudio.Endfield
             }
             input.Seek(file.Offset, SeekOrigin.Begin);
 
-            EndfieldChaCha20 cipher = null;
-            if (file.UseEncrypt)
-            {
-                Span<byte> nonce = stackalloc byte[12];
-                BinaryPrimitives.WriteInt32LittleEndian(nonce[..4], VfsProtoVersion);
-                BinaryPrimitives.WriteInt64LittleEndian(nonce[4..], file.IvSeed);
-                cipher = new EndfieldChaCha20(EndfieldVfsKeys.ChaChaKey, nonce, 1);
-            }
-
+            var cipher = CreateFileCipher(file);
             using var dataMd5 = verifyMd5 ? IncrementalHash.CreateHash(HashAlgorithmName.MD5) : null;
             var written = CopyRange(input, output, file.Length, cipher, dataMd5);
             if (verifyMd5)
@@ -403,9 +395,9 @@ namespace AnimeStudio.Endfield
         internal void VerifyChunkContentMd5AtPath(string chunkPath, EndfieldVfsChunkInfo chunk)
         {
             var digest = chunkDigests.GetOrAdd(
-                chunkPath,
-                path => new Lazy<ChunkDigest>(
-                    () => ComputeChunkDigest(path),
+                (chunkPath, chunk.ContentMd5Rule),
+                key => new Lazy<ChunkDigest>(
+                    () => ComputeChunkDigest(key.Path, chunk),
                     LazyThreadSafetyMode.ExecutionAndPublication)).Value;
             if (digest.Length != chunk.Length)
             {
@@ -665,7 +657,7 @@ namespace AnimeStudio.Endfield
                 if (reader.BaseStream.Position > dataLength)
                     throw new EndfieldVfsException("invalid block data: metadata records overlap the CRC");
                 var remaining = data.AsSpan((int)reader.BaseStream.Position, data.Length - 4 - (int)reader.BaseStream.Position);
-                // The 1.0.13 catalogue writes the VFS protocol word before the ten-byte trailer.
+                // The earliest catalogue builds write the VFS protocol word before the ten-byte trailer.
                 var legacyTrailer = remaining.Length == 14 && BinaryPrimitives.ReadInt32LittleEndian(remaining) == VfsProtoVersion;
                 if (remaining.Length != 10 && !legacyTrailer)
                 {
@@ -674,6 +666,13 @@ namespace AnimeStudio.Endfield
                 }
                 block.MetadataTrailer = remaining.ToArray();
                 reader.BaseStream.Seek(remaining.Length, SeekOrigin.Current);
+                if (legacyTrailer)
+                {
+                    // These builds record each chunk's ContentMd5 over its decrypted bytes; the package
+                    // manifest still verifies the stored ciphertext.
+                    foreach (var chunk in block.Chunks)
+                        chunk.ContentMd5Rule = EndfieldVfsChunkDigestRule.DecryptedBytes;
+                }
             }
 
             return block;
@@ -737,11 +736,49 @@ namespace AnimeStudio.Endfield
             }
         }
 
-        private static ChunkDigest ComputeChunkDigest(string path)
+        /// <summary>The cipher for an encrypted file range, or null when the range is stored in clear.</summary>
+        internal static EndfieldChaCha20 CreateFileCipher(EndfieldVfsFileInfo file)
+        {
+            if (!file.UseEncrypt)
+            {
+                return null;
+            }
+            Span<byte> nonce = stackalloc byte[12];
+            BinaryPrimitives.WriteInt32LittleEndian(nonce[..4], VfsProtoVersion);
+            BinaryPrimitives.WriteInt64LittleEndian(nonce[4..], file.IvSeed);
+            return new EndfieldChaCha20(EndfieldVfsKeys.ChaChaKey, nonce, 1);
+        }
+
+        private static ChunkDigest ComputeChunkDigest(string path, EndfieldVfsChunkInfo chunk)
         {
             using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, FileOptions.SequentialScan);
-            using var md5 = MD5.Create();
-            return new ChunkDigest(input.Length, md5.ComputeHash(input));
+            if (chunk.ContentMd5Rule == EndfieldVfsChunkDigestRule.StoredBytes || input.Length != chunk.Length)
+            {
+                using var md5 = MD5.Create();
+                return new ChunkDigest(input.Length, md5.ComputeHash(input));
+            }
+
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
+            var position = 0L;
+            foreach (var file in chunk.Files.Where(file => file.UseEncrypt).OrderBy(file => file.Offset))
+            {
+                ValidateFileRange(chunk, file);
+                position += CopyRange(input, Stream.Null, file.Offset - position, null, hash);
+                position += CopyRange(input, Stream.Null, file.Length, CreateFileCipher(file), hash);
+            }
+            CopyRange(input, Stream.Null, chunk.Length - position, null, hash);
+            return new ChunkDigest(input.Length, hash.GetHashAndReset());
+        }
+
+        private sealed class ChunkDigestKeyComparer : IEqualityComparer<(string Path, EndfieldVfsChunkDigestRule Rule)>
+        {
+            public static readonly ChunkDigestKeyComparer Instance = new();
+
+            public bool Equals((string Path, EndfieldVfsChunkDigestRule Rule) x, (string Path, EndfieldVfsChunkDigestRule Rule) y) =>
+                x.Rule == y.Rule && StringComparer.OrdinalIgnoreCase.Equals(x.Path, y.Path);
+
+            public int GetHashCode((string Path, EndfieldVfsChunkDigestRule Rule) key) =>
+                HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(key.Path), key.Rule);
         }
 
         private static void VerifyDigest(string fieldName, UInt128 expected, byte[] actual)

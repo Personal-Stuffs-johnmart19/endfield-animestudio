@@ -20,7 +20,7 @@ Columns: **Open** = AnimeStudio reads and lists it; **Preview** = shows its deco
 | Video (`55FC21C6`) | 747 | CRI USM | MP4 with ffmpeg, else demuxed streams | Export to MP4 / streams; no in-app playback | Done (no playback) |
 | IV (`A63D7E6A`) | 302 | Irradiance volume data | Raw | Hex preview, raw export | Gap |
 | Audio, HotfixAudio, InitAudio, Audio{Chinese,English,Japanese,Korean} | 25 | Wwise AKPK packages (16 GB) | Split to decrypted BNK and WEM | Too large to preview; raw export | Gap: GUI does not split AKPK |
-| ExtendData (`D6E622F7`), InitialExtendData (`3C9D9D2D`) | 4 | `CompressData.bin` records; `InitStringPathHash.bin` | CompressData to JSON; others raw | Same | Partial: `InitStringPathHash.bin` raw |
+| ExtendData (`D6E622F7`), InitialExtendData (`3C9D9D2D`) | 4 | `CompressData.bin` records; `InitStringPathHash.bin` | CompressData and path hash lists to JSON | CompressData JSON; path hash lists raw | Partial: GUI shows path hash lists raw |
 | BundleManifest (`1CDDBF1F`) | 1 | `manifest.hgmmap` | Raw | Hex | Gap |
 | IFixPatchOut (`DAFE52C9`) | 1 | InjectFix patch for `Gameplay.Beyond` | Raw (the corpus `decode-ifix.py` reads it) | Hex | Gap |
 | Unknown block 23 (`11A48078`) | 0 | Empty metadata in this build | Listed | Listed | n/a |
@@ -44,5 +44,5 @@ Endfield bundles carry serialized type trees: every sampled MonoBehaviour (all 3
 1. Terrain `TRET` tiles (63,692 files): reverse the tile and layer layout.
 2. Streaming and DynamicStreaming (64,535 files): map the FlatBuffers schemas from the IL2CPP dump (the readers are in `Gameplay.Beyond`).
 3. GUI AKPK split and audio preview (25 packages, 16 GB): reuse the CLI's Wwise path.
-4. IV, BundleManifest, IFixPatchOut, `InitStringPathHash.bin`: small counts; the corpus already decodes the iFix patch.
+4. IV, BundleManifest, IFixPatchOut: small counts; the corpus already decodes the iFix patch.
 5. Android ARM64 `libil2cpp.so`: metadata unwraps, binary initialization fails (see ENDFIELD.md).

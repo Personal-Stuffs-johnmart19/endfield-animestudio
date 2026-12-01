@@ -162,6 +162,13 @@ Add `--allow-missing-chunks` to the combined index for a partial device capture.
 
 The 1.7.2 APK-only index reported 299 chunk references with 230 absent. The combined capture passed the default index check with 25 parsed blocks and 535,872 logical file references across 1,287 chunks. The 15 absent chunks belong to deferred Chinese, Japanese, and Korean voice and lip-sync blocks. The default policy reports those absences in the index summary.
 
+### Older packages
+
+`decompile-game`, the data browser and the asset list also open an extracted older package or a prepared resource version (see the package browser's `download --animestudio`). The format differences are detected from the data, not from a version string:
+
+- Block metadata of the earliest catalogue builds ends with the VFS protocol word before the ten-byte trailer (fourteen bytes). Their chunk `ContentMd5` covers the chunk with its encrypted file ranges decrypted, while the package manifest checks the stored bytes. `--verify-md5` verifies that digest for those blocks only; blocks with the current trailer must match the stored bytes.
+- Some early packages ship an eight-byte `global-metadata.dat` placeholder instead of IL2CPP metadata. The managed dump and MemoryPack decoding stop with that reason; VFS extraction, CAB maps and bundle export still run.
+
 ## Verified 1.7.2 inputs
 
 The [v1.1.0 portable CLI](https://github.com/Personal-Stuffs-johnmart19/endfield-animestudio/releases/tag/v1.1.0) extracted 52 selected tables with `--verify-md5` from the local VFS 29026241 install. All 11 Wiki tables and five other catalog inputs matched the research database's source hashes byte for byte.
@@ -177,4 +184,4 @@ Ranked by the number of files or users affected. See [ENDFIELD-AUDIT.md](ENDFIEL
 3. The GUI does not split Wwise AKPK packages or play audio and video; the CLI splits AKPK and converts USM to MP4.
 4. The code browser shows C# and ISIL only from a dump made with those outputs; it does not decompile single methods on demand.
 5. Android: the ARM64 `libil2cpp.so` does not initialize in Cpp2IL (see above); the wrapped metadata is supported.
-6. BundleManifest, IFixPatchOut and `InitStringPathHash.bin` stay raw.
+6. BundleManifest and IFixPatchOut stay raw. `StringPathHash.bin` and `InitStringPathHash.bin` decode to JSON hash and path lists.

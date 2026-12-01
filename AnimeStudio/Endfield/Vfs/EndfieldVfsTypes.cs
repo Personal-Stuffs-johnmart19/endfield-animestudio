@@ -217,6 +217,18 @@ namespace AnimeStudio.Endfield
         public EndfieldVfsFileTag FileTag { get; set; }
     }
 
+    /// <summary>The bytes a chunk ContentMd5 is computed over.</summary>
+    public enum EndfieldVfsChunkDigestRule
+    {
+        /// <summary>The chunk file as stored (current metadata with the ten-byte trailer).</summary>
+        StoredBytes,
+        /// <summary>
+        /// The chunk with every encrypted file range decrypted in place. Metadata with the fourteen-byte trailer
+        /// that starts with the VFS protocol word (the earliest catalogue builds) records this digest.
+        /// </summary>
+        DecryptedBytes,
+    }
+
     public sealed class EndfieldVfsChunkInfo
     {
         public UInt128 Md5Name { get; set; }
@@ -226,6 +238,8 @@ namespace AnimeStudio.Endfield
         /// <summary>The metadata byte before unknown IDs are mapped to Raw.</summary>
         public byte BlockTypeValue { get; set; }
         public EndfieldVfsFileTag MainTag { get; set; }
+        /// <summary>Which bytes <see cref="ContentMd5"/> covers; set from the block metadata format.</summary>
+        public EndfieldVfsChunkDigestRule ContentMd5Rule { get; set; }
         public List<EndfieldVfsFileInfo> Files { get; } = new();
 
         public string FileName => $"{EndfieldVfsFormatting.UInt128LittleEndianHex(Md5Name)}.chk";
