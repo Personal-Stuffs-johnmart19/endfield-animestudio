@@ -470,6 +470,7 @@ static class Program
         TestCodeIndexViews();
         TestReleaseInfo();
         TestProtocolDatabase();
+        EndfieldFeatureCatalogueTests.Run();
         TestEndfieldFileTree();
         TestTexture2DNativeMipLayout();
         TestEnemySettlementBattleGraphPayload();

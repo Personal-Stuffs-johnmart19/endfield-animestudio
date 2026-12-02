@@ -28,7 +28,7 @@ namespace AnimeStudio.CLI
     internal static class EndfieldDecompileGame
     {
         internal const string Command = "decompile-game";
-        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "release", "memorypack", "flatbuffers", "terrain", "iv", "ifix", "story", "tables", "protocol", "cabmaps", "assets", "loose", "unity", "report", "resources" };
+        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "release", "memorypack", "flatbuffers", "terrain", "iv", "ifix", "story", "tables", "features", "protocol", "cabmaps", "assets", "loose", "unity", "report", "resources" };
         internal const string UnityProjectFolder = "unity-project";
 
         /// <summary>VFS blocks whose files are FlatBuffers (plain or LZ4Inv-compressed).</summary>
@@ -42,7 +42,7 @@ namespace AnimeStudio.CLI
         /// </summary>
         internal static readonly IReadOnlyDictionary<string, string[]> Profiles = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
-            ["server"] = new[] { "il2cpp", "vfs", "index", "release", "memorypack", "ifix", "story", "tables", "protocol" },
+            ["server"] = new[] { "il2cpp", "vfs", "index", "release", "memorypack", "ifix", "story", "tables", "features", "protocol" },
             ["research"] = DefaultSteps,
             ["full"] = Steps.Where(step => step != "resources").ToArray(),
         };
@@ -70,6 +70,9 @@ namespace AnimeStudio.CLI
                           TextAssets, InitBundle boot configs and the named network mask     -> story/
               tables      declared schema of every config table (SparkBuffer type definitions:
                           root, beans, fields, enums)        -> tables/table-schemas.sqlite, tables/schemas/
+              features    the client's feature catalogue: every UnlockSystemType system with its id,
+                          English name and description, icon, UI jumps and panels, and the
+                          table rows that name it (from vfs/ and tables/)  -> features/features.sqlite, .json
               protocol    protocol database: messages, fields, enums, request/reply pairs (by name
                           and network mask), Lua references, send sites, handlers, client field
                           use (from il2cpp/, vfs/Lua, story/)                     -> protocol/protocol.sqlite
@@ -88,7 +91,7 @@ namespace AnimeStudio.CLI
                   --resume <OUTPUT>    Resume a saved task using the options from its output folder.
                   --steps <LIST>       Comma list of steps. Defaults to decoding; loose copies and the Unity project are opt-in.
                   --profile <NAME>     A named step set instead of --steps (the last of the two wins): server (il2cpp, vfs, index, release, memorypack,
-                                       ifix, story, tables, protocol: what the local server reads, no bundle asset export), research (the
+                                       ifix, story, tables, features, protocol: what the local server reads, no bundle asset export), research (the
                                        default) or full (every step, also loose copies and the Unity project).
                   --il2cpp-outputs <LIST>  Add C# and/or ISIL to the managed dump (cs,isil or all).
                   --metadata <FILE>    Metadata from the same game build, if supplied separately.
@@ -421,7 +424,7 @@ namespace AnimeStudio.CLI
             {
                 if (!steps.Contains(step))
                     return false;
-                if (state.Done.ContainsKey(step) && outputExists && step != "assets" && step != "report" && step != "release" && step != "protocol")
+                if (state.Done.ContainsKey(step) && outputExists && step != "assets" && step != "report" && step != "release" && step != "protocol" && step != "features")
                 {
                     var fingerprint = StepFingerprint(step);
                     var recorded = state.StepInputs.TryGetValue(step, out var saved);
@@ -793,6 +796,24 @@ namespace AnimeStudio.CLI
                     foreach (var (name, error) in counts.Failures)
                         Fail("tables", name, error);
                     Console.WriteLine($"[tables] {counts.Tables} tables ({counts.Failures.Count} unreadable), {counts.Beans} bean definitions, {counts.Fields} field paths.");
+                });
+
+            // Feature catalogue: seconds, from the decoded tables, their schemas and the Lua panels; rewritten on every run.
+            if (Should("features"))
+                RunStep("features", () =>
+                {
+                    var schemas = Path.Combine(tablesDir, EndfieldTableSchemas.DatabaseFile);
+                    var systemConfig = Directory.Exists(Path.Combine(vfsDir, "Table"))
+                        ? Directory.EnumerateFiles(Path.Combine(vfsDir, "Table"), "GameSystemConfigTable.json", SearchOption.AllDirectories).FirstOrDefault() : null;
+                    if (!File.Exists(schemas) || systemConfig == null)
+                        throw new InvalidDataException("The features step needs the tables step's table-schemas.sqlite and the vfs step's decoded Table block.");
+                    var luaRoot = Path.Combine(vfsDir, "Lua");
+                    var panels = Directory.Exists(luaRoot)
+                        ? Directory.EnumerateDirectories(luaRoot, "Panels", SearchOption.AllDirectories).FirstOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == "UI") : null;
+                    var counts = EndfieldFeatureCatalogue.Write(Path.GetDirectoryName(systemConfig)!, schemas, panels, Path.Combine(output, EndfieldFeatureCatalogue.OutputFolder));
+                    Console.WriteLine($"[features] {counts.Systems} systems, {counts.Configs} system configs, {counts.Jumps} UI jumps, {counts.References} table references, " +
+                        $"{counts.Panels} UI panels" + (counts.Language == null ? " (no I18nTextTable_EN: names not resolved)." : $", text in {counts.Language}.") +
+                        (panels == null ? " No vfs/Lua UI/Panels: no panel list." : ""));
                 });
 
             // Protocol database: seconds, from the il2cpp, vfs (Lua) and story outputs, so rewritten on every run.
@@ -1289,7 +1310,7 @@ namespace AnimeStudio.CLI
                     return state;
                 }
             }
-            else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "flatbuffers", "terrain", "iv", "ifix", "story", "tables", "release", "protocol", "cabmaps", "assets", "loose", UnityProjectFolder, "decompile-report.json", "failures.jsonl" }
+            else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "flatbuffers", "terrain", "iv", "ifix", "story", "tables", "features", "release", "protocol", "cabmaps", "assets", "loose", UnityProjectFolder, "decompile-report.json", "failures.jsonl" }
                 .Any(name => File.Exists(Path.Combine(output, name)) || Directory.Exists(Path.Combine(output, name))))
                 return new State { InputIdentity = identity };
 

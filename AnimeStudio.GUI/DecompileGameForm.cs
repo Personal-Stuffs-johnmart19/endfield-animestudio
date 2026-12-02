@@ -283,7 +283,10 @@ namespace AnimeStudio.GUI
                 selected.Add("story");
             // Table schemas are read from the Table block's own type definitions (seconds), with the decoded tables.
             if (_vfs.Checked)
+            {
                 selected.Add("tables");
+                selected.Add("features");
+            }
             // The protocol database takes seconds and reads what the other steps wrote, so it runs with the managed dump.
             if (_managed.Checked)
                 selected.Add("protocol");
