@@ -94,6 +94,8 @@ static class Program
             {
                 "local x = 1",
                 "Ctrl.OnRet = HL.Method(CS.Proto.CS_FACTORY_OP, CS.Proto.SC_FACTORY_OP_RET) -- CS_UNKNOWN_THING",
+                "GameInstance.player.factorySystem:SendFactoryOp(1); GameInstance.player.factorySystem:SendFactoryOp(2)",
+                "GameInstance.player.mail:SendNothing()",
             });
             var mask = Path.Combine(root, "network-mask.json");
             File.WriteAllText(mask, """{"configs": [{"key": "v1d0", "messages": [{"cs_id": 7, "sc_id": 8, "cs": "CS_FACTORY_OP", "sc": "SC_FACTORY_OP_RET"}, {"cs_id": 9, "sc_id": 99, "cs": null, "sc": null}]}]}""");
@@ -120,6 +122,52 @@ static class Program
             AssertEqual("CS_FACTORY_OP|request|FACTORY|7|1;ITEM|data|||0", Query("SELECT name, direction, system, packet_id, field_count FROM messages WHERE name IN ('CS_FACTORY_OP', 'ITEM') ORDER BY name"), "messages");
             AssertEqual("", Query("SELECT * FROM send_sites"), "no code index, no send sites");
             AssertEqual("op|0|0", Query("SELECT wire_name, packed, data_format FROM fields WHERE message = 'CS_FACTORY_OP'"), "ProtoMember wire columns");
+            AssertEqual("", Query("SELECT * FROM lua_sends"), "no code index, no Lua send resolution");
+
+            // With a code index: a Lua send resolved through one call hop, the send-like calls of a send site, and a
+            // handler's field reads with their null-check state.
+            var code = Path.Combine(root, "code-index.sqlite");
+            using (var index = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + code + ";Pooling=False"))
+            {
+                index.Open();
+                using var create = index.CreateCommand();
+                create.CommandText = """
+                    CREATE TABLE methods(id INTEGER, type_name TEXT, name TEXT, parameters TEXT, va TEXT, image TEXT, address INT);
+                    INSERT INTO methods VALUES (1, 'Beyond.Gameplay.FactorySystem', 'SendFactoryOp', '[]', '0x10', 'G.dll', 16),
+                        (2, 'Beyond.Gameplay.FactorySystem', '_SendOp', '[]', '0x20', 'G.dll', 32),
+                        (3, 'Beyond.Gameplay.Other', 'SendFactoryOp', '[]', '0x30', 'G.dll', 48),
+                        (4, 'Beyond.Gameplay.UIBusSender', 'Send', '[]', '0x40', 'G.dll', 64),
+                        (5, 'Beyond.Gameplay.FactorySystem', '_OnRet', '[{"name":"m","type":"Proto.SC_FACTORY_OP_RET"}]', '0x50', 'G.dll', 80);
+                    CREATE TABLE send_sites(message TEXT, method_id INTEGER, type_name TEXT, method TEXT, image TEXT, va TEXT, via TEXT);
+                    INSERT INTO send_sites VALUES ('CS_FACTORY_OP', 2, 'Beyond.Gameplay.FactorySystem', '_SendOp', 'G.dll', '0x20', NULL);
+                    CREATE TABLE code_calls(address INT, instruction INT, target INT, kind TEXT);
+                    INSERT INTO code_calls VALUES (16, 5, 32, 'call'), (32, 9, 64, 'call');
+                    CREATE TABLE field_accesses(address INT, instruction INT, message TEXT, field TEXT, access TEXT, null_check TEXT);
+                    INSERT INTO field_accesses VALUES (80, 4, 'SC_FACTORY_OP_RET', 'Value', 'read', 'throws'), (80, 9, 'SC_FACTORY_OP_RET', 'Value', 'read', 'throws');
+                    """;
+                create.ExecuteNonQuery();
+            }
+            var withCode = Path.Combine(root, "protocol", "with-code.sqlite");
+            counts = EndfieldProtocolDatabase.Write(schema, code, Path.Combine(root, "vfs", "Lua"), root, mask, withCode);
+            AssertEqual(2, counts.LuaSends, "Lua send rows");
+            AssertEqual(1, counts.FieldReads, "field read rows");
+            connection.Close();
+            using var second = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + withCode + ";Pooling=False");
+            second.Open();
+            string QueryCode(string sql)
+            {
+                using var command = second.CreateCommand();
+                command.CommandText = sql;
+                using var reader = command.ExecuteReader();
+                var rows = new List<string>();
+                while (reader.Read())
+                    rows.Add(string.Join("|", Enumerable.Range(0, reader.FieldCount).Select(i => reader.IsDBNull(i) ? "" : Convert.ToString(reader.GetValue(i), System.Globalization.CultureInfo.InvariantCulture))));
+                return string.Join(";", rows);
+            }
+            AssertEqual("factorySystem.SendFactoryOp|2|vfs/Lua/UI/Ctrl.lua|3|Beyond.Gameplay.FactorySystem.SendFactoryOp|CS_FACTORY_OP|call Beyond.Gameplay.FactorySystem._SendOp;"
+                + "mail.SendNothing|1|vfs/Lua/UI/Ctrl.lua|4|||", QueryCode("SELECT * FROM lua_sends ORDER BY call"), "lua_sends");
+            AssertEqual("Beyond.Gameplay.FactorySystem._SendOp|Beyond.Gameplay.UIBusSender.Send", QueryCode("SELECT * FROM sender_calls"), "sender_calls");
+            AssertEqual("SC_FACTORY_OP_RET|Value|Beyond.Gameplay.FactorySystem._OnRet|0x50|throws|2", QueryCode("SELECT * FROM field_reads"), "field_reads");
         }
         finally
         {

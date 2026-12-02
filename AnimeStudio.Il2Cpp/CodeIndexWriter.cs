@@ -25,7 +25,8 @@ namespace AnimeStudio.Il2Cpp
     /// (<c>generic_bodies</c> names those, for example <c>T Proto.ProtoBufFactory.Allocate&lt;Proto.CS_X&gt;</c>; view
     /// <c>generic_calls</c>);</item>
     /// <item><c>field_accesses</c>: the protocol message fields a body writes or reads with plain stores and loads (accessors
-    /// the compiler inlined), found by following messages through registers (<see cref="MessageFieldTracker"/>);</item>
+    /// the compiler inlined), found by following messages through registers (<see cref="MessageFieldTracker"/>); a read's
+    /// <c>null_check</c> says whether the loaded value is tested for null before use (checked, throws, unchecked, unused);</item>
     /// <item>views <c>method_refs</c> and <c>method_calls</c> join them to every method at that address (identical bodies
     /// are folded, so one body can serve several methods), <c>send_sites</c> lists, like the corpus's protocol.sqlite,
     /// the methods outside Proto that use a top-level protocol type (a CS_ request is usually allocated through
@@ -36,7 +37,7 @@ namespace AnimeStudio.Il2Cpp
     /// </summary>
     public static class CodeIndexWriter
     {
-        public const int SchemaVersion = 4;
+        public const int SchemaVersion = 5;
 
         /// <summary>Counts of the written index.</summary>
         public sealed class Summary
@@ -67,7 +68,7 @@ namespace AnimeStudio.Il2Cpp
             CREATE TABLE code_ref_rows(address INT, instruction INT, target_id INT);
             CREATE TABLE code_calls(address INT, instruction INT, target INT, kind TEXT);
             CREATE TABLE generic_bodies(address INT, method TEXT, owner TEXT, name TEXT);
-            CREATE TABLE field_accesses(address INT, instruction INT, message TEXT, field TEXT, access TEXT);
+            CREATE TABLE field_accesses(address INT, instruction INT, message TEXT, field TEXT, access TEXT, null_check TEXT);
             CREATE VIRTUAL TABLE search USING fts5(kind, id UNINDEXED, image, type_name, name, signature);
             """;
 
@@ -85,7 +86,7 @@ namespace AnimeStudio.Il2Cpp
             CREATE INDEX code_calls_target ON code_calls(target);
             CREATE INDEX generic_bodies_address ON generic_bodies(address);
             CREATE INDEX field_accesses_address ON field_accesses(address);
-            CREATE VIEW method_field_accesses AS SELECT m.id AS method_id, m.type_name, m.name AS method, a.message, a.field, a.access, a.instruction
+            CREATE VIEW method_field_accesses AS SELECT m.id AS method_id, m.type_name, m.name AS method, a.message, a.field, a.access, a.null_check, a.instruction
                 FROM field_accesses a JOIN methods m ON m.address = a.address;
             CREATE VIEW generic_calls AS SELECT c.address AS caller_address, caller.id AS caller_id, caller.type_name AS caller_type,
                 caller.name AS caller, g.method AS callee, g.owner AS callee_type, g.name AS callee_name, c.kind, c.instruction
@@ -261,7 +262,7 @@ namespace AnimeStudio.Il2Cpp
             SqliteCommand insertSearch, Summary summary, MessageFieldTracker tracker, IReadOnlyDictionary<ulong, (bool IsStatic, string?[] Parameters)> bodyParameters,
             IReadOnlyDictionary<ulong, string> allocators)
         {
-            var insertAccess = Command(connection, "INSERT INTO field_accesses VALUES ($1, $2, $3, $4, $5)");
+            var insertAccess = Command(connection, "INSERT INTO field_accesses VALUES ($1, $2, $3, $4, $5, $6)");
             var accesses = new List<MessageFieldTracker.Access>();
             var targetAllocates = new Dictionary<int, string>();
             var binary = context.Binary;
@@ -299,11 +300,7 @@ namespace AnimeStudio.Il2Cpp
                     {
                         accesses.Clear();
                         tracker.Observe(instruction, allocates, accesses);
-                        foreach (var access in accesses)
-                        {
-                            Run(insertAccess, (long)start, access.Instruction, access.Type, access.Field, access.Write ? "write" : "read");
-                            summary.FieldAccesses++;
-                        }
+                        InsertAccesses(insertAccess, start, accesses, summary);
                     }
                     if (instruction.FlowControl is FlowControl.Call or FlowControl.UnconditionalBranch && instruction.Op0Kind is OpKind.NearBranch64 or OpKind.NearBranch32
                         && instruction.NearBranchTarget is var target && (target < start || target >= end) && bodies.Contains(target))
@@ -343,6 +340,18 @@ namespace AnimeStudio.Il2Cpp
                     Run(insertRef, (long)start, offset, reference);
                     summary.References++;
                 }
+                accesses.Clear();
+                tracker.End(accesses);
+                InsertAccesses(insertAccess, start, accesses, summary);
+            }
+        }
+
+        private static void InsertAccesses(SqliteCommand insert, ulong start, List<MessageFieldTracker.Access> accesses, Summary summary)
+        {
+            foreach (var access in accesses)
+            {
+                Run(insert, (long)start, access.Instruction, access.Type, access.Field, access.Write ? "write" : "read", access.Check);
+                summary.FieldAccesses++;
             }
         }
 

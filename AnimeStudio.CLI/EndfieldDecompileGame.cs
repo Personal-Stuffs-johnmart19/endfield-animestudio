@@ -855,7 +855,7 @@ namespace AnimeStudio.CLI
                     var counts = EndfieldProtocolDatabase.Write(protocolSchema, File.Exists(codeIndex) ? codeIndex : null, Directory.Exists(lua) ? lua : null, output,
                         File.Exists(mask) ? mask : null, Path.Combine(output, EndfieldProtocolDatabase.OutputFolder, EndfieldProtocolDatabase.OutputFile));
                     Console.WriteLine($"[protocol] {counts.Messages} messages, {counts.Pairs} pairs, {counts.LuaRefs} Lua references, {counts.SendSites} send sites, " +
-                        $"{counts.Handlers} handlers, {counts.FieldUses} field uses" +
+                        $"{counts.Handlers} handlers, {counts.FieldUses} field uses, {counts.LuaSends} Lua send rows, {counts.FieldReads} field reads" +
                         (File.Exists(codeIndex) ? "" : " (no code-index.sqlite: no send sites, handlers or field use)") +
                         (Directory.Exists(lua) ? "" : " (no vfs/Lua: no Lua references)") + (File.Exists(mask) ? "." : " (no network mask)."));
                 });
