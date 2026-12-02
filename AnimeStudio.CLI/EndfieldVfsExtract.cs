@@ -263,7 +263,12 @@ namespace AnimeStudio.CLI
                             var key = $"{entry.HashDirectory}/{file.FileName}";
                             var fileDecoder = FileDecoder(block.Decoder, file.FileName);
                             // A file kept raw before its decoder existed is decoded now; finished files are otherwise reused.
-                            if (completed.TryGetValue(key, out var done) && done.Outputs.All(IsComplete) && (done.Decoded || fileDecoder == "raw"))
+                            // A game update that changes a file changes its data MD5 (rows from older ledgers: its chunk, named by
+                            // content MD5, or its length); such a file is extracted again instead of keeping the old output.
+                            var dataMd5 = file.FileDataMd5.ToString("X32");
+                            if (completed.TryGetValue(key, out var done) && done.Outputs.All(IsComplete) && (done.Decoded || fileDecoder == "raw")
+                                && (done.DataMd5 != null ? string.Equals(done.DataMd5, dataMd5, StringComparison.OrdinalIgnoreCase)
+                                    : string.Equals(done.Chunk, chunk.FileName, StringComparison.OrdinalIgnoreCase) && done.Length == file.Length))
                             {
                                 Interlocked.Increment(ref block.Resumed);
                                 if (done.Decoded)
@@ -280,6 +285,7 @@ namespace AnimeStudio.CLI
                                 ["blockType"] = block.BlockType,
                                 ["chunk"] = chunk.FileName,
                                 ["length"] = file.Length,
+                                ["dataMd5"] = dataMd5,
                             };
                             if (chunkPath == null)
                             {
@@ -636,7 +642,8 @@ namespace AnimeStudio.CLI
         }
 
         private sealed record OutputFile(string Path, long Length, long? WriteTicks);
-        private sealed record LedgerFile(bool Decoded, string Format, OutputFile[] Outputs);
+        /// <summary>A finished file: its decode status and outputs, and the chunk and length it was extracted from.</summary>
+        private sealed record LedgerFile(bool Decoded, string Format, OutputFile[] Outputs, string Chunk, long? Length, string DataMd5);
 
         private static bool IsComplete(OutputFile output)
         {
@@ -678,7 +685,7 @@ namespace AnimeStudio.CLI
                         var outputFiles = outputs.Select((path, i) => new OutputFile(
                             EndfieldDumpProcessors.ResolveContainedPath(root, (string)path, rejectReparsePoints: true),
                             (long)sizes[i], ticks?.Count == outputs.Count ? (long?)ticks[i] : null)).ToArray();
-                        completed[key] = new LedgerFile(status == "decoded", (string)row["format"] ?? "unknown", outputFiles);
+                        completed[key] = new LedgerFile(status == "decoded", (string)row["format"] ?? "unknown", outputFiles, (string)row["chunk"], (long?)row["length"], (string)row["dataMd5"]);
                     }
                     catch (Exception e) when (e is EndfieldVfsException or ArgumentException or FormatException or OverflowException)
                     {

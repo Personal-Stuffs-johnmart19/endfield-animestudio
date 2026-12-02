@@ -17,6 +17,17 @@ namespace AnimeStudio
         public bool Silent = false;
         public bool SkipProcess = false;
         public bool ResolveDependencies = false;
+
+        /// <summary>
+        /// With dependency resolution and CAB maps: load only the selected files, and load each dependency bundle the
+        /// first time a PPtr points into it, instead of the whole transitive dependency closure up front (for Endfield
+        /// that closure is most of the game, tens of gigabytes held in memory per chunk).
+        /// </summary>
+        public bool LoadDependenciesOnDemand = false;
+        private readonly HashSet<string> onDemandTried = new(StringComparer.OrdinalIgnoreCase);
+        private bool loadingOnDemand;
+        /// <summary>Dependency bundles (CAB names) loaded on demand since the last <see cref="Clear"/>.</summary>
+        public int OnDemandDependencyCount { get; private set; }
         // Explicit serialized dependency files (e.g. the selected player's
         // built-in Unity resources). They are parsed with each input batch,
         // independently of filter_data, but do not select export outputs.
@@ -131,7 +142,7 @@ namespace AnimeStudio
                 toReadFile = files;
             }
 
-            if (ResolveDependencies)
+            if (ResolveDependencies && !LoadDependenciesOnDemand)
                 toReadFile = AssetsHelper.ProcessDependencies(toReadFile, DependencyRootOffsets(toReadFile));
             Load(toReadFile);
 
@@ -391,14 +402,14 @@ namespace AnimeStudio
                     var assetsFile = new SerializedFile(reader, this);
                     CheckStrippedVersion(assetsFile);
                     assetsFileList.Add(assetsFile);
-                    assetsFileIndexCache.Add(assetsFile.fileName, assetsFileList.Count - 1);
+                    AddIndexCache(assetsFile.fileName, assetsFileList.Count - 1);
                     assetsFileListHash.Add(assetsFile.fileName);
 
                     // External lookup does recursive Directory.GetFiles scans. Skip it when
                     // dependencies are not being resolved (map builds, single-file loads) —
                     // HSR-style CAB externals are almost never real on-disk files and the
                     // repeated full-directory scans dominate both CPU and temporary allocations.
-                    if (ResolveDependencies)
+                    if (ResolveDependencies && !LoadDependenciesOnDemand)
                     {
                         foreach (var sharedFile in assetsFile.m_Externals)
                         {
@@ -468,7 +479,7 @@ namespace AnimeStudio
                     }
                     CheckStrippedVersion(assetsFile);
                     assetsFileList.Add(assetsFile);
-                    assetsFileIndexCache.Add(assetsFile.fileName, assetsFileList.Count - 1);
+                    AddIndexCache(assetsFile.fileName, assetsFileList.Count - 1);
                     assetsFileListHash.Add(assetsFile.fileName);
                 }
                 catch (Exception e)
@@ -1000,6 +1011,60 @@ namespace AnimeStudio
             assetsFileIndexCache.Clear();
         }
 
+        /// <summary>Records a loaded file's index; a file loaded on demand replaces the "not loaded" (-1) a failed lookup cached.</summary>
+        private void AddIndexCache(string fileName, int index)
+        {
+            if (assetsFileIndexCache.TryAdd(fileName, index))
+                return;
+            if (assetsFileIndexCache[fileName] >= 0)
+                throw new ArgumentException($"An assets file named {fileName} is already loaded.");
+            assetsFileIndexCache[fileName] = index;
+        }
+
+        /// <summary>
+        /// Loads the bundle that holds a serialized file (CAB) the first time a PPtr points into it, when
+        /// <see cref="LoadDependenciesOnDemand"/> is set: only that bundle is read, and only its objects are read and
+        /// processed. Returns true when the file is loaded afterwards.
+        /// </summary>
+        internal bool TryLoadDependency(string cabName)
+        {
+            if (!ResolveDependencies || !LoadDependenciesOnDemand || loadingOnDemand || string.IsNullOrEmpty(cabName))
+                return false;
+            if (!onDemandTried.Add(cabName))
+                return false;
+            if (!AssetsHelper.TryGetCABLocation(cabName, out var fullPath, out var offset) || !File.Exists(fullPath))
+                return false;
+            loadingOnDemand = true;
+            var silent = (Logger.Silent, Progress.Silent);
+            try
+            {
+                (Logger.Silent, Progress.Silent) = (true, true);
+                var firstFile = assetsFileList.Count;
+                AssetsHelper.AddCABOffset(cabName, fullPath, offset);
+                importFiles.Add(fullPath);
+                importFilesHash.Add(Path.GetFileName(fullPath));
+                LoadFile(fullPath);
+                importFiles.Clear();
+                importFilesHash.Clear();
+                noexistFiles.Clear();
+                AssetsHelper.ClearOffsets();
+                if (assetsFileList.Count == firstFile)
+                    return false;
+                OnDemandDependencyCount++;
+                if (!SkipProcess)
+                {
+                    ReadAssets(firstFile);
+                    ProcessAssets(firstFile);
+                }
+                return assetsFileIndexCache.TryGetValue(cabName, out var index) && index >= 0;
+            }
+            finally
+            {
+                (Logger.Silent, Progress.Silent) = silent;
+                loadingOnDemand = false;
+            }
+        }
+
         public void Clear()
         {
             Logger.Verbose("Cleaning up...");
@@ -1010,6 +1075,8 @@ namespace AnimeStudio
 
             ClearLoadedAssets();
             OffsetData.Clear();
+            onDemandTried.Clear();
+            OnDemandDependencyCount = 0;
             assetsFileListHash.Clear();
 
             tokenSource.Dispose();
@@ -1046,14 +1113,15 @@ namespace AnimeStudio
             }
         }
 
-        private void ReadAssets()
+        private void ReadAssets(int firstFile = 0)
         {
             Logger.Info("Read assets...");
 
-            var progressCount = assetsFileList.Sum(x => x.m_Objects.Count);
+            var files = assetsFileList.Skip(firstFile).ToList();
+            var progressCount = files.Sum(x => x.m_Objects.Count);
             int i = 0;
             Progress.Reset();
-            foreach (var assetsFile in assetsFileList)
+            foreach (var assetsFile in files)
             {
                 foreach (var objectInfo in assetsFile.m_Objects)
                 {
@@ -1154,9 +1222,10 @@ namespace AnimeStudio
         /// </summary>
         internal static bool ShouldReplaceSpriteAtlas(bool oldAtlasLoaded, bool oldAtlasIsVariant) => oldAtlasLoaded && oldAtlasIsVariant;
 
-        private void ProcessAssets()
+        private void ProcessAssets(int firstFile = 0)
         {
             Logger.Info("Process Assets...");
+            var files = assetsFileList.Skip(firstFile).ToList();
 
             var separateMeshes = new Dictionary<string, PPtr<Mesh>>();
             var avatars = new List<GameObject>();
@@ -1166,7 +1235,7 @@ namespace AnimeStudio
             {   
                 // TODO: Refactor this to decrease the number of meshes. Possibly do this after we build the hierarchy to discover unused meshes (which are likely to be SeparateMeshes...)
                 // TODO: Somehow RE the behavior used to swap meshes to determine exact mappings instead of guessing by name...
-                foreach (var assetsFile in assetsFileList)
+                foreach (var assetsFile in files)
                 {
                     foreach (var obj in assetsFile.Objects)
                     {
@@ -1201,7 +1270,7 @@ namespace AnimeStudio
                 Logger.Info($"Found {separateMeshes.Count} SeparateMeshes");
             }
             
-            foreach (var assetsFile in assetsFileList)
+            foreach (var assetsFile in files)
             {
                 foreach (var obj in assetsFile.Objects)
                 {

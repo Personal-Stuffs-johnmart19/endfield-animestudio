@@ -459,6 +459,7 @@ namespace AnimeStudio.CLI
                             throw new InvalidDataException($"Fallback CABMap {fallback.FullName} could not be loaded.");
                     }
                     assetsManager.ResolveDependencies = true;
+                    assetsManager.LoadDependenciesOnDemand = o.LoadDependenciesOnDemand;
                 }
                 else
                 {

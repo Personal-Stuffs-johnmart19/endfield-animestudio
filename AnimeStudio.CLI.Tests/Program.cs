@@ -1651,10 +1651,11 @@ static class Program
                 AssertEqual(1, indexSummary.RootElement.GetProperty("verifiedFileCount").GetInt32(), "rebuilt index verifies the source");
             AssertEqual(2, EndfieldDecompileGame.Run([.. args, "--require-fully-decoded"]), "strict completion rejects raw or partial output");
 
+            // A game update (here the Terrain block changes): the output records what each step read, so the run follows the
+            // update without --adopt-existing and extracts the changed file again instead of keeping the old bytes.
             WriteAuditBlock(streaming, EndfieldVfsBlockType.Terrain, "Data/terrain.bin", [4, 5, 6]);
-            AssertThrowsWithMessage<InvalidDataException>(() => EndfieldDecompileGame.Run(args),
-                "different inputs", "changed metadata cannot mix builds in one output");
-            AssertBytesEqual(content, File.ReadAllBytes(file), "identity refusal preserves existing output");
+            EndfieldDecompileGame.Run(args);
+            AssertBytesEqual(new byte[] { 4, 5, 6 }, File.ReadAllBytes(file), "a game update re-extracts the changed file");
             // Asked explicitly, the output is continued: finished steps are kept and --redo rebuilds the named ones.
             EndfieldDecompileGame.Run([.. args, "--adopt-existing", "--redo", "vfs"]);
             EndfieldDecompileGame.Run(args);

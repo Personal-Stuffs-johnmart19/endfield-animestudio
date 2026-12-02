@@ -56,6 +56,7 @@ namespace AnimeStudio.GUI
         private async Task PrepareEndfieldLoad(IEnumerable<string> paths)
         {
             Studio.assetsManager.ResolveDependencies = enableResolveDependencies.Checked;
+            Studio.assetsManager.LoadDependenciesOnDemand = false;
             if (Studio.Game?.Type != GameType.ArknightsEndfield || !string.IsNullOrEmpty(Properties.Settings.Default.selectedCABMapName))
                 return;
             var install = paths.Select(InstallContaining).FirstOrDefault(i => i != null);
@@ -81,6 +82,8 @@ namespace AnimeStudio.GUI
             foreach (var fallback in maps.Skip(1))
                 AssetsHelper.LoadCABMapFallback(fallback);
             Studio.assetsManager.ResolveDependencies = true;
+            // Only the bundles the loaded assets reference are read, as the game does; the full closure is most of the game.
+            Studio.assetsManager.LoadDependenciesOnDemand = true;
             StatusStripUpdate($"Loaded {maps.Count} bundle dependency maps for {install}.");
         }
 

@@ -663,7 +663,7 @@ namespace AnimeStudio
             var mihoyoBinDataNames = new List<(PPtr<Object>, string)>();
             var objectAssetItemDic = new Dictionary<Object, AssetEntry>();
             var animators = new List<(PPtr<Object>, AssetEntry)>();
-            foreach (var assetsFile in assetsManager.assetsFileList)
+            foreach (var assetsFile in assetsManager.assetsFileList.ToList())
             {
                 foreach (var objInfo in assetsFile.m_Objects)
                 {

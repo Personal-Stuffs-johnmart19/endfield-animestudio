@@ -64,6 +64,10 @@ namespace AnimeStudio
                     }
                 }
 
+                // Not loaded: with on-demand dependencies, load the bundle that holds it (once per file name).
+                if (index < 0 && assetsManager.TryLoadDependency(assetsFile.m_Externals[m_FileID - 1].fileName))
+                    index = assetsFileIndexCache.TryGetValue(assetsFile.m_Externals[m_FileID - 1].fileName, out var loaded) ? loaded : -1;
+
                 if (index >= 0)
                 {
                     result = assetsFileList[index];

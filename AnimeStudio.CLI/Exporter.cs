@@ -298,6 +298,8 @@ namespace AnimeStudio.CLI
                 {
                     if (IsFontPlaceholderZeroSizeTexture(item, m_Texture2D))
                     {
+                        // The image path was claimed but only the marker is written.
+                        ExportManifestJsonlWriter.Current?.Retract(exportFullPath);
                         return ExportEmptyTexture2DMarker(item, m_Texture2D, exportPath, type);
                     }
                     LogTexture2DNoOutput(item, m_Texture2D);
@@ -22234,6 +22236,8 @@ namespace AnimeStudio.CLI
                 return false;
             if (convert.MeshList.Count == 0)
             {
+                // The FBX path was claimed but only the marker is written.
+                ExportManifestJsonlWriter.Current?.Retract(fbxExportPath);
                 return ExportEmptyAnimatorMarker(item, m_Animator, convert, exportPath, "no_mesh");
             }
             if (options.exportMaterials)

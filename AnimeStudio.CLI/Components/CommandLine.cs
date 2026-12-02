@@ -27,6 +27,7 @@ namespace AnimeStudio.CLI
 
             rootCommand.Options.Add(optionsBinder.Silent);
             rootCommand.Options.Add(optionsBinder.StrictExport);
+            rootCommand.Options.Add(optionsBinder.LoadDependenciesOnDemand);
             rootCommand.Options.Add(optionsBinder.LoggerFlags);
             rootCommand.Options.Add(optionsBinder.TypeFilter);
             rootCommand.Options.Add(optionsBinder.NameFilter);
@@ -82,6 +83,7 @@ namespace AnimeStudio.CLI
     {
         public bool Silent { get; set; }
         public bool StrictExport { get; set; }
+        public bool LoadDependenciesOnDemand { get; set; }
         public LoggerEvent[] LoggerFlags { get; set; }
         public string[] TypeFilter { get; set; }
         public Regex[] NameFilter { get; set; }
@@ -127,6 +129,7 @@ namespace AnimeStudio.CLI
     {
         public readonly Option<bool> Silent;
         public readonly Option<bool> StrictExport;
+        public readonly Option<bool> LoadDependenciesOnDemand;
         public readonly Option<LoggerEvent[]> LoggerFlags;
         public readonly Option<string[]> TypeFilter;
         public readonly Option<Regex[]> NameFilter;
@@ -172,6 +175,10 @@ namespace AnimeStudio.CLI
             Silent = new Option<bool>("--silent")
             {
                 Description = "Hide log messages."
+            };
+            LoadDependenciesOnDemand = new Option<bool>("--load_dependencies_on_demand")
+            {
+                Description = "With --map_op Load: load each dependency bundle when an asset first references it, instead of the whole dependency closure up front (much less memory)."
             };
             StrictExport = new Option<bool>("--strict_export")
             {
@@ -519,6 +526,7 @@ namespace AnimeStudio.CLI
         {
             Silent = parseResult.GetValue(Silent),
             StrictExport = parseResult.GetValue(StrictExport),
+            LoadDependenciesOnDemand = parseResult.GetValue(LoadDependenciesOnDemand),
             LoggerFlags = parseResult.GetValue(LoggerFlags),
             TypeFilter = parseResult.GetValue(TypeFilter),
             NameFilter = parseResult.GetValue(NameFilter),

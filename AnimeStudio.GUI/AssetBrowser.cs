@@ -250,7 +250,7 @@ namespace AnimeStudio.GUI
             var objectAssetItemDic = new Dictionary<Object, AssetItem>();
             var mihoyoBinDataNames = new List<(PPtr<Object>, string)>();
             var containers = new List<(PPtr<Object>, string)>();
-            foreach (var assetsFile in assetsManager.assetsFileList)
+            foreach (var assetsFile in assetsManager.assetsFileList.ToList())
             {
                 foreach (var asset in assetsFile.Objects)
                 {

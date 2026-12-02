@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace AnimeStudio.CLI
 {
@@ -24,7 +26,7 @@ namespace AnimeStudio.CLI
         private readonly string finalPath;
         private readonly string temporaryPath;
         private readonly string outputRoot;
-        private readonly StreamWriter writer;
+        private StreamWriter writer;
         private long outputCount;
         private long excludedCount;
         private bool completed;
@@ -77,6 +79,39 @@ namespace AnimeStudio.CLI
             }
         }
 
+        private readonly HashSet<string> retracted = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Withdraws an output path that was claimed but then not written because the exporter wrote a different file
+        /// (for example an empty-asset marker instead of the image or FBX); its row is dropped when the manifest completes.
+        /// </summary>
+        public void Retract(string outputPath)
+        {
+            var relative = Path.GetRelativePath(outputRoot, Path.GetFullPath(outputPath)).Replace('\\', '/');
+            lock (sync)
+                retracted.Add(relative);
+        }
+
+        /// <summary>Rewrites the rows written so far without the output rows of retracted paths.</summary>
+        private void DropRetractedRows()
+        {
+            writer.Flush();
+            writer.Dispose();
+            var kept = new List<string>();
+            foreach (var line in File.ReadLines(temporaryPath))
+            {
+                var row = JObject.Parse(line);
+                if ((string)row["kind"] == "output" && retracted.Contains((string)row["output"] ?? ""))
+                {
+                    outputCount--;
+                    continue;
+                }
+                kept.Add(line);
+            }
+            File.WriteAllLines(temporaryPath, kept, new UTF8Encoding(false));
+            writer = new StreamWriter(new FileStream(temporaryPath, FileMode.Append, FileAccess.Write, FileShare.Read), new UTF8Encoding(false), 64 * 1024);
+        }
+
         /// <summary>An object whose path was claimed but not written: not exactly decodable.</summary>
         public void RecordExcluded(AssetItem item, string reason)
         {
@@ -104,6 +139,8 @@ namespace AnimeStudio.CLI
             lock (sync)
             {
                 if (completed) return;
+                if (retracted.Count > 0)
+                    DropRetractedRows();
                 writer.WriteLine(JsonConvert.SerializeObject(new
                 {
                     kind = "summary",

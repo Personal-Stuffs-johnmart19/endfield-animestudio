@@ -88,7 +88,29 @@ namespace AnimeStudio.CLI
             public SortedDictionary<string, string> Done { get; set; } = new(StringComparer.Ordinal);
             /// <summary>The AnimeStudio build that completed each step (absent in outputs written before it was recorded).</summary>
             public SortedDictionary<string, string> StepTools { get; set; } = new(StringComparer.Ordinal);
+            /// <summary>
+            /// A fingerprint of the input files each finished step consumed (block chunk names, which are content MD5s, and
+            /// lengths; the managed binaries; the player files). A step whose fingerprint changed, for example after a game
+            /// hotfix, is rebuilt; the others are kept.
+            /// </summary>
+            public SortedDictionary<string, string> StepInputs { get; set; } = new(StringComparer.Ordinal);
         }
+
+        /// <summary>The VFS block types each step reads (null: every block the vfs step extracts).</summary>
+        private static readonly Dictionary<string, string[]?> StepBlocks = new(StringComparer.Ordinal)
+        {
+            ["vfs"] = null,
+            ["index"] = null,
+            ["memorypack"] = new[] { "JsonData", "JsonLipChinese", "JsonLipEnglish", "JsonLipJapanese", "JsonLipKorean" },
+            ["flatbuffers"] = new[] { "Streaming", "DynamicStreaming" },
+            ["terrain"] = new[] { "Terrain" },
+            ["iv"] = new[] { "IV" },
+            ["ifix"] = new[] { "IFixPatchOut" },
+            ["cabmaps"] = new[] { "Bundle", "InitBundle" },
+        };
+
+        /// <summary>Steps that also read the managed dump, so a new game binary rebuilds them.</summary>
+        private static readonly HashSet<string> ManagedConsumers = new(StringComparer.Ordinal) { "il2cpp", "memorypack", "flatbuffers", "ifix" };
 
         private sealed record Failure(string Step, string Item, string Error);
 
@@ -233,7 +255,28 @@ namespace AnimeStudio.CLI
             Directory.CreateDirectory(stateDir);
             using var runLock = new FileStream(Path.Combine(stateDir, "run.lock"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
             var statePath = Path.Combine(stateDir, "state.json");
-            var state = ReadState(statePath, output, identity, adoptExisting);
+            var state = ReadState(statePath, output, identity, adoptExisting, out var inputsChanged);
+            string? StepFingerprint(string step)
+            {
+                if (!StepBlocks.TryGetValue(step, out var blockTypes) && !ManagedConsumers.Contains(step) && step != "loose")
+                    return null;
+                var rows = new List<string>();
+                if (StepBlocks.ContainsKey(step))
+                    foreach (var entry in catalog.Where(e => e.CanonicalInfo != null && (blockTypes == null || blockTypes.Contains(e.CanonicalInfo.BlockType.ToString())))
+                        .OrderBy(e => e.HashDirectory, StringComparer.Ordinal))
+                    {
+                        rows.Add(entry.HashDirectory);
+                        rows.AddRange(entry.CanonicalInfo!.Chunks.Select(c => c.FileName + ":" + c.Length));
+                    }
+                if (ManagedConsumers.Contains(step) && inputs != null)
+                    foreach (var file in new[] { inputs.BinaryPath, inputs.MetadataPath }.Where(File.Exists))
+                        rows.Add(file + ":" + new FileInfo(file).Length + ":" + File.GetLastWriteTimeUtc(file).Ticks);
+                if (step == "loose")
+                    rows.AddRange(looseFiles.Where(File.Exists).Select(f => f + ":" + new FileInfo(f).Length + ":" + File.GetLastWriteTimeUtc(f).Ticks));
+                return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", rows))));
+            }
+            if (inputsChanged)
+                Console.WriteLine("[resume] The game files changed since the last run (for example a hotfix); steps whose input files changed are rebuilt, the others are kept.");
             var toolBuild = ToolBuild();
             foreach (var step in redo)
             {
@@ -292,8 +335,17 @@ namespace AnimeStudio.CLI
                     return false;
                 if (state.Done.ContainsKey(step) && outputExists && step != "assets" && step != "report")
                 {
-                    Console.WriteLine($"[{step}] already done; skipping.");
-                    return false;
+                    var fingerprint = StepFingerprint(step);
+                    var recorded = state.StepInputs.TryGetValue(step, out var saved);
+                    // A state written before fingerprints existed keeps its steps unless the inputs changed.
+                    if (fingerprint == null || (recorded ? saved == fingerprint : !inputsChanged))
+                    {
+                        if (fingerprint != null && !recorded)
+                            state.StepInputs[step] = fingerprint;
+                        Console.WriteLine($"[{step}] already done; skipping.");
+                        return false;
+                    }
+                    Console.WriteLine($"[{step}] its input files changed since it finished; rebuilding.");
                 }
                 state.Done.Remove(step);
                 if (step != "assets")
@@ -308,6 +360,8 @@ namespace AnimeStudio.CLI
                 {
                     state.Done[step] = DateTime.UtcNow.ToString("o");
                     state.StepTools[step] = toolBuild;
+                    if (StepFingerprint(step) is { } fingerprint)
+                        state.StepInputs[step] = fingerprint;
                 }
                 Save();
             }
@@ -347,7 +401,7 @@ namespace AnimeStudio.CLI
                         Fail("vfs", "catalog", "No VFS blocks found.");
                         return;
                     }
-                    var options = new EndfieldVfsExtract.Options { Primary = roots.Primary, Fallback = roots.Fallback, Supplements = roots.Supplements, Output = vfsDir, VerifyMd5 = verify, AdoptExisting = adoptExisting };
+                    var options = new EndfieldVfsExtract.Options { Primary = roots.Primary, Fallback = roots.Fallback, Supplements = roots.Supplements, Output = vfsDir, VerifyMd5 = verify, AdoptExisting = adoptExisting || inputsChanged };
                     foreach (var entry in catalog.Where(e => !IsBundle(e)))
                         options.BlockHashes.Add(entry.HashDirectory);
                     if (options.BlockHashes.Count == 0)
@@ -597,7 +651,7 @@ namespace AnimeStudio.CLI
                             DeleteChunkStaging(stateDir, staging);
                             Directory.CreateDirectory(staging);
                             var manifest = Path.Combine(staging, "_export-manifest.jsonl");
-                            var childArgs = new List<string> { chunkPath, staging, "--game", "ArknightsEndfield", "--export_type", "Convert", "--strict_export", "--silent", "--export_manifest_jsonl", manifest };
+                            var childArgs = new List<string> { chunkPath, staging, "--game", "ArknightsEndfield", "--export_type", "Convert", "--strict_export", "--silent", "--export_manifest_jsonl", manifest, "--load_dependencies_on_demand" };
                             var dummyDlls = Path.Combine(il2cppDir, "DummyDll");
                             if (state.Done.ContainsKey("il2cpp") && Directory.Exists(dummyDlls))
                                 childArgs.AddRange(new[] { "--dummy_dlls", dummyDlls });
@@ -842,13 +896,22 @@ namespace AnimeStudio.CLI
         private static bool IsBundle(EndfieldVfsCatalogEntry entry) =>
             entry.CanonicalInfo?.BlockType is EndfieldVfsBlockType.Bundle or EndfieldVfsBlockType.InitialBundle;
 
-        private static State ReadState(string path, string output, string identity, bool adoptExisting)
+        private static State ReadState(string path, string output, string identity, bool adoptExisting, out bool inputsChanged)
         {
+            inputsChanged = false;
             if (File.Exists(path))
             {
                 var state = JsonConvert.DeserializeObject<State>(File.ReadAllText(path));
                 if (state != null && string.Equals(state.InputIdentity, identity, StringComparison.Ordinal))
                     return state;
+                inputsChanged = state != null;
+                // A state with input fingerprints knows what each step read: changed game files (an update or hotfix)
+                // only rebuild the steps whose inputs changed, without --adopt-existing.
+                if (state != null && state.StepInputs.Count > 0)
+                {
+                    state.InputIdentity = identity;
+                    return state;
+                }
                 if (state != null && adoptExisting)
                 {
                     Console.WriteLine("[resume] Continuing an output whose saved inputs differ from this run (an older AnimeStudio state format, or changed game files or options). " +

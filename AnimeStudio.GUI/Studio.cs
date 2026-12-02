@@ -320,7 +320,7 @@ namespace AnimeStudio.GUI
             var assetBundleName = "";
 
             var fastAssetItemFilterData = new HashSet<AssetFilterDataItem>(assetsManager.FilterData.Items, new AssetFilterDataItemEqualityComparer());
-            foreach (var assetsFile in assetsManager.assetsFileList)
+            foreach (var assetsFile in assetsManager.assetsFileList.ToList())
             {
                 foreach (var asset in assetsFile.Objects)
                 {
@@ -626,7 +626,7 @@ namespace AnimeStudio.GUI
         public static Dictionary<string, SortedDictionary<int, TypeTreeItem>> BuildClassStructure()
         {
             var typeMap = new Dictionary<string, SortedDictionary<int, TypeTreeItem>>();
-            foreach (var assetsFile in assetsManager.assetsFileList)
+            foreach (var assetsFile in assetsManager.assetsFileList.ToList())
             {
                 if (assetsManager.tokenSource.IsCancellationRequested)
                 {
