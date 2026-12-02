@@ -162,28 +162,52 @@ namespace AnimeStudio.Il2Cpp
             var outputFromInput = Path.GetRelativePath(jsonRoot, outputRoot);
             if (outputFromInput != ".." && !outputFromInput.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(outputFromInput))
                 throw new ArgumentException("Choose a MemoryPack output folder outside the input tree.");
+            var files = Directory.EnumerateFiles(jsonRoot, "*", SearchOption.AllDirectories)
+                .Select(f => Path.GetRelativePath(jsonRoot, f).Replace('\\', '/')).ToList();
+            return DecodeTree(files, relative => File.ReadAllBytes(Path.Combine(jsonRoot, relative)), outputRoot, log, cancellationToken,
+                relative => ReadHead(Path.Combine(jsonRoot, relative)));
+        }
+
+        /// <summary>
+        /// Decodes the binary files among <paramref name="files"/> (paths relative to the Data/Json folder, '/' separated)
+        /// read through <paramref name="read"/>: an extracted folder or a VFS block read in memory. Files are taken one
+        /// top-level entry (folder or file) at a time, as the folder overload does.
+        /// </summary>
+        public MemoryPackTreeSummary DecodeTree(IReadOnlyCollection<string> files, Func<string, byte[]> read, string outputRoot, Action<string>? log = null,
+            CancellationToken cancellationToken = default, Func<string, byte[]>? head = null)
+        {
             var summary = new MemoryPackTreeSummary();
             Directory.CreateDirectory(outputRoot);
             using var results = new StreamWriter(Path.Combine(outputRoot, "decode-results.jsonl"), false, new UTF8Encoding(false));
-            foreach (var entry in Directory.EnumerateFileSystemEntries(jsonRoot).OrderBy(e => Path.GetFileName(e), StringComparer.Ordinal))
+            var groups = files.GroupBy(f => f.Split('/')[0], StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal);
+            foreach (var group in groups)
             {
-                var name = Path.GetFileName(entry);
+                var name = group.Key;
                 if (name == "StringPool")
                     continue;
-                var files = File.Exists(entry)
-                    ? new List<string> { entry }
-                    : Directory.EnumerateFiles(entry, "*", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal).ToList();
-                var binaries = files.Where(f => !IsTextJson(ReadHead(f))).ToList();
+                // The order of a recursive folder listing sorted by full Windows path.
+                var members = group.OrderBy(f => f.Replace('/', '\\'), StringComparer.Ordinal).ToList();
+                // A group read in memory is read once and kept until its files are decoded.
+                var cache = head == null ? new Dictionary<string, byte[]>(StringComparer.Ordinal) : null;
+                byte[] Load(string relative)
+                {
+                    if (cache == null)
+                        return read(relative);
+                    if (!cache.TryGetValue(relative, out var data))
+                        cache[relative] = data = read(relative);
+                    return data;
+                }
+                var binaries = members.Where(f => !IsTextJson(head != null ? head(f) : Load(f))).ToList();
                 var counts = new int[3];
-                counts[2] = files.Count - binaries.Count;
+                counts[2] = members.Count - binaries.Count;
                 if (binaries.Count > 0)
-                    LearnRoot(name, binaries.Select(f => (Func<byte[]>)(() => File.ReadAllBytes(f))).ToList());
+                    LearnRoot(name, binaries.Select(f => (Func<byte[]>)(() => Load(f))).ToList());
 
-                foreach (var file in binaries)
+                foreach (var relative in binaries)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var relative = Path.GetRelativePath(jsonRoot, file).Replace('\\', '/');
-                    var result = DecodeFile(relative, name, File.ReadAllBytes(file));
+                    var result = DecodeFile(relative, name, Load(relative));
+                    cache?.Remove(relative);
                     if (!result.Exact)
                     {
                         results.WriteLine(JsonConvert.SerializeObject(result));

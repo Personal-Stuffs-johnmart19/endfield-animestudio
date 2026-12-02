@@ -197,45 +197,53 @@ namespace AnimeStudio.Endfield
         /// (the header) and <c>&lt;path&gt;.pixels</c> (the decompressed pixel data of all mips, for formats without PNG output).
         /// </summary>
         public static TreeSummary DecodeTree(string inputRoot, string outputRoot, Action<int, int>? progress = null, System.Threading.CancellationToken cancellationToken = default)
+            => DecodeTree(EndfieldFileTree.FromDirectory(inputRoot), outputRoot, progress, cancellationToken);
+
+        /// <summary>Decodes every file of <paramref name="input"/> (a folder or a VFS block read in memory).</summary>
+        public static TreeSummary DecodeTree(EndfieldFileTree input, string outputRoot, Action<int, int>? progress = null, System.Threading.CancellationToken cancellationToken = default)
         {
             var summary = new TreeSummary();
             Directory.CreateDirectory(outputRoot);
             File.Delete(Path.Combine(outputRoot, "decode-summary.json"));
-            var files = Directory.EnumerateFiles(inputRoot, "*", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal).ToList();
+            var files = input.Files;
+            // Tiles decode and encode independently, in parallel batches; results keep the listing order.
+            (string Line, string? Format) Process(string relative)
+            {
+                Texture? texture;
+                string? error = null;
+                try
+                {
+                    texture = Read(input.Read(relative));
+                }
+                catch (InvalidDataException e)
+                {
+                    (texture, error) = (null, e.Message);
+                }
+                var png = texture == null ? null : ToPng(texture, IsHeightMap(relative));
+                if (texture == null || png == null)
+                {
+                    if (texture != null)
+                        Write(Path.Combine(outputRoot, relative + ".pixels"), texture.Pixels);
+                    return (JsonConvert.SerializeObject(new { path = relative, decoded = false,
+                        error = error ?? (texture == null ? "Not a TRET texture." : $"No decoder for {texture.FormatName}; the pixels were written decompressed.") }), null);
+                }
+                Write(Path.Combine(outputRoot, relative + ".png"), png);
+                var header = new { texture.Version, texture.Width, texture.Height, texture.Mips, texture.GraphicsFormat, Format = texture.FormatName, texture.Compressed };
+                Write(Path.Combine(outputRoot, relative + ".tret.json"), Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(header, Formatting.Indented)));
+                return (JsonConvert.SerializeObject(new { path = relative, decoded = true, format = texture.FormatName, texture.Width, texture.Height, texture.Mips }), texture.FormatName);
+            }
             using (var results = new StreamWriter(Path.Combine(outputRoot, "decode-results.jsonl"), false, new UTF8Encoding(false)))
             {
-                for (var i = 0; i < files.Count; i++)
+                foreach (var (line, format) in EndfieldFileTree.ProcessInOrder(files, Process, progress, cancellationToken))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (i % 256 == 0)
-                        progress?.Invoke(i, files.Count);
-                    var relative = Path.GetRelativePath(inputRoot, files[i]).Replace('\\', '/');
-                    Texture? texture;
-                    string? error = null;
-                    try
-                    {
-                        texture = Read(File.ReadAllBytes(files[i]));
-                    }
-                    catch (InvalidDataException e)
-                    {
-                        (texture, error) = (null, e.Message);
-                    }
-                    var png = texture == null ? null : ToPng(texture, IsHeightMap(files[i]));
-                    if (texture == null || png == null)
-                    {
+                    results.WriteLine(line);
+                    if (format == null)
                         summary.Undecoded++;
-                        if (texture != null)
-                            Write(Path.Combine(outputRoot, relative + ".pixels"), texture.Pixels);
-                        results.WriteLine(JsonConvert.SerializeObject(new { path = relative, decoded = false,
-                            error = error ?? (texture == null ? "Not a TRET texture." : $"No decoder for {texture.FormatName}; the pixels were written decompressed.") }));
-                        continue;
+                    else
+                    {
+                        summary.Decoded++;
+                        summary.Formats[format] = summary.Formats.GetValueOrDefault(format) + 1;
                     }
-                    Write(Path.Combine(outputRoot, relative + ".png"), png);
-                    var header = new { texture.Version, texture.Width, texture.Height, texture.Mips, texture.GraphicsFormat, Format = texture.FormatName, texture.Compressed };
-                    Write(Path.Combine(outputRoot, relative + ".tret.json"), Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(header, Formatting.Indented)));
-                    summary.Decoded++;
-                    summary.Formats[texture.FormatName] = summary.Formats.GetValueOrDefault(texture.FormatName) + 1;
-                    results.WriteLine(JsonConvert.SerializeObject(new { path = relative, decoded = true, format = texture.FormatName, texture.Width, texture.Height, texture.Mips }));
                 }
             }
             progress?.Invoke(files.Count, files.Count);

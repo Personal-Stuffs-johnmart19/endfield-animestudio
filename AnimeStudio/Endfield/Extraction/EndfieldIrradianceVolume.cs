@@ -261,13 +261,17 @@ namespace AnimeStudio.Endfield
         /// written last, so its presence marks a finished tree.
         /// </summary>
         public static TreeSummary DecodeTree(string inputRoot, string outputRoot, Action<int, int>? progress = null)
+            => DecodeTree(EndfieldFileTree.FromDirectory(inputRoot), outputRoot, progress);
+
+        /// <summary>Decodes every scene folder of <paramref name="input"/> (a folder or a VFS block read in memory).</summary>
+        public static TreeSummary DecodeTree(EndfieldFileTree input, string outputRoot, Action<int, int>? progress = null)
         {
             var summary = new TreeSummary();
             Directory.CreateDirectory(outputRoot);
             File.Delete(Path.Combine(outputRoot, "decode-summary.json"));
             var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var indexes = Directory.EnumerateFiles(inputRoot, "index.bytes", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal).ToList();
-            var all = Directory.EnumerateFiles(inputRoot, "*", SearchOption.AllDirectories).ToList();
+            var indexes = input.Files.Where(f => string.Equals(Path.GetFileName(f), "index.bytes", StringComparison.OrdinalIgnoreCase)).ToList();
+            var all = input.Files;
             using var results = new StreamWriter(Path.Combine(outputRoot, "decode-results.jsonl"), false, new UTF8Encoding(false));
             void Result(string path, bool decoded, string? error = null)
             {
@@ -277,22 +281,23 @@ namespace AnimeStudio.Endfield
             for (var i = 0; i < indexes.Count; i++)
             {
                 progress?.Invoke(i, indexes.Count);
-                var folder = Path.GetDirectoryName(indexes[i])!;
-                var relative = Path.GetRelativePath(inputRoot, folder).Replace('\\', '/');
+                var slash = indexes[i].LastIndexOf('/');
+                var folder = slash < 0 ? "" : indexes[i][..slash];
+                var relative = folder.Length == 0 ? "." : folder;
                 var target = Path.Combine(outputRoot, relative);
                 try
                 {
-                    var index = ParseIndex(File.ReadAllBytes(indexes[i]));
-                    var paths = index.Files.Select(f => Path.Combine(folder, f)).ToList();
-                    var missing = paths.FirstOrDefault(p => !File.Exists(p));
+                    var index = ParseIndex(input.Read(indexes[i]));
+                    var paths = index.Files.Select(f => folder.Length == 0 ? f : folder + "/" + f).ToList();
+                    var missing = paths.FirstOrDefault(p => !input.Contains(p));
                     if (missing != null)
                         throw new InvalidDataException($"The index names {Path.GetFileName(missing)}, which is not extracted.");
-                    var groups = Placement(index, paths.Select(p => new FileInfo(p).Length).ToList());
+                    var groups = Placement(index, paths.Select(input.Length).ToList());
                     Directory.CreateDirectory(target);
                     var rawOffsets = new Dictionary<Brick, long>(ReferenceEqualityComparer.Instance);
                     for (var f = 0; f < paths.Count; f++)
                     {
-                        var data = File.ReadAllBytes(paths[f]);
+                        var data = input.Read(paths[f]);
                         if (index.Layout == "v3")
                         {
                             using var output = File.Create(Path.Combine(target, index.Files[f] + ".bricks"));
@@ -336,9 +341,9 @@ namespace AnimeStudio.Endfield
                     Result(relative + "/index.bytes", false, e.Message);
                 }
             }
-            foreach (var file in all.Where(f => !claimed.Contains(f)).OrderBy(f => f, StringComparer.Ordinal))
+            foreach (var file in all.Where(f => !claimed.Contains(f)))
             {
-                var relative = Path.GetRelativePath(inputRoot, file).Replace('\\', '/');
+                var relative = file;
                 if (!Path.GetFileName(file).StartsWith("regionIv", StringComparison.OrdinalIgnoreCase))
                 {
                     if (file.EndsWith("index.bytes", StringComparison.OrdinalIgnoreCase))
@@ -350,7 +355,7 @@ namespace AnimeStudio.Endfield
                 }
                 try
                 {
-                    var data = File.ReadAllBytes(file);
+                    var data = input.Read(file);
                     var region = ParseRegion(data);
                     var target = Path.Combine(outputRoot, relative);
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);

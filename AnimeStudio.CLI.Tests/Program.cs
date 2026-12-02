@@ -34,6 +34,46 @@ static class Program
     }
 
     /// <summary>
+    /// A decode step's input lists files in the order of a recursive Windows folder listing sorted by full path (so the
+    /// in-memory VFS source and an extracted folder give the same output order), and Under() re-roots it.
+    /// </summary>
+    private static void TestEndfieldFileTree()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "animestudio-tree-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            foreach (var name in new[] { "a/b.bytes", "a.x", "a_b", "A0", "Data/Json/x/1", "Data/Json/StringPool/p", "Data/Json/y" })
+            {
+                var path = Path.Combine(root, name);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, name);
+            }
+            var tree = EndfieldFileTree.FromDirectory(root);
+            var expected = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal)
+                .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/')).ToArray();
+            if (!tree.Files.SequenceEqual(expected))
+                throw new InvalidDataException("Tree order differs from the folder listing: " + string.Join(", ", tree.Files));
+            AssertEqual("a/b.bytes", Encoding.UTF8.GetString(tree.Read("a\\b.bytes")), "read with either separator");
+            AssertEqual(9L, tree.Length("a/b.bytes"), "length");
+            var json = tree.Under("Data/Json");
+            if (!json.Files.SequenceEqual(new[] { "StringPool/p", "x/1", "y" }) || !json.Contains("x/1") || json.Contains("a.x"))
+                throw new InvalidDataException("Under() lists: " + string.Join(", ", json.Files));
+            AssertEqual("Data/Json/y", Encoding.UTF8.GetString(json.Read("y")), "read under a prefix");
+            if (EndfieldFileTree.FromDirectory(Path.Combine(root, "absent")).Files.Count != 0)
+                throw new InvalidDataException("A missing folder is an empty tree.");
+            // The deferred blocks are only those of the decode steps; JsonData stays on disk.
+            if (EndfieldDecompileGame.InMemoryBlocks.Values.SelectMany(b => b).Contains("JsonData")
+                || !EndfieldDecompileGame.InMemoryBlocks.Keys.All(EndfieldDecompileGame.Steps.Contains))
+                throw new InvalidDataException("Unexpected in-memory block table.");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>
     /// The story step keeps only the exact DialogTree type as a graph, accepts the NaN/Infinity literals the game writes
     /// (keeping the original bytes), re-encodes GBK payloads, and indexes each range's rows once.
     /// </summary>
@@ -280,6 +320,7 @@ static class Program
         VideoDialogTests.Run();
         TestEndfieldFactoryDataTextDecoding();
         TestEndfieldStoryGraphs();
+        TestEndfieldFileTree();
         TestTexture2DNativeMipLayout();
         TestEnemySettlementBattleGraphPayload();
         TestObservedEnemySettlementBattleGraphVariants();

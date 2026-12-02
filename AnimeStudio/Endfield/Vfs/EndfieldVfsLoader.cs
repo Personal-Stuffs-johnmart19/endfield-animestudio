@@ -860,6 +860,15 @@ namespace AnimeStudio.Endfield
                 HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(key.Path), key.Rule);
         }
 
+        /// <summary>Whether an MD5 digest equals one stored in VFS metadata (two little-endian 64-bit halves).</summary>
+        internal static bool DigestMatches(UInt128 expected, byte[] actual)
+        {
+            Span<byte> expectedBytes = stackalloc byte[16];
+            BinaryPrimitives.WriteUInt64LittleEndian(expectedBytes[..8], (ulong)expected);
+            BinaryPrimitives.WriteUInt64LittleEndian(expectedBytes[8..], (ulong)(expected >> 64));
+            return expectedBytes.SequenceEqual(actual);
+        }
+
         private static void VerifyDigest(string fieldName, UInt128 expected, byte[] actual)
         {
             Span<byte> expectedBytes = stackalloc byte[16];

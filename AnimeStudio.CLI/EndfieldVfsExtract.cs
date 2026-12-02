@@ -53,9 +53,17 @@ namespace AnimeStudio.CLI
             public int Jobs { get; set; } = Math.Min(8, Environment.ProcessorCount);
             public HashSet<string> BlockHashes { get; } = new(StringComparer.OrdinalIgnoreCase);
             public List<Regex> FilePatterns { get; } = new();
+            /// <summary>
+            /// Block types whose raw files are not written: a later step reads them from the VFS chunks in memory
+            /// (<see cref="DeferredFormat"/> in the ledger). They still count as raw files of the block.
+            /// </summary>
+            public HashSet<string> DeferredBlockTypes { get; } = new(StringComparer.Ordinal);
         }
 
         internal enum FileStatus { Decoded, Raw, Failed, Missing }
+
+        /// <summary>The ledger format of a raw file left in the chunks for a decoder that reads it in memory.</summary>
+        internal const string DeferredFormat = "deferred";
 
         internal sealed class BlockCoverage
         {
@@ -266,7 +274,10 @@ namespace AnimeStudio.CLI
                             // A game update that changes a file changes its data MD5 (rows from older ledgers: its chunk, named by
                             // content MD5, or its length); such a file is extracted again instead of keeping the old output.
                             var dataMd5 = file.FileDataMd5.ToString("X32");
+                            // A deferred file is reused only while it stays deferred: --keep-raw writes it, and the reverse records it again.
+                            var defer = fileDecoder == "raw" && options.DeferredBlockTypes.Contains(block.BlockType);
                             if (completed.TryGetValue(key, out var done) && done.Outputs.All(IsComplete) && (done.Decoded || fileDecoder == "raw")
+                                && (done.Format == DeferredFormat) == defer
                                 && (done.DataMd5 != null ? string.Equals(done.DataMd5, dataMd5, StringComparison.OrdinalIgnoreCase)
                                     : string.Equals(done.Chunk, chunk.FileName, StringComparison.OrdinalIgnoreCase) && done.Length == file.Length))
                             {
@@ -297,7 +308,9 @@ namespace AnimeStudio.CLI
                                 return;
                             }
 
-                            var result = ExtractOne(loader, chunkPath, chunk, file, fileDecoder, blockOutput, options);
+                            var result = defer
+                                ? new ExtractResult(FileStatus.Raw, DeferredFormat, Array.Empty<string>(), null)
+                                : ExtractOne(loader, chunkPath, chunk, file, fileDecoder, blockOutput, options);
                             block.Formats.AddOrUpdate(result.Format, 1, (_, n) => n + 1);
                             row["status"] = result.Status.ToString().ToLowerInvariant();
                             row["format"] = result.Format;
@@ -677,7 +690,7 @@ namespace AnimeStudio.CLI
                     continue;
                 completed.Remove(key);
                 if ((status == "decoded" || status == "raw") && row["error"] == null && row["outputs"] is JArray outputs &&
-                    row["outputLengths"] is JArray sizes && outputs.Count > 0 && outputs.Count == sizes.Count)
+                    row["outputLengths"] is JArray sizes && (outputs.Count > 0 || (string)row["format"] == DeferredFormat) && outputs.Count == sizes.Count)
                 {
                     try
                     {

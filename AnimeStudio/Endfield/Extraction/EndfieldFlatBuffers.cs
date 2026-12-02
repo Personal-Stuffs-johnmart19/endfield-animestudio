@@ -275,52 +275,61 @@ namespace AnimeStudio.Endfield
         /// </summary>
         public TreeSummary DecodeTree(string inputRoot, string outputRoot, Action<int, int>? progress = null, bool inferStructure = false,
             System.Threading.CancellationToken cancellationToken = default)
+            => DecodeTree(EndfieldFileTree.FromDirectory(inputRoot), outputRoot, progress, inferStructure, cancellationToken);
+
+        /// <summary>Decodes every *.bytes file of <paramref name="input"/> (a folder or a VFS block read in memory).</summary>
+        public TreeSummary DecodeTree(EndfieldFileTree input, string outputRoot, Action<int, int>? progress = null, bool inferStructure = false,
+            System.Threading.CancellationToken cancellationToken = default)
         {
             var summary = new TreeSummary();
             Directory.CreateDirectory(outputRoot);
             File.Delete(Path.Combine(outputRoot, "decode-summary.json"));
-            var files = Directory.EnumerateFiles(inputRoot, "*.bytes", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal).ToList();
+            var files = input.Files.Where(f => f.EndsWith(".bytes", StringComparison.OrdinalIgnoreCase)).ToList();
+            // Files decode independently (the schema is read-only), in parallel batches; results keep the listing order.
+            (string Line, int Kind, string? RootType) Process(string relative)
+            {
+                Result? result;
+                string? error = null;
+                byte[]? data = null;
+                try
+                {
+                    data = input.Read(relative);
+                    result = Decode(data, Path.GetFileName(relative));
+                }
+                catch (InvalidDataException e)
+                {
+                    (result, error) = (null, e.Message);
+                }
+                if (result == null)
+                {
+                    if (data != null && EndfieldFlatBufferStructure.Locate(data) is var (buffer, compressed))
+                    {
+                        if (compressed)
+                            WriteBytes(Path.Combine(outputRoot, relative + ".fb"), buffer);
+                        if (inferStructure && EndfieldFlatBufferStructure.Infer(data) is { } structure)
+                            WriteJson(Path.Combine(outputRoot, relative + ".structure.json"), structure.Json, indented: false);
+                        return (JsonConvert.SerializeObject(new { path = relative, decoded = false, nativeSchema = true, compressed,
+                            error = error ?? "A FlatBuffer whose schema is compiled into the native engine." }), 1, null);
+                    }
+                    return (JsonConvert.SerializeObject(new { path = relative, decoded = false, error = error ?? "No recovered FlatBuffers schema matches this file." }), 2, null);
+                }
+                WriteJson(Path.Combine(outputRoot, relative + ".json"), result.Json);
+                return (JsonConvert.SerializeObject(new { path = relative, decoded = true, rootType = result.RootType, compressed = result.Compressed }), 0, result.RootType);
+            }
             using (var results = new StreamWriter(Path.Combine(outputRoot, "decode-results.jsonl"), false, new UTF8Encoding(false)))
             {
-                for (var i = 0; i < files.Count; i++)
+                foreach (var (line, kind, rootType) in EndfieldFileTree.ProcessInOrder(files, Process, progress, cancellationToken))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (i % 64 == 0)
-                        progress?.Invoke(i, files.Count);
-                    var relative = Path.GetRelativePath(inputRoot, files[i]).Replace('\\', '/');
-                    Result? result;
-                    string? error = null;
-                    byte[]? data = null;
-                    try
+                    results.WriteLine(line);
+                    if (kind == 0)
                     {
-                        data = File.ReadAllBytes(files[i]);
-                        result = Decode(data, Path.GetFileName(files[i]));
+                        summary.Decoded++;
+                        summary.RootTypes[rootType!] = summary.RootTypes.GetValueOrDefault(rootType!) + 1;
                     }
-                    catch (InvalidDataException e)
-                    {
-                        (result, error) = (null, e.Message);
-                    }
-                    if (result == null)
-                    {
-                        if (data != null && EndfieldFlatBufferStructure.Locate(data) is var (buffer, compressed))
-                        {
-                            if (compressed)
-                                WriteBytes(Path.Combine(outputRoot, relative + ".fb"), buffer);
-                            if (inferStructure && EndfieldFlatBufferStructure.Infer(data) is { } structure)
-                                WriteJson(Path.Combine(outputRoot, relative + ".structure.json"), structure.Json, indented: false);
-                            summary.NativeSchema++;
-                            results.WriteLine(JsonConvert.SerializeObject(new { path = relative, decoded = false, nativeSchema = true, compressed,
-                                error = error ?? "A FlatBuffer whose schema is compiled into the native engine." }));
-                            continue;
-                        }
+                    else if (kind == 1)
+                        summary.NativeSchema++;
+                    else
                         summary.Undecoded++;
-                        results.WriteLine(JsonConvert.SerializeObject(new { path = relative, decoded = false, error = error ?? "No recovered FlatBuffers schema matches this file." }));
-                        continue;
-                    }
-                    WriteJson(Path.Combine(outputRoot, relative + ".json"), result.Json);
-                    summary.Decoded++;
-                    summary.RootTypes[result.RootType] = summary.RootTypes.GetValueOrDefault(result.RootType) + 1;
-                    results.WriteLine(JsonConvert.SerializeObject(new { path = relative, decoded = true, rootType = result.RootType, compressed = result.Compressed }));
                 }
             }
             progress?.Invoke(files.Count, files.Count);

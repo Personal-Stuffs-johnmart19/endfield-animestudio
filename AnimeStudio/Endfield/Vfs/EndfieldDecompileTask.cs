@@ -21,6 +21,8 @@ namespace AnimeStudio.Endfield
         public bool VerifyAssets { get; set; }
         /// <summary>Keep the intermediate files steps decode in memory (decompile-game --keep-raw).</summary>
         public bool KeepRaw { get; set; }
+        /// <summary>Write inferred structures of native-schema FlatBuffers (decompile-game --flatbuffers-structure).</summary>
+        public bool FlatBuffersStructure { get; set; }
         /// <summary>Bundle chunks converted at the same time (decompile-game --jobs); null for the default.</summary>
         public int? Jobs { get; set; }
         public string? ResourcesRepository { get; set; }
@@ -77,6 +79,8 @@ namespace AnimeStudio.Endfield
                 args.Add("--verify-assets");
             if (KeepRaw)
                 args.Add("--keep-raw");
+            if (FlatBuffersStructure)
+                args.Add("--flatbuffers-structure");
             if (DownloadMissing)
                 args.Add("--download-missing");
             return args.ToArray();

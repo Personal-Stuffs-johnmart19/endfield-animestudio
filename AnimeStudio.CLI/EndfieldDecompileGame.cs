@@ -90,8 +90,12 @@ namespace AnimeStudio.CLI
                                        and free memory; each converter is capped to its share of memory).
                   --verify-assets      Convert every bundle object as the assets step does, but keep only each
                                        chunk's export manifest (per-asset results); the converted files are deleted.
-                  --keep-raw           Also keep the intermediate files a step decodes in memory (the story step's
-                                       raw JSON TextAssets, under story/raw/).
+                  --keep-raw           Also write the intermediate files the decode steps read in memory: the raw
+                                       JsonLip*, Streaming, DynamicStreaming, Terrain and IV blocks under vfs/
+                                       (about 216k files, 8.4 GB on PC 1.7.2) and the story step's JSON TextAssets
+                                       under story/raw/.
+                  --flatbuffers-structure  Also write an inferred structure (.structure.json) for every native-schema
+                                       FlatBuffer (63k files, 6 GB on PC 1.7.2); without it they are written as .fb only.
                   --verify-md5         Explicitly request the default MD5 verification.
                   --require-fully-decoded  Return exit code 2 unless the default workflow completed with no undecoded VFS entries.
                   --redo <LIST>        Rebuild these finished steps (for example after an AnimeStudio update fixed them).
@@ -137,6 +141,18 @@ namespace AnimeStudio.CLI
             ["story"] = new[] { "Bundle", "InitBundle" },
         };
 
+        /// <summary>
+        /// Blocks that are only the input of a decode step: without --keep-raw the vfs step does not write them and the step
+        /// reads them from the VFS chunks in memory. JsonData stays on disk (its text JSON and StringPool are outputs too).
+        /// </summary>
+        internal static readonly IReadOnlyDictionary<string, string[]> InMemoryBlocks = new Dictionary<string, string[]>(StringComparer.Ordinal)
+        {
+            ["memorypack"] = new[] { "JsonLipChinese", "JsonLipEnglish", "JsonLipJapanese", "JsonLipKorean" },
+            ["flatbuffers"] = new[] { "Streaming", "DynamicStreaming" },
+            ["terrain"] = new[] { "Terrain" },
+            ["iv"] = new[] { "IV" },
+        };
+
         /// <summary>Steps that also read the managed dump, so a new game binary rebuilds them.</summary>
         private static readonly HashSet<string> ManagedConsumers = new(StringComparer.Ordinal) { "il2cpp", "memorypack", "flatbuffers", "ifix" };
 
@@ -160,6 +176,7 @@ namespace AnimeStudio.CLI
             var verify = true;
             var verifyAssets = false;
             var keepRaw = false;
+            var flatBufferStructure = false;
             int? jobsOption = null;
             var online = new MissingFilesOptions();
             for (var i = 1; i < args.Length; i++)
@@ -228,6 +245,9 @@ namespace AnimeStudio.CLI
                         break;
                     case "--keep-raw":
                         keepRaw = true;
+                        break;
+                    case "--flatbuffers-structure":
+                        flatBufferStructure = true;
                         break;
                     case "--require-fully-decoded":
                         requireFullyDecoded = true;
@@ -361,6 +381,7 @@ namespace AnimeStudio.CLI
                 RequireFullyDecoded = requireFullyDecoded,
                 VerifyAssets = verifyAssets,
                 KeepRaw = keepRaw,
+                FlatBuffersStructure = flatBufferStructure,
                 Jobs = jobsOption,
                 ResourcesRepository = resourcesRepo == null ? null : Path.GetFullPath(resourcesRepo),
                 ResourcesPlatform = resourcesRepo == null ? null : resourcesPlatform,
@@ -445,6 +466,21 @@ namespace AnimeStudio.CLI
                 });
 
             var vfsDir = Path.Combine(output, "vfs");
+            // Blocks that are only an input of a selected decode step are not written by the vfs step: the decode step reads
+            // them from the chunks in memory. --keep-raw writes them as before (and the decode steps then read the copies), and
+            // so does the resources step, which publishes files from the vfs ledger.
+            var deferredBlocks = keepRaw || steps.Contains("resources") ? new HashSet<string>(StringComparer.Ordinal) : InMemoryBlocks
+                .Where(pair => steps.Contains(pair.Key)).SelectMany(pair => pair.Value).ToHashSet(StringComparer.Ordinal);
+            EndfieldFileTree BlockInput(string step, string blockType, string? folder = null)
+            {
+                if (!deferredBlocks.Contains(blockType))
+                    return EndfieldFileTree.FromDirectory(Path.Combine(vfsDir, folder ?? blockType));
+                var entries = catalog.Where(e => e.CanonicalInfo is { } info && info.Chunks.Count > 0 && info.BlockType.ToString() == blockType).ToList();
+                if (entries.Count != 1)
+                    throw new InvalidDataException($"Expected one {blockType} block, found {entries.Count}.");
+                Console.WriteLine($"[{step}] reading {blockType} from its VFS chunks in memory (no raw copy; --keep-raw writes one).");
+                return EndfieldFileTree.FromVfsBlock(loader, entries[0], verify);
+            }
             // The extraction ledger verifies individual output paths on rerun.
             if (Should("vfs", outputExists: false))
                 RunStep("vfs", () =>
@@ -455,6 +491,7 @@ namespace AnimeStudio.CLI
                         return;
                     }
                     var options = new EndfieldVfsExtract.Options { Primary = roots.Primary, Fallback = roots.Fallback, Supplements = roots.Supplements, Output = vfsDir, VerifyMd5 = verify, AdoptExisting = adoptExisting || inputsChanged };
+                    options.DeferredBlockTypes.UnionWith(deferredBlocks);
                     foreach (var entry in catalog.Where(e => !IsBundle(e)))
                         options.BlockHashes.Add(entry.HashDirectory);
                     if (options.BlockHashes.Count == 0)
@@ -510,13 +547,13 @@ namespace AnimeStudio.CLI
                     foreach (var block in binaryBlocks)
                     {
                         Progress("memorypack", processed++, binaryBlocks.Length);
-                        var json = Path.Combine(vfsDir, block, "Data", "Json");
-                        if (!Directory.Exists(json))
+                        var json = BlockInput("memorypack", block).Under("Data/Json");
+                        if (json.Files.Count == 0)
                         {
-                            Fail("memorypack", block, "Extracted input directory is missing.");
+                            Fail("memorypack", block, $"No Data/Json files in {json.Description}.");
                             continue;
                         }
-                        var summary = decoder.DecodeTree(json, Path.Combine(decodedDir, block), line => Console.WriteLine($"[memorypack] {block}/{line}"));
+                        var summary = decoder.DecodeTree(json.Files, json.Read, Path.Combine(decodedDir, block), line => Console.WriteLine($"[memorypack] {block}/{line}"));
                         if (summary.Failed > 0)
                             Fail("memorypack", block, $"{summary.Failed} files did not decode exactly; see json-decoded/{block}/decode-results.jsonl");
                     }
@@ -550,19 +587,20 @@ namespace AnimeStudio.CLI
                     var processed = 0;
                     foreach (var block in flatBufferBlocks)
                     {
-                        var input = Path.Combine(vfsDir, block);
-                        if (!Directory.Exists(input))
+                        var input = BlockInput("flatbuffers", block);
+                        if (input.Files.Count == 0)
                         {
-                            Fail("flatbuffers", block, "Extracted input directory is missing.");
+                            Fail("flatbuffers", block, $"No files in {input.Description}.");
                             continue;
                         }
                         var before = processed;
-                        // Buffers read by native code get an inferred structure (tables, vectors, scalars, strings; no names).
+                        // Buffers read by native code are written decompressed (.fb); --flatbuffers-structure also writes an
+                        // inferred structure for each (tables, vectors, scalars, strings; no names; 6 GB on PC 1.7.2).
                         var summary = decoder.DecodeTree(input, Path.Combine(flatBuffersDir, block), (done, total) =>
                         {
                             if (done % 1024 == 0 || done == total)
                                 Progress("flatbuffers", done, total);
-                        }, inferStructure: true);
+                        }, inferStructure: flatBufferStructure);
                         processed++;
                         Console.WriteLine($"[flatbuffers] {block}: {summary.Decoded} decoded, {summary.NativeSchema} native-schema buffers decoded structurally (no field names), {summary.Undecoded} not FlatBuffers");
                         if (summary.Undecoded > 0)
@@ -577,8 +615,8 @@ namespace AnimeStudio.CLI
                 {
                     if (!hasTerrain)
                         return;
-                    var input = Path.Combine(vfsDir, "Terrain");
-                    if (state.Failures.Any(f => f.Step == "vfs") || !Directory.Exists(input))
+                    var input = BlockInput("terrain", "Terrain");
+                    if (state.Failures.Any(f => f.Step == "vfs") || input.Files.Count == 0)
                     {
                         Fail("terrain", "prerequisites", "Run the vfs step for the Terrain block first.");
                         return;
@@ -600,8 +638,8 @@ namespace AnimeStudio.CLI
                 {
                     if (!hasIv)
                         return;
-                    var input = Path.Combine(vfsDir, "IV");
-                    if (state.Failures.Any(f => f.Step == "vfs") || !Directory.Exists(input))
+                    var input = BlockInput("iv", "IV");
+                    if (state.Failures.Any(f => f.Step == "vfs") || input.Files.Count == 0)
                     {
                         Fail("iv", "prerequisites", "Run the vfs step for the IV block first.");
                         return;
