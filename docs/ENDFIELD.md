@@ -1,5 +1,7 @@
 # Endfield extraction
 
+Maintainers: the [handbook](HANDBOOK.md) explains the design, rules, known issues and improvement backlog.
+
 This fork maintains the Endfield asset exporter based on [Variante's Endfield branch](https://github.com/Variante/AnimeStudio/tree/endfield) for `endfield_research_kit`. Use `main` for exporter updates in the private fork. The [Endfield decompiled corpus pipeline](https://github.com/Personal-Stuffs-johnmart19/endfield-decompiled/blob/main/docs/PIPELINE.md) owns release-specific extraction inputs, corpus outputs, and verification receipts.
 
 ## Build the CLI

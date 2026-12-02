@@ -10,7 +10,7 @@ It comes as a GUI and a CLI, both in the same download. The GUI is what you want
 
 ---
 
-[Endfield extraction guide](docs/ENDFIELD.md)
+[Endfield extraction guide](docs/ENDFIELD.md) · [Maintainer handbook](docs/HANDBOOK.md)
 
 ---
 
