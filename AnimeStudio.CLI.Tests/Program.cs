@@ -471,6 +471,7 @@ static class Program
         TestReleaseInfo();
         TestProtocolDatabase();
         EndfieldFeatureCatalogueTests.Run();
+        MessageFieldTrackerTests.Run();
         TestEndfieldFileTree();
         TestTexture2DNativeMipLayout();
         TestEnemySettlementBattleGraphPayload();

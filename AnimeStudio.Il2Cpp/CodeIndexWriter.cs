@@ -24,6 +24,8 @@ namespace AnimeStudio.Il2Cpp
     /// <item><c>code_calls</c>: each direct call or jump to another body: a method's, or a concrete generic instance's
     /// (<c>generic_bodies</c> names those, for example <c>T Proto.ProtoBufFactory.Allocate&lt;Proto.CS_X&gt;</c>; view
     /// <c>generic_calls</c>);</item>
+    /// <item><c>field_accesses</c>: the protocol message fields a body writes or reads with plain stores and loads (accessors
+    /// the compiler inlined), found by following messages through registers (<see cref="MessageFieldTracker"/>);</item>
     /// <item>views <c>method_refs</c> and <c>method_calls</c> join them to every method at that address (identical bodies
     /// are folded, so one body can serve several methods), <c>send_sites</c> lists, like the corpus's protocol.sqlite,
     /// the methods outside Proto that use a top-level protocol type (a CS_ request is usually allocated through
@@ -34,7 +36,7 @@ namespace AnimeStudio.Il2Cpp
     /// </summary>
     public static class CodeIndexWriter
     {
-        public const int SchemaVersion = 3;
+        public const int SchemaVersion = 4;
 
         /// <summary>Counts of the written index.</summary>
         public sealed class Summary
@@ -48,6 +50,7 @@ namespace AnimeStudio.Il2Cpp
             public long Calls { get; set; }
             public int Strings { get; set; }
             public int GenericBodies { get; set; }
+            public long FieldAccesses { get; set; }
         }
 
         /// <summary>The tables (run first) and the indexes and views (run after the rows are written).</summary>
@@ -64,6 +67,7 @@ namespace AnimeStudio.Il2Cpp
             CREATE TABLE code_ref_rows(address INT, instruction INT, target_id INT);
             CREATE TABLE code_calls(address INT, instruction INT, target INT, kind TEXT);
             CREATE TABLE generic_bodies(address INT, method TEXT, owner TEXT, name TEXT);
+            CREATE TABLE field_accesses(address INT, instruction INT, message TEXT, field TEXT, access TEXT);
             CREATE VIRTUAL TABLE search USING fts5(kind, id UNINDEXED, image, type_name, name, signature);
             """;
 
@@ -80,6 +84,9 @@ namespace AnimeStudio.Il2Cpp
             CREATE INDEX code_calls_address ON code_calls(address);
             CREATE INDEX code_calls_target ON code_calls(target);
             CREATE INDEX generic_bodies_address ON generic_bodies(address);
+            CREATE INDEX field_accesses_address ON field_accesses(address);
+            CREATE VIEW method_field_accesses AS SELECT m.id AS method_id, m.type_name, m.name AS method, a.message, a.field, a.access, a.instruction
+                FROM field_accesses a JOIN methods m ON m.address = a.address;
             CREATE VIEW generic_calls AS SELECT c.address AS caller_address, caller.id AS caller_id, caller.type_name AS caller_type,
                 caller.name AS caller, g.method AS callee, g.owner AS callee_type, g.name AS callee_name, c.kind, c.instruction
                 FROM code_calls c JOIN methods caller ON caller.address = c.address JOIN generic_bodies g ON g.address = c.target;
@@ -205,7 +212,31 @@ namespace AnimeStudio.Il2Cpp
                             Run(insertGeneric, (long)address, name.Text, name.Owner, name.Name);
                             summary.GenericBodies++;
                         }
-                ScanBodies(context, addresses, generics.Keys, BodySize, connection, insertSearch, summary);
+                // Protocol messages (top-level Proto types named like CS_X) by short name, their instance fields by offset
+                // (a property's backing field under the property's name), and the message parameters of each body.
+                var messageFields = new Dictionary<string, IReadOnlyDictionary<int, string>>(StringComparer.Ordinal);
+                foreach (var type in context.Assemblies.SelectMany(a => a.Types))
+                    if (type.Namespace == "Proto" && type.DeclaringType == null && MessageName(type.Name) && !type.IsEnumType)
+                    {
+                        var byOffset = new Dictionary<int, string>();
+                        foreach (var field in type.Fields.Where(f => !f.IsStatic && f.Offset > 0))
+                            byOffset.TryAdd(field.Offset, BackingFieldName(field.Name));
+                        messageFields[type.Name] = byOffset;
+                    }
+                var bodyParameters = new Dictionary<ulong, (bool IsStatic, string?[] Parameters)>();
+                foreach (var method in methods.Where(m => m.UnderlyingPointer != 0))
+                {
+                    var parameters = method.Parameters.Select(p => p.ReadableTypeName is { } name && name.StartsWith("Proto.", StringComparison.Ordinal) && messageFields.ContainsKey(name[6..]) ? name[6..] : null).ToArray();
+                    if (parameters.Any(p => p != null))
+                        bodyParameters.TryAdd(method.UnderlyingPointer, (method.IsStatic, parameters));
+                }
+                var allocators = new Dictionary<ulong, string>();
+                foreach (var (address, references) in generics)
+                    foreach (var reference in references)
+                        if (AllocatedMessage(reference.ToString()) is { } message)
+                            allocators.TryAdd(address, message);
+                ScanBodies(context, addresses, generics.Keys, BodySize, connection, insertSearch, summary,
+                    new MessageFieldTracker(messageFields), bodyParameters, allocators);
                 Execute(connection, "COMMIT");
                 Execute(connection, Indexes);
                 using (var meta = Command(connection, "INSERT INTO meta VALUES ($1, $2)"))
@@ -221,14 +252,18 @@ namespace AnimeStudio.Il2Cpp
             }
             SqliteConnection.ClearAllPools();
             File.Move(temporary, path, overwrite: true);
-            log?.Invoke($"Code index: {summary.Bodies} bodies, {summary.References} metadata references ({summary.Strings} distinct strings), {summary.Calls} direct calls ({summary.GenericBodies} generic instance bodies named).");
+            log?.Invoke($"Code index: {summary.Bodies} bodies, {summary.References} metadata references ({summary.Strings} distinct strings), {summary.Calls} direct calls ({summary.GenericBodies} generic instance bodies named), {summary.FieldAccesses} message field accesses.");
             return summary;
         }
 
         /// <summary>Disassembles every body and records its metadata references and direct calls.</summary>
         private static void ScanBodies(ApplicationAnalysisContext context, ulong[] addresses, IEnumerable<ulong> genericBodies, Func<ulong, ulong> bodySize, SqliteConnection connection,
-            SqliteCommand insertSearch, Summary summary)
+            SqliteCommand insertSearch, Summary summary, MessageFieldTracker tracker, IReadOnlyDictionary<ulong, (bool IsStatic, string?[] Parameters)> bodyParameters,
+            IReadOnlyDictionary<ulong, string> allocators)
         {
+            var insertAccess = Command(connection, "INSERT INTO field_accesses VALUES ($1, $2, $3, $4, $5)");
+            var accesses = new List<MessageFieldTracker.Access>();
+            var targetAllocates = new Dictionary<int, string>();
             var binary = context.Binary;
             var content = binary.GetRawBinaryContent();
             var bodies = new HashSet<ulong>(addresses.Concat(genericBodies));
@@ -249,12 +284,27 @@ namespace AnimeStudio.Il2Cpp
                 var decoder = Decoder.Create(binary.is32Bit ? 32 : 64, new ByteArrayCodeReader(content.Slice((int)raw, length).ToArray()), start);
                 var end = start + (ulong)length;
                 summary.Bodies++;
+                bodyParameters.TryGetValue(start, out var entry);
+                tracker.Begin(start, entry.IsStatic, entry.Parameters ?? Array.Empty<string?>());
                 while (decoder.IP < end)
                 {
                     var instruction = decoder.Decode();
                     if (instruction.IsInvalid)
                         continue;
                     var offset = (long)(instruction.IP - start);
+                    string? allocates = null;
+                    if (instruction.FlowControl == FlowControl.Call && instruction.Op0Kind is OpKind.NearBranch64 or OpKind.NearBranch32)
+                        allocators.TryGetValue(instruction.NearBranchTarget, out allocates);
+                    if (tracker.Active || allocates != null)
+                    {
+                        accesses.Clear();
+                        tracker.Observe(instruction, allocates, accesses);
+                        foreach (var access in accesses)
+                        {
+                            Run(insertAccess, (long)start, access.Instruction, access.Type, access.Field, access.Write ? "write" : "read");
+                            summary.FieldAccesses++;
+                        }
+                    }
                     if (instruction.FlowControl is FlowControl.Call or FlowControl.UnconditionalBranch && instruction.Op0Kind is OpKind.NearBranch64 or OpKind.NearBranch32
                         && instruction.NearBranchTarget is var target && (target < start || target >= end) && bodies.Contains(target))
                     {
@@ -273,6 +323,8 @@ namespace AnimeStudio.Il2Cpp
                             if (!targets.TryGetValue(found, out var id))
                             {
                                 targets[found] = id = targets.Count;
+                                if (found.Kind == nameof(MetadataUsageType.MethodRef) && AllocatedMessage(found.Target) is { } allocated)
+                                    targetAllocates[id] = allocated;
                                 Run(insertTarget, id, found.Kind, found.Target, found.Owner, found.Member);
                                 if (found.Kind == nameof(MetadataUsageType.StringLiteral))
                                 {
@@ -286,11 +338,33 @@ namespace AnimeStudio.Il2Cpp
                     }
                     if (targetId is not { } reference)
                         continue;
+                    if (targetAllocates.TryGetValue(reference, out var message))
+                        tracker.AllocationReference(message);
                     Run(insertRef, (long)start, offset, reference);
                     summary.References++;
                 }
             }
         }
+
+        /// <summary>A protocol message name: CS_X, SC_X or another upper-case top-level Proto type.</summary>
+        private static bool MessageName(string name) =>
+            name.Length > 0 && char.IsAsciiLetterUpper(name[0]) && name.All(c => char.IsAsciiLetterUpper(c) || char.IsAsciiDigit(c) || c == '_');
+
+        /// <summary>The message a ProtoBufFactory.Allocate&lt;Proto.M&gt; method reference allocates, or null.</summary>
+        private static string? AllocatedMessage(string method)
+        {
+            const string Marker = "ProtoBufFactory.Allocate<Proto.";
+            var at = method.IndexOf(Marker, StringComparison.Ordinal);
+            if (at < 0)
+                return null;
+            var start = at + Marker.Length;
+            var close = method.IndexOf('>', start);
+            return close > start ? method[start..close] : null;
+        }
+
+        /// <summary>A property's backing field (&lt;Name&gt;k__BackingField) under the property's name; other fields as declared.</summary>
+        private static string BackingFieldName(string name) =>
+            name.StartsWith('<') && name.EndsWith(">k__BackingField", StringComparison.Ordinal) ? name[1..^">k__BackingField".Length] : name;
 
         /// <summary>The metadata a cell's encoded token names, or null when the address is not a metadata cell.</summary>
         private static (string Kind, string Target, string? Owner, string? Member)? Resolve(ApplicationAnalysisContext context, ulong cell)

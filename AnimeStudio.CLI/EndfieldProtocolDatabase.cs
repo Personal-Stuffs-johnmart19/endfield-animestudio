@@ -165,6 +165,19 @@ namespace AnimeStudio.CLI
                           AND substr(callee.type_name, 7) IN (SELECT name FROM messages)
                         GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
                         """);
+                    // Plain loads and stores of message fields (inlined accessors), from a code index that records them.
+                    using (var probe = connection.CreateCommand())
+                    {
+                        probe.CommandText = "SELECT count(*) FROM code.sqlite_master WHERE name = 'field_accesses'";
+                        if (Convert.ToInt64(probe.ExecuteScalar()) > 0)
+                            fieldUses += Execute(connection, """
+                                INSERT INTO client_field_use
+                                SELECT a.message, CASE a.access WHEN 'write' THEN 'fills' ELSE 'reads' END, a.field, 'inline', count(DISTINCT m.id)
+                                FROM code.field_accesses a JOIN code.methods m ON m.address = a.address
+                                WHERE m.type_name NOT GLOB 'Proto.*' AND a.message IN (SELECT name FROM messages)
+                                GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
+                                """);
+                    }
                 }
 
                 using (var insert = Command(connection, "INSERT INTO meta VALUES ($1, $2)"))
