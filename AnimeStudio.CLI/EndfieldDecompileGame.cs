@@ -28,7 +28,7 @@ namespace AnimeStudio.CLI
     internal static class EndfieldDecompileGame
     {
         internal const string Command = "decompile-game";
-        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "release", "memorypack", "flatbuffers", "terrain", "iv", "ifix", "story", "cabmaps", "assets", "loose", "unity", "report", "resources" };
+        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "release", "memorypack", "flatbuffers", "terrain", "iv", "ifix", "story", "protocol", "cabmaps", "assets", "loose", "unity", "report", "resources" };
         internal const string UnityProjectFolder = "unity-project";
 
         /// <summary>VFS blocks whose files are FlatBuffers (plain or LZ4Inv-compressed).</summary>
@@ -42,7 +42,7 @@ namespace AnimeStudio.CLI
         /// </summary>
         internal static readonly IReadOnlyDictionary<string, string[]> Profiles = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
-            ["server"] = new[] { "il2cpp", "vfs", "index", "release", "memorypack", "ifix", "story" },
+            ["server"] = new[] { "il2cpp", "vfs", "index", "release", "memorypack", "ifix", "story", "protocol" },
             ["research"] = DefaultSteps,
             ["full"] = Steps.Where(step => step != "resources").ToArray(),
         };
@@ -68,6 +68,9 @@ namespace AnimeStudio.CLI
                           matched to managed and native code, per-method listings  -> ifix/
               story       dialogue graphs (TextAssets declaring Beyond.Gameplay.DialogTree), GBK JSON
                           TextAssets, InitBundle boot configs and the named network mask     -> story/
+              protocol    protocol database: messages, fields, enums, request/reply pairs (by name
+                          and network mask), Lua references, send sites, handlers, client field
+                          use (from il2cpp/, vfs/Lua, story/)                     -> protocol/protocol.sqlite
               cabmaps     CAB maps for Bundle, InitBundle and the Persistent overlay         -> cabmaps/
               assets      every bundle chunk exported (Convert) with the CAB maps           -> assets/<block>/<block-hash>/<chunk>/
               loose       byte-exact standalone Unity data and resources                    -> loose/
@@ -83,7 +86,7 @@ namespace AnimeStudio.CLI
                   --resume <OUTPUT>    Resume a saved task using the options from its output folder.
                   --steps <LIST>       Comma list of steps. Defaults to decoding; loose copies and the Unity project are opt-in.
                   --profile <NAME>     A named step set instead of --steps (the last of the two wins): server (il2cpp, vfs, index, release, memorypack,
-                                       ifix, story: what the local server reads, no bundle asset export), research (the
+                                       ifix, story, protocol: what the local server reads, no bundle asset export), research (the
                                        default) or full (every step, also loose copies and the Unity project).
                   --il2cpp-outputs <LIST>  Add C# and/or ISIL to the managed dump (cs,isil or all).
                   --metadata <FILE>    Metadata from the same game build, if supplied separately.
@@ -415,7 +418,7 @@ namespace AnimeStudio.CLI
             {
                 if (!steps.Contains(step))
                     return false;
-                if (state.Done.ContainsKey(step) && outputExists && step != "assets" && step != "report" && step != "release")
+                if (state.Done.ContainsKey(step) && outputExists && step != "assets" && step != "report" && step != "release" && step != "protocol")
                 {
                     var fingerprint = StepFingerprint(step);
                     var recorded = state.StepInputs.TryGetValue(step, out var saved);
@@ -771,6 +774,24 @@ namespace AnimeStudio.CLI
                     Console.WriteLine($"[story] {counts.DialogueGraphs} dialogue graphs, {counts.GbkPayloads} GBK JSON payloads, {counts.OtherJson} other JSON and {counts.NotJson} non-JSON TextAssets; " +
                         $"{counts.Unresolved} malformed JSON-like TextAssets (see story/{EndfieldStoryGraphs.SummaryFile}).");
                     WriteNetworkMask(storyDir, Path.Combine(il2cppDir, "protocol", "schema.json"));
+                });
+
+            // Protocol database: seconds, from the il2cpp, vfs (Lua) and story outputs, so rewritten on every run.
+            var protocolSchema = Path.Combine(il2cppDir, "protocol", "schema.json");
+            if (Should("protocol"))
+                RunStep("protocol", () =>
+                {
+                    if (!File.Exists(protocolSchema))
+                        throw new InvalidDataException("The protocol step needs the il2cpp step's protocol/schema.json.");
+                    var codeIndex = Path.Combine(il2cppDir, "code-index.sqlite");
+                    var lua = Path.Combine(vfsDir, "Lua");
+                    var mask = Path.Combine(storyDir, EndfieldNetworkMask.OutputFile);
+                    var counts = EndfieldProtocolDatabase.Write(protocolSchema, File.Exists(codeIndex) ? codeIndex : null, Directory.Exists(lua) ? lua : null, output,
+                        File.Exists(mask) ? mask : null, Path.Combine(output, EndfieldProtocolDatabase.OutputFolder, EndfieldProtocolDatabase.OutputFile));
+                    Console.WriteLine($"[protocol] {counts.Messages} messages, {counts.Pairs} pairs, {counts.LuaRefs} Lua references, {counts.SendSites} send sites, " +
+                        $"{counts.Handlers} handlers, {counts.FieldUses} field uses" +
+                        (File.Exists(codeIndex) ? "" : " (no code-index.sqlite: no send sites, handlers or field use)") +
+                        (Directory.Exists(lua) ? "" : " (no vfs/Lua: no Lua references)") + (File.Exists(mask) ? "." : " (no network mask)."));
                 });
 
             var mapsDir = Path.Combine(output, "cabmaps");
@@ -1249,7 +1270,7 @@ namespace AnimeStudio.CLI
                     return state;
                 }
             }
-            else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "flatbuffers", "terrain", "iv", "ifix", "story", "cabmaps", "assets", "loose", UnityProjectFolder, "decompile-report.json", "failures.jsonl" }
+            else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "flatbuffers", "terrain", "iv", "ifix", "story", "release", "protocol", "cabmaps", "assets", "loose", UnityProjectFolder, "decompile-report.json", "failures.jsonl" }
                 .Any(name => File.Exists(Path.Combine(output, name)) || Directory.Exists(Path.Combine(output, name))))
                 return new State { InputIdentity = identity };
 

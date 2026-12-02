@@ -77,6 +77,57 @@ static class Program
     /// The story step keeps only the exact DialogTree type as a graph, accepts the NaN/Infinity literals the game writes
     /// (keeping the original bytes), re-encodes GBK payloads, and indexes each range's rows once.
     /// </summary>
+    private static void TestProtocolDatabase()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "animestudio-protocol-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "vfs", "Lua", "UI"));
+            var schema = Path.Combine(root, "schema.json");
+            File.WriteAllText(schema, """
+                {"messages": {"CS_FACTORY_OP": {"fields": [{"name": "Op", "number": 1, "cs_type": "int", "type": "int32", "repeated": false}]},
+                  "SC_FACTORY_OP_RET": {"fields": []}, "CS_PING_REQ": {"fields": []}, "SC_PING_RSP": {"fields": []}, "ITEM": {"fields": []}},
+                 "enums": {"CSMessageID": [{"name": "CsFactoryOp", "value": 7}]},
+                 "packet_ids": {"CS_FACTORY_OP": 7, "SC_FACTORY_OP_RET": 8}}
+                """);
+            File.WriteAllLines(Path.Combine(root, "vfs", "Lua", "UI", "Ctrl.lua"), new[]
+            {
+                "local x = 1",
+                "Ctrl.OnRet = HL.Method(CS.Proto.CS_FACTORY_OP, CS.Proto.SC_FACTORY_OP_RET) -- CS_UNKNOWN_THING",
+            });
+            var mask = Path.Combine(root, "network-mask.json");
+            File.WriteAllText(mask, """{"configs": [{"key": "v1d0", "messages": [{"cs_id": 7, "sc_id": 8, "cs": "CS_FACTORY_OP", "sc": "SC_FACTORY_OP_RET"}, {"cs_id": 9, "sc_id": 99, "cs": null, "sc": null}]}]}""");
+            var output = Path.Combine(root, "protocol", "protocol.sqlite");
+            var counts = EndfieldProtocolDatabase.Write(schema, null, Path.Combine(root, "vfs", "Lua"), root, mask, output);
+            AssertEqual(5, counts.Messages, "protocol messages");
+            AssertEqual(2, counts.LuaRefs, "Lua lines naming known messages");
+            AssertEqual(4, counts.Pairs, "name and mask pairs");
+            using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + output + ";Pooling=False");
+            connection.Open();
+            string Query(string sql)
+            {
+                using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                using var reader = command.ExecuteReader();
+                var rows = new List<string>();
+                while (reader.Read())
+                    rows.Add(string.Join("|", Enumerable.Range(0, reader.FieldCount).Select(i => reader.IsDBNull(i) ? "" : Convert.ToString(reader.GetValue(i), System.Globalization.CultureInfo.InvariantCulture))));
+                return string.Join(";", rows);
+            }
+            AssertEqual("CS_FACTORY_OP|SC_FACTORY_OP_RET|name|;CS_PING_REQ|SC_PING_RSP|name|;CS_FACTORY_OP|SC_FACTORY_OP_RET|network_mask|v1d0;#9|#99|network_mask|v1d0",
+                Query("SELECT request, response, rule, config FROM pairs ORDER BY rule, rowid"), "pairs");
+            AssertEqual("CS_FACTORY_OP|vfs/Lua/UI/Ctrl.lua|2;SC_FACTORY_OP_RET|vfs/Lua/UI/Ctrl.lua|2", Query("SELECT message, file, line FROM lua_refs ORDER BY message"), "lua_refs");
+            AssertEqual("CS_FACTORY_OP|request|FACTORY|7|1;ITEM|data|||0", Query("SELECT name, direction, system, packet_id, field_count FROM messages WHERE name IN ('CS_FACTORY_OP', 'ITEM') ORDER BY name"), "messages");
+            AssertEqual("", Query("SELECT * FROM send_sites"), "no code index, no send sites");
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static void TestReleaseInfo()
     {
         var root = Path.Combine(Path.GetTempPath(), "animestudio-release-" + Guid.NewGuid().ToString("N"));
@@ -85,13 +136,7 @@ static class Program
             Directory.CreateDirectory(root);
             // Only the release keys of config.ini are kept (a plain-text config is read as is).
             var config = Path.Combine(root, "config.ini");
-            File.WriteAllText(config, "[Game]
-version=1.7.2
-appcode=APP
-channel=6
-sub_channel=6
-uninstall_params=\"x\"
-");
+            File.WriteAllText(config, "[Game]\nversion=1.7.2\nappcode=APP\nchannel=6\nsub_channel=6\nuninstall_params=\"x\"\n");
             var values = EndfieldReleaseInfo.ReadLauncherConfig(config)!;
             AssertEqual("1.7.2|APP|6", $"{values["version"]}|{values["appcode"]}|{values["sub_channel"]}", "launcher config");
             AssertEqual(null, values["uninstall_params"], "config keys outside the release are dropped");
@@ -124,7 +169,11 @@ uninstall_params=\"x\"
                 INSERT INTO methods(id, image, type_name, name, address, parameters) VALUES
                     (1, 'Assembly-CSharp.dll', 'Beyond.Gameplay.MissionSystem', 'AcceptMission', 100, ''),
                     (2, 'Assembly-CSharp.dll', 'Beyond.Network.NetBus', 'OnSync', 200, 'Proto.SC_SYNC msg'),
-                    (3, 'Proto.dll', 'Proto.CS_LOGIN', 'MergeFrom', 300, '');
+                    (3, 'Proto.dll', 'Proto.CS_LOGIN', 'MergeFrom', 300, ''),
+                    (4, 'Assembly-CSharp.dll', 'Beyond.Gameplay.MapManager', 'SetFilter', 400, ''),
+                    (5, 'Assembly-CSharp.dll', 'Beyond.Gameplay.MapManager', 'Toggle', 500, '');
+                INSERT INTO generic_bodies VALUES (900, 'T Proto.ProtoBufFactory.Allocate<Proto.CS_BITSET_ADD>', 'Proto.ProtoBufFactory', 'Allocate');
+                INSERT INTO code_calls VALUES (400, 12, 100, 'jump'), (500, 3, 900, 'call');
                 INSERT INTO targets VALUES (0, 'MethodRef', 'T Proto.ProtoBufFactory.Allocate<Proto.CS_ACCEPT_MISSION>', NULL, NULL),
                     (1, 'TypeInfo', 'Proto.ProtoBufFactory', NULL, NULL), (2, 'TypeInfo', 'Proto.SC_SYNC', NULL, NULL),
                     (3, 'TypeInfo', 'Proto.CS_LOGIN', NULL, NULL), (4, 'TypeInfo', 'Proto.SC_SYNC.Types.Item', NULL, NULL),
@@ -143,8 +192,10 @@ uninstall_params=\"x\"
                 rows.Add(string.Join("|", Enumerable.Range(0, reader.FieldCount).Select(reader.GetValue)));
             return rows;
         }
-        AssertEqual("CS_ACCEPT_MISSION|AcceptMission;SC_SYNC|OnSync",
-            string.Join(";", Rows("SELECT message, method FROM send_sites ORDER BY message")), "send_sites");
+        // A tail jump to a sender sends too; a call to a generic Allocate<T> instance names its message.
+        AssertEqual("CS_ACCEPT_MISSION|AcceptMission|;CS_ACCEPT_MISSION|SetFilter|tail_jump;CS_BITSET_ADD|Toggle|;SC_SYNC|OnSync|",
+            string.Join(";", Rows("SELECT message, method, via FROM send_sites ORDER BY message, method")), "send_sites");
+        AssertEqual("Toggle|Allocate", string.Join(";", Rows("SELECT caller, callee_name FROM generic_calls")), "generic_calls");
         AssertEqual("OnSync", string.Join(";", Rows("SELECT method FROM handlers")), "handlers");
         AssertEqual("5|hello", string.Join(";", Rows("SELECT id, value FROM strings")), "strings view");
         AssertEqual(6, Rows("SELECT * FROM method_refs").Count, "method_refs");
@@ -418,6 +469,7 @@ uninstall_params=\"x\"
         TestEndfieldStoryGraphs();
         TestCodeIndexViews();
         TestReleaseInfo();
+        TestProtocolDatabase();
         TestEndfieldFileTree();
         TestTexture2DNativeMipLayout();
         TestEnemySettlementBattleGraphPayload();

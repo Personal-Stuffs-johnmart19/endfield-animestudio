@@ -21,17 +21,20 @@ namespace AnimeStudio.Il2Cpp
     /// <item><c>code_refs</c>: each IL2CPP metadata cell a body reads (types, methods, fields, string literals), decoded
     /// from its encoded token, as the runtime resolves it (a view over <c>code_ref_rows</c> and the distinct
     /// <c>targets</c>; <c>strings</c> lists the string literals);</item>
-    /// <item><c>code_calls</c>: each direct call or jump to another body;</item>
+    /// <item><c>code_calls</c>: each direct call or jump to another body: a method's, or a concrete generic instance's
+    /// (<c>generic_bodies</c> names those, for example <c>T Proto.ProtoBufFactory.Allocate&lt;Proto.CS_X&gt;</c>; view
+    /// <c>generic_calls</c>);</item>
     /// <item>views <c>method_refs</c> and <c>method_calls</c> join them to every method at that address (identical bodies
     /// are folded, so one body can serve several methods), <c>send_sites</c> lists, like the corpus's protocol.sqlite,
     /// the methods outside Proto that use a top-level protocol type (a CS_ request is usually allocated through
-    /// <c>ProtoBufFactory.Allocate&lt;T&gt;</c>, so its generic argument counts), and <c>handlers</c> the methods that
-    /// take a reply type (Proto.SC_*).</item>
+    /// <c>ProtoBufFactory.Allocate&lt;T&gt;</c>, read from its method reference or a call to its generic instance), or
+    /// that end in a jump to such a method (<c>via</c> = tail_jump), and <c>handlers</c> the methods that take a reply
+    /// type (Proto.SC_*).</item>
     /// </list>
     /// </summary>
     public static class CodeIndexWriter
     {
-        public const int SchemaVersion = 2;
+        public const int SchemaVersion = 3;
 
         /// <summary>Counts of the written index.</summary>
         public sealed class Summary
@@ -44,6 +47,7 @@ namespace AnimeStudio.Il2Cpp
             public long References { get; set; }
             public long Calls { get; set; }
             public int Strings { get; set; }
+            public int GenericBodies { get; set; }
         }
 
         /// <summary>The tables (run first) and the indexes and views (run after the rows are written).</summary>
@@ -59,6 +63,7 @@ namespace AnimeStudio.Il2Cpp
             CREATE TABLE targets(id INTEGER PRIMARY KEY, kind TEXT, target TEXT, owner TEXT, member TEXT);
             CREATE TABLE code_ref_rows(address INT, instruction INT, target_id INT);
             CREATE TABLE code_calls(address INT, instruction INT, target INT, kind TEXT);
+            CREATE TABLE generic_bodies(address INT, method TEXT, owner TEXT, name TEXT);
             CREATE VIRTUAL TABLE search USING fts5(kind, id UNINDEXED, image, type_name, name, signature);
             """;
 
@@ -74,21 +79,35 @@ namespace AnimeStudio.Il2Cpp
             CREATE VIEW strings AS SELECT id, target AS value FROM targets WHERE kind = 'StringLiteral';
             CREATE INDEX code_calls_address ON code_calls(address);
             CREATE INDEX code_calls_target ON code_calls(target);
+            CREATE INDEX generic_bodies_address ON generic_bodies(address);
+            CREATE VIEW generic_calls AS SELECT c.address AS caller_address, caller.id AS caller_id, caller.type_name AS caller_type,
+                caller.name AS caller, g.method AS callee, g.owner AS callee_type, g.name AS callee_name, c.kind, c.instruction
+                FROM code_calls c JOIN methods caller ON caller.address = c.address JOIN generic_bodies g ON g.address = c.target;
             CREATE VIEW method_refs AS SELECT m.id AS method_id, m.type_name, m.name AS method, r.kind, r.target, r.owner, r.member,
                 r.instruction FROM code_refs r JOIN methods m ON m.address = r.address;
             CREATE VIEW method_calls AS SELECT c.address AS caller_address, caller.id AS caller_id, caller.type_name AS caller_type,
                 caller.name AS caller, callee.id AS callee_id, callee.type_name AS callee_type, callee.name AS callee, c.kind, c.instruction
                 FROM code_calls c JOIN methods caller ON caller.address = c.address LEFT JOIN methods callee ON callee.address = c.target;
-            CREATE VIEW send_sites AS SELECT DISTINCT message, method_id, type_name, method, image, va FROM (SELECT
+            CREATE VIEW direct_send_sites AS SELECT DISTINCT message, method_id, type_name, method, image, va, address FROM (SELECT
                 CASE WHEN r.kind = 'MethodRef'
                     THEN substr(r.target, instr(r.target, '<Proto.') + 7, instr(substr(r.target, instr(r.target, '<Proto.') + 7), '>') - 1)
                     ELSE substr(r.target, 7) END AS message,
-                m.id AS method_id, m.type_name, m.name AS method, m.image, m.va
+                m.id AS method_id, m.type_name, m.name AS method, m.image, m.va, m.address
                 FROM code_refs r JOIN methods m ON m.address = r.address
                 WHERE m.type_name NOT LIKE 'Proto.%'
                   AND ((r.kind IN ('TypeInfo', 'Type') AND r.target LIKE 'Proto.%')
-                    OR (r.kind = 'MethodRef' AND r.target LIKE '%ProtoBufFactory.Allocate<Proto.%')))
+                    OR (r.kind = 'MethodRef' AND r.target LIKE '%ProtoBufFactory.Allocate<Proto.%'))
+                UNION ALL SELECT substr(g.callee, instr(g.callee, '<Proto.') + 7, instr(substr(g.callee, instr(g.callee, '<Proto.') + 7), '>') - 1),
+                    m.id, m.type_name, m.name, m.image, m.va, m.address
+                FROM generic_calls g JOIN methods m ON m.id = g.caller_id
+                WHERE m.type_name NOT LIKE 'Proto.%' AND g.callee LIKE '%ProtoBufFactory.Allocate<Proto.%')
                 WHERE message GLOB '[A-Z]*' AND message NOT GLOB '*[^A-Z0-9_]*';
+            CREATE VIEW send_sites AS
+                SELECT message, method_id, type_name, method, image, va, NULL AS via FROM direct_send_sites
+                UNION SELECT d.message, m.id, m.type_name, m.name, m.image, m.va, 'tail_jump'
+                FROM code_calls c JOIN direct_send_sites d ON d.address = c.target JOIN methods m ON m.address = c.address
+                WHERE c.kind = 'jump' AND m.type_name NOT LIKE 'Proto.%'
+                  AND NOT EXISTS (SELECT 1 FROM direct_send_sites x WHERE x.method_id = m.id AND x.message = d.message);
             CREATE VIEW handlers AS SELECT id AS method_id, type_name, name AS method, parameters, va FROM methods
                 WHERE parameters LIKE '%Proto.SC\_%' ESCAPE '\';
             """;
@@ -114,10 +133,13 @@ namespace AnimeStudio.Il2Cpp
                 // Bodies: each distinct compiled address, ending where the next one starts.
                 var methods = context.Assemblies.SelectMany(a => a.Types).SelectMany(t => t.Methods).Where(m => m.Definition != null).ToList();
                 var addresses = methods.Select(m => m.UnderlyingPointer).Where(p => p != 0).Distinct().Order().ToArray();
+                // Concrete generic instances have bodies of their own: they bound the method bodies and are call targets.
+                var generics = binary.ConcreteGenericImplementationsByAddress.Where(g => g.Key != 0).ToDictionary(g => g.Key, g => g.Value);
+                var boundaries = addresses.Concat(generics.Keys).Distinct().Order().ToArray();
                 ulong BodySize(ulong address)
                 {
-                    var next = Array.BinarySearch(addresses, address) + 1;
-                    return next > 0 && next < addresses.Length ? addresses[next] - address : 0;
+                    var next = Array.BinarySearch(boundaries, address) + 1;
+                    return next > 0 && next < boundaries.Length ? boundaries[next] - address : 0;
                 }
 
                 var insertImage = Command(connection, "INSERT INTO images VALUES ($1, $2, $3)");
@@ -176,7 +198,14 @@ namespace AnimeStudio.Il2Cpp
                     summary.Constants++;
                 }
 
-                ScanBodies(context, addresses, BodySize, connection, insertSearch, summary);
+                using (var insertGeneric = Command(connection, "INSERT INTO generic_bodies VALUES ($1, $2, $3, $4)"))
+                    foreach (var (address, references) in generics.OrderBy(g => g.Key))
+                        foreach (var name in references.Select(r => (Text: r.ToString(), Owner: r.BaseMethod.DeclaringType?.FullName, r.BaseMethod.Name)).Distinct().OrderBy(r => r.Text, StringComparer.Ordinal))
+                        {
+                            Run(insertGeneric, (long)address, name.Text, name.Owner, name.Name);
+                            summary.GenericBodies++;
+                        }
+                ScanBodies(context, addresses, generics.Keys, BodySize, connection, insertSearch, summary);
                 Execute(connection, "COMMIT");
                 Execute(connection, Indexes);
                 using (var meta = Command(connection, "INSERT INTO meta VALUES ($1, $2)"))
@@ -192,17 +221,17 @@ namespace AnimeStudio.Il2Cpp
             }
             SqliteConnection.ClearAllPools();
             File.Move(temporary, path, overwrite: true);
-            log?.Invoke($"Code index: {summary.Bodies} bodies, {summary.References} metadata references ({summary.Strings} distinct strings), {summary.Calls} direct calls.");
+            log?.Invoke($"Code index: {summary.Bodies} bodies, {summary.References} metadata references ({summary.Strings} distinct strings), {summary.Calls} direct calls ({summary.GenericBodies} generic instance bodies named).");
             return summary;
         }
 
         /// <summary>Disassembles every body and records its metadata references and direct calls.</summary>
-        private static void ScanBodies(ApplicationAnalysisContext context, ulong[] addresses, Func<ulong, ulong> bodySize, SqliteConnection connection,
+        private static void ScanBodies(ApplicationAnalysisContext context, ulong[] addresses, IEnumerable<ulong> genericBodies, Func<ulong, ulong> bodySize, SqliteConnection connection,
             SqliteCommand insertSearch, Summary summary)
         {
             var binary = context.Binary;
             var content = binary.GetRawBinaryContent();
-            var bodies = new HashSet<ulong>(addresses);
+            var bodies = new HashSet<ulong>(addresses.Concat(genericBodies));
             var insertRef = Command(connection, "INSERT INTO code_ref_rows VALUES ($1, $2, $3)");
             var insertCall = Command(connection, "INSERT INTO code_calls VALUES ($1, $2, $3, $4)");
             var insertTarget = Command(connection, "INSERT INTO targets VALUES ($1, $2, $3, $4, $5)");

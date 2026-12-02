@@ -281,6 +281,9 @@ namespace AnimeStudio.GUI
                 selected.Add("ifix");
             if (_story.Checked)
                 selected.Add("story");
+            // The protocol database takes seconds and reads what the other steps wrote, so it runs with the managed dump.
+            if (_managed.Checked)
+                selected.Add("protocol");
             if (_cabmaps.Checked)
                 selected.Add("cabmaps");
             if (_assets.Checked)
