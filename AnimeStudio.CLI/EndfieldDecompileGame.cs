@@ -6,7 +6,9 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using AnimeStudio.Endfield;
 using AnimeStudio.Il2Cpp;
@@ -660,6 +662,12 @@ namespace AnimeStudio.CLI
                     var parallel = Math.Max(1, Math.Min(jobs, work.Count));
                     Console.WriteLine($"[assets] {reused} chunks reused, {work.Count} to convert with {parallel} parallel converters.");
                     var attempts = 0;
+                    var running = 0;
+                    ulong claimed = 0;
+                    // What converters may claim together: the memory free when the step starts, less 10 GB for the system.
+                    var startAvailable = AvailablePhysicalMemory();
+                    var budget = startAvailable > 20 * GiB ? startAvailable - 10 * GiB : startAvailable / 2;
+                    Console.WriteLine($"[assets] memory budget {budget / GiB} GB of {startAvailable / GiB} GB free; each converter claims about 6x its chunk (at least 3 GB).");
                     Progress("assets", reused, chunks.Count);
                     // Each chunk converts in its own process (a few GB each), so independent chunks run side by side;
                     // the largest go first so the run does not end on one long chunk.
@@ -674,6 +682,23 @@ namespace AnimeStudio.CLI
                         int number;
                         lock (sync)
                             number = ++attempts;
+                        // A converter grows to about 6x its compressed chunk (up to ~11 GB on the largest): each running converter
+                        // claims that estimate, and a new one starts only while the claims fit in the memory free at the start and some
+                        // memory is actually free (or when none is running), so parallel converters never push the system into paging.
+                        var claim = ConverterMemoryEstimate(chunk.Length);
+                        while (true)
+                        {
+                            lock (sync)
+                            {
+                                if (running == 0 || (claimed + claim <= budget && AvailablePhysicalMemory() >= ConverterMemoryFloor))
+                                {
+                                    running++;
+                                    claimed += claim;
+                                    break;
+                                }
+                            }
+                            Thread.Sleep(2000);
+                        }
                         try
                         {
                             if (new FileInfo(chunkPath).Length != chunk.Length)
@@ -749,6 +774,11 @@ namespace AnimeStudio.CLI
                         }
                         finally
                         {
+                            lock (sync)
+                            {
+                                running--;
+                                claimed -= claim;
+                            }
                             DeleteChunkStaging(stateDir, staging);
                             DeleteChunkStaging(stateDir, retired);
                             lock (sync)
@@ -1021,6 +1051,39 @@ namespace AnimeStudio.CLI
                 return "The export manifest does not have a completion summary.";
             var excluded = (long)summary["excludedCount"]!;
             return excluded == 0 ? null : $"The exporter excluded {excluded} asset(s) that could not be decoded exactly.";
+        }
+
+        private const ulong GiB = 1024UL * 1024 * 1024;
+
+        /// <summary>Physical memory that must be free before another converter starts.</summary>
+        private const ulong ConverterMemoryFloor = 4 * GiB;
+
+        /// <summary>The memory a chunk converter is expected to reach: about 6x the compressed chunk, at least 3 GB.</summary>
+        internal static ulong ConverterMemoryEstimate(long chunkLength) => Math.Max(3 * GiB, (ulong)Math.Max(0, chunkLength) * 6);
+
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MemoryStatusEx
+        {
+            public uint Length, MemoryLoad;
+            public ulong TotalPhys, AvailPhys, TotalPageFile, AvailPageFile, TotalVirtual, AvailVirtual, AvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx status);
+
+        /// <summary>Physical memory available to new processes (Windows), or this process' view of available memory elsewhere.</summary>
+        private static ulong AvailablePhysicalMemory()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                var status = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+                if (GlobalMemoryStatusEx(ref status))
+                    return status.AvailPhys;
+            }
+            var info = GC.GetGCMemoryInfo();
+            return (ulong)Math.Max(0, info.TotalAvailableMemoryBytes - info.MemoryLoadBytes);
         }
 
         /// <summary>Marks a chunk exported with --verify-assets: only its export manifest was kept.</summary>
