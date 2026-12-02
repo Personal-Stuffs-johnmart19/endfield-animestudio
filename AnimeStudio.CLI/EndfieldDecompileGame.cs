@@ -677,9 +677,10 @@ namespace AnimeStudio.CLI
                     var rangesDir = Path.Combine(storyDir, EndfieldStoryGraphs.RangesFolder);
                     // Ranges decoded from other input files (a hotfix) are not reused.
                     var inputsFile = Path.Combine(rangesDir, ".inputs");
-                    var fingerprint = (StepFingerprint("story") ?? "") + (keepRaw ? " keep-raw" : "");
+                    // "init-assets" marks ranges that keep the InitBundle's other JSON; older ranges are redone.
+                    var fingerprint = (StepFingerprint("story") ?? "") + (keepRaw ? " keep-raw" : "") + " init-assets";
                     if (Directory.Exists(storyDir) && (!File.Exists(inputsFile) || File.ReadAllText(inputsFile) != fingerprint))
-                        foreach (var stale in new[] { rangesDir, Path.Combine(storyDir, EndfieldStoryGraphs.DialogueFolder), Path.Combine(storyDir, EndfieldStoryGraphs.TextFolder), Path.Combine(storyDir, "raw") })
+                        foreach (var stale in new[] { rangesDir, Path.Combine(storyDir, EndfieldStoryGraphs.DialogueFolder), Path.Combine(storyDir, EndfieldStoryGraphs.TextFolder), Path.Combine(storyDir, EndfieldStoryGraphs.InitAssetsFolder), Path.Combine(storyDir, "raw") })
                             if (Directory.Exists(stale))
                                 Directory.Delete(stale, recursive: true);
                     Directory.CreateDirectory(rangesDir);
@@ -753,6 +754,7 @@ namespace AnimeStudio.CLI
                     // table, not a graph); it is listed in the summary rather than failing the step.
                     Console.WriteLine($"[story] {counts.DialogueGraphs} dialogue graphs, {counts.GbkPayloads} GBK JSON payloads, {counts.OtherJson} other JSON and {counts.NotJson} non-JSON TextAssets; " +
                         $"{counts.Unresolved} malformed JSON-like TextAssets (see story/{EndfieldStoryGraphs.SummaryFile}).");
+                    WriteNetworkMask(storyDir, Path.Combine(il2cppDir, "protocol", "schema.json"));
                 });
 
             var mapsDir = Path.Combine(output, "cabmaps");
@@ -1280,6 +1282,32 @@ namespace AnimeStudio.CLI
             Path.Combine(assets, entry.CanonicalInfo!.BlockType.ToString(), entry.HashDirectory, Path.GetFileNameWithoutExtension(chunk.FileName));
 
         private sealed record ChunkOutput(string Path, long Length);
+
+        /// <summary>
+        /// Writes story/network-mask.json from the InitBundle's NetworkMaskConfig TextAsset (the newest layer's copy when
+        /// both Persistent and StreamingAssets carry one), named from the il2cpp protocol schema when it is present.
+        /// </summary>
+        private static void WriteNetworkMask(string storyDir, string protocolSchema)
+        {
+            var summary = JObject.Parse(File.ReadAllText(Path.Combine(storyDir, EndfieldStoryGraphs.SummaryFile)));
+            var masks = (summary["init_assets"] as JArray ?? new JArray()).OfType<JObject>()
+                .Where(a => (string?)a["asset_name"] == EndfieldNetworkMask.AssetName).ToList();
+            var target = Path.Combine(storyDir, EndfieldNetworkMask.OutputFile);
+            if (masks.Count == 0)
+            {
+                if (File.Exists(target))
+                    File.Delete(target);
+                Console.WriteLine($"[story] No {EndfieldNetworkMask.AssetName} TextAsset in the InitBundle layer; network-mask.json is not written.");
+                return;
+            }
+            if (masks.Select(m => (string?)m["script_sha256"]).Distinct().Count() > 1)
+                throw new InvalidDataException($"The InitBundle layer has {masks.Count} different {EndfieldNetworkMask.AssetName} TextAssets: "
+                    + string.Join(", ", masks.Select(m => (string?)m["output"])));
+            var mask = masks[0];
+            var pairs = EndfieldNetworkMask.Write(File.ReadAllBytes(Path.Combine(storyDir, (string)mask["output"]!)), mask,
+                File.Exists(protocolSchema) ? protocolSchema : null, target);
+            Console.WriteLine($"[story] Network mask: {pairs} request/reply pairs" + (File.Exists(protocolSchema) ? "." : " (ids only: no il2cpp protocol schema)."));
+        }
 
         internal static string? ReadBundleExportIssue(string manifest)
         {

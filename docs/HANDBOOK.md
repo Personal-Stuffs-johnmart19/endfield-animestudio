@@ -134,7 +134,7 @@ Unity objects reference other serialized files by CAB name (`PPtr` with `m_FileI
 | `terrain` | `TRET` terrain tiles to PNG and header JSON | `terrain/` |
 | `iv` | Irradiance volume indexes, bricks and regions | `iv/` |
 | `ifix` | InjectFix patches against the IL2CPP dump | `ifix/` |
-| `story` | TextAssets of every bundle chunk, decoded in memory: dialogue graphs (exact type `Beyond.Gameplay.DialogTree`) and GBK JSON | `story/` (decoded-dialogue/, decoded-text/, dialogue-graphs.jsonl, dialogue-summary.json) |
+| `story` | TextAssets of every bundle chunk, decoded in memory: dialogue graphs (exact type `Beyond.Gameplay.DialogTree`), GBK JSON, and the InitBundle's other JSON (boot configs); the network mask with message names | `story/` (decoded-dialogue/, decoded-text/, init-assets/, network-mask.json, dialogue-graphs.jsonl, dialogue-summary.json) |
 | `cabmaps` | The three filtered CAB maps | `cabmaps/` |
 | `assets` | Convert every bundle chunk | `assets/<block>/<hash>/<chunk>/` plus `_export-manifest.jsonl` |
 | `loose` | Copy loose serialized files and startup data | `loose/` |
@@ -336,6 +336,7 @@ What `endfield-server` and its research tools read, and where it comes from (che
 | `native/metadata/source-map.sqlite` | `il2cpp/code-index.sqlite` | Done: the same model tables (images, types, methods, fields, constants, FTS5 `search`) with the same type, method and field ids (62,019 / 482,012 / 333,657), plus what the native code does, which the corpus gets from Ghidra: `code_refs` (2.3M metadata cells read by 354,901 bodies, decoded as the runtime does: types, methods, fields, string literals) and `code_calls` (1.1M direct calls and jumps). 31 s, 776 MB (the corpus's model-only file is 559 MB). |
 | `databases/protocol.sqlite` `send_sites`, handlers | `code-index.sqlite` views `send_sites`, `handlers` | Done: all 432 CS messages the corpus finds sent, and 1,071 of its 1,135 (message, method) pairs; 865 message types in all against its 699. A request is mostly allocated through `ProtoBufFactory.Allocate<T>`, so the view reads method-reference generic arguments too. The other `protocol.sqlite` tables (Lua references, pairs, server coverage, client field use) are to do. |
 | `dialogue-wire-attributes-options.json` | none | To do |
+| `native/network-mask-container-v2/NetworkMaskConfig.decoded.json` | `story/init-assets/NetworkMaskConfig.json` (the TextAsset as shipped) and `story/network-mask.json` | Done. `NetConsts.NETMASK_CONFIG_JSON_PATH` names an InitBundle JSON TextAsset: per config key (v1d0…v1d6) a CSMessageID → SCMessageID map. `network-mask.json` keeps the keys and pair order and adds the CS_/SC_ names from `il2cpp/protocol/schema.json` (ids only without it); `unnamed_ids` lists ids the schema does not name. 1.7.2: 256 pairs in 8 keys (v1d7 is new since the corpus's 1.6.4 copy); 15 ids (for example CS 652–655, SC 951–954) are in no 1.7.2 message enum, so the mask still lists retired messages. The InitBundle's 21 other boot configs (InitTextMap per language, quality maps, settings) are in `init-assets/` too. |
 | Ghidra native C | none | To do: a `native` step driving Ghidra headless |
 
 What AnimeStudio reads but does not extract completely: native-schema FlatBuffers (no field names), the IV probe payload, Android ARM64 IL2CPP (Cpp2IL can't initialize it), and the one CAB no map lists (Known issues).

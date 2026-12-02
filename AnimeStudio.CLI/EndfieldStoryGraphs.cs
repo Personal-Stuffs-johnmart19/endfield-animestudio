@@ -24,6 +24,10 @@ namespace AnimeStudio.CLI
         internal const string IndexFile = "dialogue-graphs.jsonl";
         internal const string SummaryFile = "dialogue-summary.json";
         internal const string RangesFolder = "ranges";
+        /// <summary>The non-graph JSON TextAssets of the InitBundle layer (boot configs such as NetworkMaskConfig).</summary>
+        internal const string InitAssetsFolder = "init-assets";
+        /// <summary>The InitBundle layer as the story step names it (the block type enum name).</summary>
+        internal const string InitBundleLayer = nameof(AnimeStudio.Endfield.EndfieldVfsBlockType.InitialBundle);
 
         private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
@@ -138,6 +142,7 @@ namespace AnimeStudio.CLI
             public int OtherJson { get; set; }
             public int NotJson { get; set; }
             public int Unresolved { get; set; }
+            public int InitAssets { get; set; }
             public int MissingOutputs { get; set; }
 
             public void Add(Counts other)
@@ -148,6 +153,7 @@ namespace AnimeStudio.CLI
                 OtherJson += other.OtherJson;
                 NotJson += other.NotJson;
                 Unresolved += other.Unresolved;
+                InitAssets += other.InitAssets;
                 MissingOutputs += other.MissingOutputs;
             }
         }
@@ -156,13 +162,16 @@ namespace AnimeStudio.CLI
         /// Decodes the TextAssets one filtered export range wrote (listed by its export manifest) into
         /// <paramref name="storyDir"/>: graphs to decoded-dialogue/&lt;chunk&gt;/, GBK JSON to decoded-text/&lt;chunk&gt;/, and
         /// the range's index rows and counts to ranges/&lt;chunk&gt;/&lt;range&gt;.json (written last; its presence marks the
-        /// range done). With <paramref name="rawDir"/> the TextAsset bytes are kept there and named in the rows.
+        /// range done). With <paramref name="rawDir"/> the TextAsset bytes are kept there and named in the rows. Other JSON
+        /// of the InitBundle layer is written to init-assets/&lt;name&gt;.json and listed as the range's init assets.
         /// </summary>
         internal static Counts DecodeRange(string exportDir, string manifest, string storyDir, string sourceLayer, string chunkKey, string rangeName, string? rawDir, object sync)
         {
             var counts = new Counts();
             var rows = new List<JObject>();
             var unresolved = new List<JObject>();
+            var initAssets = new List<JObject>();
+            var keepOtherJson = sourceLayer == InitBundleLayer;
             var chunkFolder = chunkKey.Replace('\\', '/');
             foreach (var line in File.ReadLines(manifest))
             {
@@ -212,6 +221,13 @@ namespace AnimeStudio.CLI
                 if (payload.Kind == Kind.OtherJson)
                 {
                     counts.OtherJson++;
+                    if (keepOtherJson)
+                    {
+                        counts.InitAssets++;
+                        var written = WriteUnique(storyDir, InitAssetsFolder, "", name, row, payload.Json!, sync);
+                        initAssets.Add(new JObject(identity) { ["chunk"] = chunkFolder, ["asset_name"] = name, ["output"] = written,
+                            ["script_sha256"] = Sha256(script), ["script_encoding"] = payload.Encoding ?? "utf-8" });
+                    }
                     continue;
                 }
                 counts.DialogueGraphs++;
@@ -238,7 +254,7 @@ namespace AnimeStudio.CLI
             var rangeFile = Path.Combine(storyDir, RangesFolder, chunkFolder, rangeName + ".json");
             Directory.CreateDirectory(Path.GetDirectoryName(rangeFile)!);
             var temporary = rangeFile + ".tmp";
-            File.WriteAllText(temporary, JsonConvert.SerializeObject(new { counts, rows, unresolved }, Formatting.None));
+            File.WriteAllText(temporary, JsonConvert.SerializeObject(new { counts, rows, unresolved, initAssets }, Formatting.None));
             File.Move(temporary, rangeFile, overwrite: true);
             return counts;
         }
@@ -270,6 +286,7 @@ namespace AnimeStudio.CLI
             var total = new Counts();
             var rows = new List<JObject>();
             var unresolved = new List<JToken>();
+            var initAssets = new List<JToken>();
             var rangesDir = Path.Combine(storyDir, RangesFolder);
             if (Directory.Exists(rangesDir))
                 foreach (var file in Directory.EnumerateFiles(rangesDir, "*.json", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
@@ -278,6 +295,8 @@ namespace AnimeStudio.CLI
                     total.Add(range["counts"]!.ToObject<Counts>()!);
                     rows.AddRange(range["rows"]!.Children<JObject>());
                     unresolved.AddRange(range["unresolved"]!.Children());
+                    if (range["initAssets"] is JArray init)
+                        initAssets.AddRange(init.Children());
                 }
             using (var writer = new StreamWriter(Path.Combine(storyDir, IndexFile), false, new UTF8Encoding(false)))
                 foreach (var row in rows.OrderBy(r => (string?)r["graph"], StringComparer.Ordinal))
@@ -289,6 +308,7 @@ namespace AnimeStudio.CLI
                 ["complete"] = missingRanges.Count == 0,
                 ["counts"] = JObject.FromObject(total),
                 ["unresolved_payloads"] = new JArray(unresolved),
+                ["init_assets"] = new JArray(initAssets.OrderBy(a => (string?)a["output"], StringComparer.Ordinal)),
                 ["missing_ranges"] = new JArray(missingRanges.Order(StringComparer.Ordinal)),
                 ["limits"] = new JArray(
                     "Dialogue output requires the exact declared Beyond.Gameplay.DialogTree type.",

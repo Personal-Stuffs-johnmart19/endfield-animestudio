@@ -186,6 +186,29 @@ static class Program
             }
             if (!File.Exists(Path.Combine(story, EndfieldStoryGraphs.TextFolder, "BLOCK", "CHUNK", "dlg.json")))
                 throw new InvalidDataException("GBK payloads are also written to decoded-text.");
+
+            // InitBundle: other JSON (the network mask) is kept under init-assets and listed in the summary.
+            var initExport = Path.Combine(root, "init-export");
+            Directory.CreateDirectory(Path.Combine(initExport, "TextAsset"));
+            File.WriteAllText(Path.Combine(initExport, "TextAsset", "mask.txt"), "{\"configs\":{\"v1d0\":{\"messages\":{\"4\":4,\"9\":12}},\"v1d1\":{\"messages\":{\"7\":99}}}}");
+            var initManifest = Path.Combine(root, "init.jsonl");
+            File.WriteAllLines(initManifest, new[]
+            {
+                "{\"kind\":\"output\",\"output\":\"TextAsset/mask.txt\",\"type\":\"TextAsset\",\"name\":\"NetworkMaskConfig\",\"pathId\":7,\"serializedFile\":\"CAB-i\",\"sourceOffset\":5}",
+            });
+            var initCounts = EndfieldStoryGraphs.DecodeRange(initExport, initManifest, story, EndfieldStoryGraphs.InitBundleLayer, "INIT/CHUNK", "000-of-001", null, new object());
+            AssertEqual(1, initCounts.InitAssets, "InitBundle other JSON kept");
+            AssertEqual(1, EndfieldStoryGraphs.WriteIndex(story, "bundles", Array.Empty<string>()).InitAssets, "init assets in the index");
+            var initRow = (Newtonsoft.Json.Linq.JObject)Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(story, EndfieldStoryGraphs.SummaryFile)))["init_assets"]![0]!;
+            AssertEqual("init-assets/NetworkMaskConfig.json", (string?)initRow["output"], "init asset path");
+            var protocol = Path.Combine(root, "schema.json");
+            File.WriteAllText(protocol, "{\"packet_ids\":{\"CS_GM_COMMAND\":4,\"SC_GM_COMMAND\":4,\"CS_CHECK_NAME\":9,\"SC_CHECK_NAME\":12,\"CS_SET_NAME\":7}}");
+            var maskFile = Path.Combine(story, EndfieldNetworkMask.OutputFile);
+            AssertEqual(3, EndfieldNetworkMask.Write(File.ReadAllBytes(Path.Combine(story, (string)initRow["output"]!)), initRow, protocol, maskFile), "mask pairs");
+            var mask = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(maskFile));
+            AssertEqual("CS_CHECK_NAME>SC_CHECK_NAME", $"{mask["configs"]![0]!["messages"]![1]!["cs"]}>{mask["configs"]![0]!["messages"]![1]!["sc"]}", "named mask pair");
+            AssertEqual("v1d1", (string?)mask["configs"]![1]!["key"], "config order");
+            AssertEqual("SC 99", string.Join(",", mask["unnamed_ids"]!.Values<string>()), "unnamed mask ids");
         }
         finally
         {
