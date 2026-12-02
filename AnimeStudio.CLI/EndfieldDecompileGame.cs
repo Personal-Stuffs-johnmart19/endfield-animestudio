@@ -28,12 +28,24 @@ namespace AnimeStudio.CLI
     internal static class EndfieldDecompileGame
     {
         internal const string Command = "decompile-game";
-        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "memorypack", "flatbuffers", "terrain", "iv", "ifix", "cabmaps", "assets", "loose", "unity", "report", "resources" };
+        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "memorypack", "flatbuffers", "terrain", "iv", "ifix", "story", "cabmaps", "assets", "loose", "unity", "report", "resources" };
         internal const string UnityProjectFolder = "unity-project";
 
         /// <summary>VFS blocks whose files are FlatBuffers (plain or LZ4Inv-compressed).</summary>
         internal static readonly string[] FlatBufferBlocks = { "DynamicStreaming", "Streaming" };
         private static readonly string[] DefaultSteps = Steps.Where(step => step is not ("loose" or "unity" or "resources")).ToArray();
+
+        /// <summary>
+        /// Named step sets (--profile). server: what the local server and its research tools read (managed dump with the
+        /// protocol and constants, decoded tables, InjectFix patches, dialogue graphs), without the bundle asset export.
+        /// research: the default decoding set. full: every step (resources still needs --resources-repo).
+        /// </summary>
+        internal static readonly IReadOnlyDictionary<string, string[]> Profiles = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["server"] = new[] { "il2cpp", "vfs", "index", "memorypack", "ifix", "story" },
+            ["research"] = DefaultSteps,
+            ["full"] = Steps.Where(step => step != "resources").ToArray(),
+        };
 
         internal const string Help = $"""
             Usage: AnimeStudio.CLI.exe decompile-game <GAME_FOLDER> -o <OUTPUT> [OPTIONS]
@@ -41,7 +53,8 @@ namespace AnimeStudio.CLI
 
             Decompile a whole Arknights: Endfield install in one resumable job:
               il2cpp      Cpp2IL dump (DummyDll, il2cpp-map.json, memorypack-schema.json,
-              protocol/ schema, packet ids and message id registry)            -> il2cpp/
+              protocol/ schema, packet ids and message id registry, constants.jsonl
+              with every const and enum value)                                  -> il2cpp/
               vfs         vfs-extract of every block except Bundle and InitBundle           -> vfs/
               index       VFS index of every logical file in every block (JSONL)            -> index/vfs-index.jsonl
               memorypack  JsonData and JsonLip* MemoryPack binaries to JSON                  -> json-decoded/
@@ -51,6 +64,8 @@ namespace AnimeStudio.CLI
               iv          Irradiance volumes: index JSON, inflated bricks, region cells   -> iv/
               ifix        InjectFix hot patches (IFixPatchOut): VM methods, patched methods
                           matched to managed and native code, per-method listings  -> ifix/
+              story       dialogue graphs (TextAssets declaring Beyond.Gameplay.DialogTree) and
+                          GBK JSON TextAssets from every bundle chunk, decoded in memory      -> story/
               cabmaps     CAB maps for Bundle, InitBundle and the Persistent overlay         -> cabmaps/
               assets      every bundle chunk exported (Convert) with the CAB maps           -> assets/<block>/<block-hash>/<chunk>/
               loose       byte-exact standalone Unity data and resources                    -> loose/
@@ -65,6 +80,9 @@ namespace AnimeStudio.CLI
               -o, --output <OUTPUT>    Output folder (required).
                   --resume <OUTPUT>    Resume a saved task using the options from its output folder.
                   --steps <LIST>       Comma list of steps. Defaults to decoding; loose copies and the Unity project are opt-in.
+                  --profile <NAME>     A named step set instead of --steps (the last of the two wins): server (il2cpp, vfs, index, memorypack, ifix,
+                                       story: what the local server reads, no bundle asset export), research (the
+                                       default) or full (every step, also loose copies and the Unity project).
                   --il2cpp-outputs <LIST>  Add C# and/or ISIL to the managed dump (cs,isil or all).
                   --metadata <FILE>    Metadata from the same game build, if supplied separately.
                   --max-chunks <N>     Export at most N more bundle chunks in this run (for sampling).
@@ -72,6 +90,8 @@ namespace AnimeStudio.CLI
                                        and free memory; each converter is capped to its share of memory).
                   --verify-assets      Convert every bundle object as the assets step does, but keep only each
                                        chunk's export manifest (per-asset results); the converted files are deleted.
+                  --keep-raw           Also keep the intermediate files a step decodes in memory (the story step's
+                                       raw JSON TextAssets, under story/raw/).
                   --verify-md5         Explicitly request the default MD5 verification.
                   --require-fully-decoded  Return exit code 2 unless the default workflow completed with no undecoded VFS entries.
                   --redo <LIST>        Rebuild these finished steps (for example after an AnimeStudio update fixed them).
@@ -114,6 +134,7 @@ namespace AnimeStudio.CLI
             ["iv"] = new[] { "IV" },
             ["ifix"] = new[] { "IFixPatchOut" },
             ["cabmaps"] = new[] { "Bundle", "InitBundle" },
+            ["story"] = new[] { "Bundle", "InitBundle" },
         };
 
         /// <summary>Steps that also read the managed dump, so a new game binary rebuilds them.</summary>
@@ -138,6 +159,7 @@ namespace AnimeStudio.CLI
             int? maxChunks = null;
             var verify = true;
             var verifyAssets = false;
+            var keepRaw = false;
             int? jobsOption = null;
             var online = new MissingFilesOptions();
             for (var i = 1; i < args.Length; i++)
@@ -149,6 +171,14 @@ namespace AnimeStudio.CLI
                     case "-o":
                     case "--output":
                         output = Next(args, ref i);
+                        break;
+                    case "--profile":
+                        var profile = Next(args, ref i);
+                        // The last --steps or --profile wins (a resumed task passes its saved steps first).
+                        if (!Profiles.TryGetValue(profile, out var profileSteps))
+                            throw new ArgumentException($"Unknown profile '{profile}'; profiles are {string.Join(", ", Profiles.Keys)}.");
+                        explicitSteps = true;
+                        steps = new HashSet<string>(profileSteps, StringComparer.OrdinalIgnoreCase);
                         break;
                     case "--steps":
                         explicitSteps = true;
@@ -195,6 +225,9 @@ namespace AnimeStudio.CLI
                         break;
                     case "--verify-md5":
                         verify = true;
+                        break;
+                    case "--keep-raw":
+                        keepRaw = true;
                         break;
                     case "--require-fully-decoded":
                         requireFullyDecoded = true;
@@ -303,6 +336,8 @@ namespace AnimeStudio.CLI
                 if (step == "assets" && Directory.Exists(Path.Combine(output, "assets")))
                     foreach (var marker in Directory.EnumerateFiles(Path.Combine(output, "assets"), ".done", SearchOption.AllDirectories))
                         File.Delete(marker);
+                if (step == "story" && Directory.Exists(Path.Combine(output, "story", EndfieldStoryGraphs.RangesFolder)))
+                    Directory.Delete(Path.Combine(output, "story", EndfieldStoryGraphs.RangesFolder), recursive: true);
                 if (step == "unity" && Directory.Exists(Path.Combine(stateDir, "unity-chunks")))
                     Directory.Delete(Path.Combine(stateDir, "unity-chunks"), recursive: true);
                 Console.WriteLine($"[{step}] will be rebuilt (--redo).");
@@ -325,6 +360,7 @@ namespace AnimeStudio.CLI
                 MaxChunks = maxChunks,
                 RequireFullyDecoded = requireFullyDecoded,
                 VerifyAssets = verifyAssets,
+                KeepRaw = keepRaw,
                 Jobs = jobsOption,
                 ResourcesRepository = resourcesRepo == null ? null : Path.GetFullPath(resourcesRepo),
                 ResourcesPlatform = resourcesRepo == null ? null : resourcesPlatform,
@@ -592,6 +628,93 @@ namespace AnimeStudio.CLI
                     }
                     foreach (var result in IFixCli.Decode(inputs, patches, ifixDir, line => Console.WriteLine("[ifix] " + line)).Where(r => !r.Complete))
                         Fail("ifix", result.File, $"not decoded at offset {result.ErrorOffset}: {result.Error}");
+                });
+
+            // Story: only the TextAssets of every bundle chunk, each chunk split into byte ranges of its bundles that load
+            // independently (no CAB maps needed); the raw TextAssets are decoded in memory and deleted.
+            var storyDir = Path.Combine(output, "story");
+            if (Should("story", File.Exists(Path.Combine(storyDir, EndfieldStoryGraphs.SummaryFile))))
+                RunStep("story", () =>
+                {
+                    var rangesDir = Path.Combine(storyDir, EndfieldStoryGraphs.RangesFolder);
+                    // Ranges decoded from other input files (a hotfix) are not reused.
+                    var inputsFile = Path.Combine(rangesDir, ".inputs");
+                    var fingerprint = (StepFingerprint("story") ?? "") + (keepRaw ? " keep-raw" : "");
+                    if (Directory.Exists(storyDir) && (!File.Exists(inputsFile) || File.ReadAllText(inputsFile) != fingerprint))
+                        foreach (var stale in new[] { rangesDir, Path.Combine(storyDir, EndfieldStoryGraphs.DialogueFolder), Path.Combine(storyDir, EndfieldStoryGraphs.TextFolder), Path.Combine(storyDir, "raw") })
+                            if (Directory.Exists(stale))
+                                Directory.Delete(stale, recursive: true);
+                    Directory.CreateDirectory(rangesDir);
+                    File.WriteAllText(inputsFile, fingerprint);
+                    var chunks = bundleBlocks.SelectMany(e => e.CanonicalInfo!.Chunks.Select(c => (Entry: e, Chunk: c))).ToList();
+                    var work = new List<(string Key, string Layer, string ChunkPath, EndfieldVfsChunkInfo Chunk, int Slice, int Slices)>();
+                    var missingRanges = new List<string>();
+                    foreach (var (entry, chunk, chunkPath, missing) in ResolveBundleChunks(loader, chunks))
+                    {
+                        var key = entry.HashDirectory + "/" + Path.GetFileNameWithoutExtension(chunk.FileName);
+                        if (chunkPath == null)
+                        {
+                            Fail("story", key, missing!);
+                            missingRanges.Add(key);
+                            continue;
+                        }
+                        var slices = SlicesFor(chunk.Length, jobs);
+                        var chunkRanges = Path.Combine(rangesDir, entry.HashDirectory, Path.GetFileNameWithoutExtension(chunk.FileName));
+                        // Ranges of an earlier split (another machine or --jobs) are replaced.
+                        if (Directory.Exists(chunkRanges))
+                            foreach (var other in Directory.EnumerateFiles(chunkRanges).Where(f => !f.EndsWith($"-of-{slices:D3}.json", StringComparison.Ordinal)).ToList())
+                                File.Delete(other);
+                        for (var s = 0; s < slices; s++)
+                            if (!File.Exists(Path.Combine(chunkRanges, $"{s:D3}-of-{slices:D3}.json")))
+                                work.Add((key, entry.CanonicalInfo!.BlockType.ToString(), chunkPath, chunk, s, slices));
+                    }
+                    var sync = new object();
+                    var done = 0;
+                    Console.WriteLine($"[story] {work.Count} chunk ranges to read.");
+                    Progress("story", 0, work.Count);
+                    // TextAssets are small: a range converter holds little more than its bundles.
+                    RunInParallel(work, 2 * GiB, unit =>
+                    {
+                        var range = $"{unit.Slice:D3}-of-{unit.Slices:D3}";
+                        var label = unit.Key + "/" + range;
+                        var scratch = Path.Combine(stateDir, "story-scratch", unit.Key.Replace('/', '-') + "-" + range);
+                        try
+                        {
+                            if (Directory.Exists(scratch))
+                                Directory.Delete(scratch, recursive: true);
+                            Directory.CreateDirectory(scratch);
+                            var offsets = Path.Combine(scratch, ".bundle-offsets.txt");
+                            File.WriteAllLines(offsets, unit.Chunk.Files.Select(f => f.Offset).Distinct().OrderBy(o => o).Select(o => o.ToString(CultureInfo.InvariantCulture)));
+                            var exportDir = Path.Combine(scratch, "export");
+                            var manifest = Path.Combine(scratch, "_export-manifest.jsonl");
+                            var child = RunChild(new[] { unit.ChunkPath, exportDir, "--game", "ArknightsEndfield", "--types", "TextAsset", "--export_type", "Convert", "--strict_export", "--silent",
+                                "--export_manifest_jsonl", manifest, "--export_slice", $"{unit.Slice}/{unit.Slices}", "--block_offsets", offsets }, $"[story] {label}");
+                            var issue = child.Complete ? ReadBundleExportIssue(manifest) : child.Diagnostic;
+                            if (issue != null)
+                                throw new InvalidDataException($"TextAsset export did not complete. {issue}");
+                            EndfieldStoryGraphs.DecodeRange(exportDir, manifest, storyDir, unit.Layer, unit.Key, range, keepRaw ? Path.Combine(storyDir, "raw") : null, sync);
+                        }
+                        catch (Exception e) when (IsStepFailure(e))
+                        {
+                            lock (sync)
+                            {
+                                Fail("story", label, e.Message);
+                                missingRanges.Add(label);
+                            }
+                        }
+                        finally
+                        {
+                            if (Directory.Exists(scratch))
+                                Directory.Delete(scratch, recursive: true);
+                            lock (sync)
+                                Progress("story", ++done, work.Count);
+                        }
+                    });
+                    var counts = EndfieldStoryGraphs.WriteIndex(storyDir, "bundles", missingRanges);
+                    // A JSON-like TextAsset that does not parse is malformed in the game itself (1.7.2 ships one, a prefab
+                    // table, not a graph); it is listed in the summary rather than failing the step.
+                    Console.WriteLine($"[story] {counts.DialogueGraphs} dialogue graphs, {counts.GbkPayloads} GBK JSON payloads, {counts.OtherJson} other JSON and {counts.NotJson} non-JSON TextAssets; " +
+                        $"{counts.Unresolved} malformed JSON-like TextAssets (see story/{EndfieldStoryGraphs.SummaryFile}).");
                 });
 
             var mapsDir = Path.Combine(output, "cabmaps");
@@ -1032,6 +1155,7 @@ namespace AnimeStudio.CLI
                 !File.Exists(Path.Combine(directory, "il2cpp-map.json")) ||
                 !File.Exists(Path.Combine(directory, "memorypack-schema.json")) ||
                 !File.Exists(Path.Combine(directory, "protocol", "registry.json")) ||
+                (outputs.HasFlag(ManagedDumpOutputs.Constants) && !File.Exists(Path.Combine(directory, "constants.jsonl"))) ||
                 !Directory.Exists(Path.Combine(directory, "DummyDll")))
                 return false;
             if (outputs.HasFlag(ManagedDumpOutputs.DiffableCs) && !Directory.Exists(Path.Combine(directory, "cs")))
@@ -1068,7 +1192,7 @@ namespace AnimeStudio.CLI
                     return state;
                 }
             }
-            else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "flatbuffers", "terrain", "iv", "ifix", "cabmaps", "assets", "loose", UnityProjectFolder, "decompile-report.json", "failures.jsonl" }
+            else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "flatbuffers", "terrain", "iv", "ifix", "story", "cabmaps", "assets", "loose", UnityProjectFolder, "decompile-report.json", "failures.jsonl" }
                 .Any(name => File.Exists(Path.Combine(output, name)) || Directory.Exists(Path.Combine(output, name))))
                 return new State { InputIdentity = identity };
 

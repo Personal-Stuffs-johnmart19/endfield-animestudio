@@ -26,6 +26,7 @@ namespace AnimeStudio.GUI
             ["terrain"] = "Terrain maps",
             ["iv"] = "Irradiance volumes",
             ["ifix"] = "Gameplay hot patches (iFix)",
+            ["story"] = "Story dialogue graphs",
             ["cabmaps"] = "Bundle dependencies",
             ["assets"] = "Unity assets",
             ["loose"] = "Loose Unity files",
@@ -56,6 +57,7 @@ namespace AnimeStudio.GUI
         private readonly CheckBox _terrain = new() { Text = "Terrain maps", Checked = true, AutoSize = true };
         private readonly CheckBox _iv = new() { Text = "Irradiance volumes", Checked = true, AutoSize = true };
         private readonly CheckBox _ifix = new() { Text = "Gameplay hot patches (iFix)", Checked = true, AutoSize = true };
+        private readonly CheckBox _story = new() { Text = "Story dialogue graphs", Checked = true, AutoSize = true };
         private readonly CheckBox _cabmaps = new() { Text = "CAB maps", Checked = true, AutoSize = true };
         private readonly CheckBox _assets = new() { Text = "Unity assets", Checked = true, AutoSize = true };
         private readonly CheckBox _cs = new() { Text = "C# declarations", AutoSize = true };
@@ -117,7 +119,7 @@ namespace AnimeStudio.GUI
             layout.Controls.Add(RowLabel("Repository"), 0, 3);
             layout.Controls.Add(_repository, 1, 3);
             layout.Controls.Add(_chooseRepository, 2, 3);
-            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _index, _json, _flatBuffers, _terrain, _iv, _ifix, _cabmaps, _assets, _cs, _isil, _loose, _unity, _strict, _resources });
+            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _index, _json, _flatBuffers, _terrain, _iv, _ifix, _story, _cabmaps, _assets, _cs, _isil, _loose, _unity, _strict, _resources });
             layout.Controls.Add(RowLabel("Extract"), 0, 4);
             layout.Controls.Add(_selection, 1, 4);
             layout.SetColumnSpan(_selection, 2);
@@ -275,6 +277,8 @@ namespace AnimeStudio.GUI
                 selected.Add("iv");
             if (_ifix.Checked)
                 selected.Add("ifix");
+            if (_story.Checked)
+                selected.Add("story");
             if (_cabmaps.Checked)
                 selected.Add("cabmaps");
             if (_assets.Checked)
@@ -358,6 +362,7 @@ namespace AnimeStudio.GUI
                 _terrain.Checked = task.Steps.Contains("terrain");
                 _iv.Checked = task.Steps.Contains("iv");
                 _ifix.Checked = task.Steps.Contains("ifix");
+                _story.Checked = task.Steps.Contains("story");
                 _cabmaps.Checked = task.Steps.Contains("cabmaps");
                 _assets.Checked = task.Steps.Contains("assets");
                 _loose.Checked = task.Steps.Contains("loose");

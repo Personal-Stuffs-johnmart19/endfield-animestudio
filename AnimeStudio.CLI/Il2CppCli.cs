@@ -78,14 +78,17 @@ namespace AnimeStudio.CLI
               -o, --output <OUTPUT>          Output folder (required).
                   --metadata <PATH>          global-metadata.dat, when it is not next to the binary.
                   --unity-version <VERSION>  e.g. 2021.3.34f1; read from globalgamemanagers when omitted.
-                  --outputs <LIST>           Comma list of dummydll, map, memorypack, protocol, cs, isil, or default / all.
-                                             [default: dummydll,map,memorypack]
+                  --outputs <LIST>           Comma list of dummydll, map, memorypack, protocol, constants, cs, isil, or default / all.
+                                             [default: dummydll,map,memorypack,protocol,constants]
 
             Output:
               DummyDll/               Stub assemblies (types, fields, attributes). Load them as the Assembly
                                       Folder to read MonoBehaviour fields.
               il2cpp-map.json         Every type with fields (offsets) and methods (RVA, VA, token, signature).
               memorypack-schema.json  MemoryPack mirrors, unions, enums and struct layouts for memorypack-decode.
+              protocol/               Protobuf messages, enums, packet ids and the message id registry.
+              constants.jsonl         Every const field and enum member value with its metadata location
+                                      (constant-summary.json has the counts).
               cs/, isil/              Diffable C# and per-type ISIL (large: isil takes tens of minutes).
               dump-manifest.json      Input hashes, Cpp2IL commit, counts, registration addresses, timings.
             """;
@@ -160,9 +163,10 @@ namespace AnimeStudio.CLI
                     "cs" or "diffable-cs" => ManagedDumpOutputs.DiffableCs,
                     "isil" => ManagedDumpOutputs.Isil,
                     "protocol" or "proto" => ManagedDumpOutputs.Protocol,
+                    "constants" => ManagedDumpOutputs.Constants,
                     "default" => ManagedDumpOutputs.Default,
                     "all" => ManagedDumpOutputs.All,
-                    _ => throw new ArgumentException($"Unknown output '{item}'; use dummydll, map, memorypack, protocol, cs, isil, default or all."),
+                    _ => throw new ArgumentException($"Unknown output '{item}'; use dummydll, map, memorypack, protocol, constants, cs, isil, default or all."),
                 };
             }
             if (outputs == ManagedDumpOutputs.None)

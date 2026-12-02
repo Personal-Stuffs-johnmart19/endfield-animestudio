@@ -34,6 +34,90 @@ static class Program
     }
 
     /// <summary>
+    /// The story step keeps only the exact DialogTree type as a graph, accepts the NaN/Infinity literals the game writes
+    /// (keeping the original bytes), re-encodes GBK payloads, and indexes each range's rows once.
+    /// </summary>
+    private static void TestEndfieldStoryGraphs()
+    {
+        var graph = "{\"type\":\"Beyond.Gameplay.DialogTree\",\"nodes\":[{\"a\":\"NaN Infinity\"},{\"t\":-Infinity}],\"connections\":[{\"x\":NaN}]}"u8.ToArray();
+        var decoded = EndfieldStoryGraphs.Classify(graph);
+        AssertEqual(EndfieldStoryGraphs.Kind.DialogTree, decoded.Kind, "DialogTree with non-finite literals");
+        AssertEqual(2, decoded.Nodes, "graph node count");
+        AssertEqual(1, decoded.Connections, "graph connection count");
+        if (!decoded.Json!.AsSpan().SequenceEqual(graph))
+            throw new InvalidDataException("A UTF-8 graph must keep its original bytes.");
+        var cleaned = Encoding.ASCII.GetString(EndfieldStoryGraphs.WithoutNonFiniteLiterals(graph));
+        if (!cleaned.Contains("\"NaN Infinity\"") || cleaned.Contains("-Infinity") || cleaned.Length != graph.Length)
+            throw new InvalidDataException($"Non-finite literals are replaced outside strings only: {cleaned}");
+        AssertEqual(EndfieldStoryGraphs.Kind.OtherJson, EndfieldStoryGraphs.Classify("{\"type\":\"Beyond.Gameplay.DialogTreeX\"}"u8.ToArray()).Kind, "near-miss type is not a graph");
+        AssertEqual(EndfieldStoryGraphs.Kind.NotJson, EndfieldStoryGraphs.Classify("[1]"u8.ToArray()).Kind, "array payload");
+        AssertEqual(EndfieldStoryGraphs.Kind.Unresolved, EndfieldStoryGraphs.Classify("{\"a\",}"u8.ToArray()).Kind, "malformed JSON");
+        byte[] gbk = [.. "{\"type\":\"Beyond.Gameplay.DialogTree\",\"nodes\":[\""u8, 0xb2, 0xc9, .. "\"]}"u8];
+        var legacy = EndfieldStoryGraphs.Classify(gbk);
+        AssertEqual(EndfieldStoryGraphs.Kind.DialogTree, legacy.Kind, "GBK graph");
+        AssertEqual("gbk", legacy.Encoding, "GBK graph encoding");
+        if (!Encoding.UTF8.GetString(legacy.Json!).Contains('采'))
+            throw new InvalidDataException("A GBK graph is written as UTF-8.");
+
+        // Step profiles: the server set has the managed dump and dialogue graphs, never the bundle asset export.
+        var server = EndfieldDecompileGame.Profiles["server"];
+        if (!server.Contains("il2cpp") || !server.Contains("story") || server.Contains("assets") || !server.All(EndfieldDecompileGame.Steps.Contains)
+            || EndfieldDecompileGame.Profiles["full"].Length != EndfieldDecompileGame.Steps.Length - 1)
+            throw new InvalidDataException("Unexpected decompile-game profiles.");
+        // Constant values stay exact in JSON: singles widened, non-finite and > long.MaxValue values as strings.
+        AssertEqual<object?>((double)float.Epsilon, AnimeStudio.Il2Cpp.ConstantsWriter.Portable(float.Epsilon), "float constant widened");
+        AssertEqual<object?>("NaN", AnimeStudio.Il2Cpp.ConstantsWriter.Portable(double.NaN), "NaN constant");
+        AssertEqual<object?>("18446744073709551615", AnimeStudio.Il2Cpp.ConstantsWriter.Portable(ulong.MaxValue), "ulong constant");
+        AssertEqual<object?>(5UL, AnimeStudio.Il2Cpp.ConstantsWriter.Portable(5UL), "small ulong constant");
+
+        var root = Path.Combine(Path.GetTempPath(), "animestudio-story-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var export = Path.Combine(root, "export");
+            Directory.CreateDirectory(Path.Combine(export, "TextAsset"));
+            File.WriteAllBytes(Path.Combine(export, "TextAsset", "dlg_a.txt"), graph);
+            File.WriteAllBytes(Path.Combine(export, "TextAsset", "dlg_b.txt"), gbk);
+            File.WriteAllBytes(Path.Combine(export, "TextAsset", "blob.txt"), [1, 2, 3]);
+            var manifest = Path.Combine(root, "m.jsonl");
+            File.WriteAllLines(manifest, new[]
+            {
+                "{\"kind\":\"output\",\"output\":\"TextAsset/dlg_a.txt\",\"type\":\"TextAsset\",\"name\":\"dlg\",\"pathId\":1,\"serializedFile\":\"CAB-a\",\"sourceOffset\":10}",
+                "{\"kind\":\"output\",\"output\":\"TextAsset/dlg_b.txt\",\"type\":\"TextAsset\",\"name\":\"dlg\",\"pathId\":2,\"serializedFile\":\"CAB-b\",\"sourceOffset\":20}",
+                "{\"kind\":\"output\",\"output\":\"TextAsset/blob.txt\",\"type\":\"TextAsset\",\"name\":\"blob\",\"pathId\":3,\"serializedFile\":\"CAB-a\",\"sourceOffset\":10}",
+                "{\"kind\":\"summary\",\"complete\":true,\"excludedCount\":0}",
+            });
+            var story = Path.Combine(root, "story");
+            var counts = EndfieldStoryGraphs.DecodeRange(export, manifest, story, "Bundle", "BLOCK/CHUNK", "000-of-001", Path.Combine(story, "raw"), new object());
+            AssertEqual(2, counts.DialogueGraphs, "graphs in the range");
+            AssertEqual(1, counts.NotJson, "binary TextAssets in the range");
+            AssertEqual(1, counts.GbkPayloads, "GBK payloads in the range");
+            var total = EndfieldStoryGraphs.WriteIndex(story, "bundles", Array.Empty<string>());
+            AssertEqual(2, total.DialogueGraphs, "graphs in the index");
+            var rows = File.ReadAllLines(Path.Combine(story, EndfieldStoryGraphs.IndexFile)).Select(l => JsonDocument.Parse(l).RootElement).ToList();
+            AssertEqual(2, rows.Count, "index rows");
+            // Same name, different bytes: the second graph gets its path id rather than overwriting the first.
+            var graphs = rows.Select(r => r.GetProperty("graph").GetString()!).Order(StringComparer.Ordinal).ToArray();
+            if (!graphs.SequenceEqual(new[] { "decoded-dialogue/BLOCK/CHUNK/dlg.json", "decoded-dialogue/BLOCK/CHUNK/dlg_2.json" }))
+                throw new InvalidDataException("Unexpected graph paths: " + string.Join(", ", graphs));
+            foreach (var row in rows)
+            {
+                var bytes = File.ReadAllBytes(Path.Combine(story, row.GetProperty("graph").GetString()!));
+                AssertEqual(row.GetProperty("graph_bytes").GetInt32(), bytes.Length, "graph_bytes");
+                AssertEqual(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant(), row.GetProperty("graph_sha256").GetString(), "graph_sha256");
+                if (!File.Exists(Path.Combine(story, row.GetProperty("raw").GetString()!)))
+                    throw new InvalidDataException("--keep-raw keeps the TextAsset bytes named in the row.");
+            }
+            if (!File.Exists(Path.Combine(story, EndfieldStoryGraphs.TextFolder, "BLOCK", "CHUNK", "dlg.json")))
+                throw new InvalidDataException("GBK payloads are also written to decoded-text.");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>
     /// Ranges cover every asset exactly once, the converter plan follows the machine's memory and threads, and converted
     /// ranges (including one continued after the memory cap) merge into one manifest.
     /// </summary>
@@ -195,6 +279,7 @@ static class Program
         UnityProjectTests.Run();
         VideoDialogTests.Run();
         TestEndfieldFactoryDataTextDecoding();
+        TestEndfieldStoryGraphs();
         TestTexture2DNativeMipLayout();
         TestEnemySettlementBattleGraphPayload();
         TestObservedEnemySettlementBattleGraphVariants();

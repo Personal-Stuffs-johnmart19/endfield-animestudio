@@ -19,6 +19,8 @@ namespace AnimeStudio.Endfield
         public bool RequireFullyDecoded { get; set; }
         /// <summary>Convert every bundle object but keep only each chunk's export manifest (decompile-game --verify-assets).</summary>
         public bool VerifyAssets { get; set; }
+        /// <summary>Keep the intermediate files steps decode in memory (decompile-game --keep-raw).</summary>
+        public bool KeepRaw { get; set; }
         /// <summary>Bundle chunks converted at the same time (decompile-game --jobs); null for the default.</summary>
         public int? Jobs { get; set; }
         public string? ResourcesRepository { get; set; }
@@ -73,6 +75,8 @@ namespace AnimeStudio.Endfield
                 args.Add("--require-fully-decoded");
             if (VerifyAssets)
                 args.Add("--verify-assets");
+            if (KeepRaw)
+                args.Add("--keep-raw");
             if (DownloadMissing)
                 args.Add("--download-missing");
             return args.ToArray();

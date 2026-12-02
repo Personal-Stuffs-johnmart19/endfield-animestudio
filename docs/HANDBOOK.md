@@ -126,7 +126,7 @@ Unity objects reference other serialized files by CAB name (`PPtr` with `m_FileI
 
 | Step | Does | Output |
 | --- | --- | --- |
-| `il2cpp` | Cpp2IL dump; protocol schema, registry and `.proto` | `il2cpp/` (DummyDll, il2cpp-map.json, memorypack-schema.json, protocol/) |
+| `il2cpp` | Cpp2IL dump; protocol schema, registry and `.proto`; every const and enum value | `il2cpp/` (DummyDll, il2cpp-map.json, memorypack-schema.json, protocol/, constants.jsonl) |
 | `vfs` | Extract and decode every non-bundle VFS file | `vfs/` |
 | `index` | Index every logical file (Persistent over StreamingAssets) with MD5 status | `index/vfs-index.jsonl` |
 | `memorypack` | JsonData and JsonLip binary records to JSON | `json-decoded/` |
@@ -134,6 +134,7 @@ Unity objects reference other serialized files by CAB name (`PPtr` with `m_FileI
 | `terrain` | `TRET` terrain tiles to PNG and header JSON | `terrain/` |
 | `iv` | Irradiance volume indexes, bricks and regions | `iv/` |
 | `ifix` | InjectFix patches against the IL2CPP dump | `ifix/` |
+| `story` | TextAssets of every bundle chunk, decoded in memory: dialogue graphs (exact type `Beyond.Gameplay.DialogTree`) and GBK JSON | `story/` (decoded-dialogue/, decoded-text/, dialogue-graphs.jsonl, dialogue-summary.json) |
 | `cabmaps` | The three filtered CAB maps | `cabmaps/` |
 | `assets` | Convert every bundle chunk | `assets/<block>/<hash>/<chunk>/` plus `_export-manifest.jsonl` |
 | `loose` | Copy loose serialized files and startup data | `loose/` |
@@ -141,6 +142,8 @@ Unity objects reference other serialized files by CAB name (`PPtr` with `m_FileI
 | `report` | Coverage and failures | `decompile-report.json`, `failures.jsonl` |
 | `resources` | Optional text/data repository tree | `<repo>/<platform>/` |
 
+- **Choosing steps.** `--steps a,b` or `--profile server|research|full` (the last one given wins). `server` is il2cpp, vfs, index, memorypack, ifix and story: what the local server and its research tools read, without the bundle asset export. `research` is the default set. `full` adds the loose copies and the Unity project. `report` always runs; `resources` needs `--resources-repo`.
+- **Intermediates.** `--keep-raw` keeps the files a step decodes in memory. Today that is the story step's JSON TextAssets, under `story/raw/`, named in each index row's `raw`.
 - State lives in `<output>/_decompile/`: `state.json` (done steps, fingerprints, failures), `task.json` (the original arguments, for `--resume`) and `run.lock`.
 - Exit code 2 means unresolved failures, for example omitted model parts or missing chunks.
 
@@ -264,7 +267,9 @@ These rules come from the maintainer and from past incidents.
 - **IV probe payload.** The probe data inside irradiance-volume bricks isn't interpreted.
 - **Android ARM64.** The ARM64 IL2CPP binary doesn't initialize in Cpp2IL.
 - **Unity project limits.** HyperGryph native component classes and a few managed-reference MonoBehaviours can't round-trip into the Unity editor (see ENDFIELD.md).
-- **Remaining stages.** The corpus stages still outside AnimeStudio are listed in ENDFIELD.md "Remaining work", item 7: story TextAssets, table schemas and the feature catalogue, the code database, the native field-offset and constant map, a Ghidra-driving `native` step, and reports.
+- **Remaining stages.** The corpus stages still outside AnimeStudio are listed in ENDFIELD.md "Remaining work", item 7: table schemas and the feature catalogue, the code database (`protocol.sqlite`, `source-map.sqlite`), a Ghidra-driving `native` step, and reports. Story graphs and the constants table are done.
+- **Malformed game TextAsset.** PC 1.7.2 ships `data_npc_prefabtable` (CAB-4208a66d…) as invalid JSON (a missing `:` near line 37,383). Python rejects it too. The story step lists it under `unresolved_payloads` and doesn't fail.
+- **Corpus constants defect.** The corpus's `native/metadata/constants.jsonl` (made by `add-native-constants.py`) truncates large compressed values. 382 constants differ, for example `AkCallbackType.AK_Monitoring` 32 instead of 536,870,912 (0x20000000), and `Proto.RepeatedField`1.MAX_ARRAY_LENGTH` −2,139,090,944 instead of 2,146,435,071. AnimeStudio's `il2cpp/constants.jsonl` has the right values. No packet ID, field number or protocol enum value is affected.
 
 ## What gets written (output analysis)
 
@@ -300,9 +305,9 @@ The later steps add more on top:
 4. **Verify runs wrote everything and deleted it.** Fixed: `--verify-assets` now converts with `--discard_outputs` and writes only the manifests.
 5. **Raw copies are redundant anyway.** The index records every logical file's chunk, offset and MD5, so any raw file can be extracted again from the install in milliseconds.
 
-### Proposed policy (not yet implemented)
+### Policy (step profiles and `--keep-raw` done; the rest proposed)
 
-1. **Output profiles.** `--profile server` (the default for server work): tables, Lua, decoded JSON data, protocol, IL2CPP map, schema and DummyDll, iFix, bundle manifest and path hashes, story text, gameplay MonoBehaviour/ScriptableObject JSON, index and reports. `research` adds FlatBuffers JSON, terrain heightmaps and IV. `full` adds textures, models, audio, video and lip sync. The GUI's content checkboxes map onto the same profiles.
+1. **Output profiles.** Done at step level: `--profile server|research|full`. The finer split below (by content inside a step) is still proposed. `--profile server` (the default for server work): tables, Lua, decoded JSON data, protocol, IL2CPP map, schema and DummyDll, iFix, bundle manifest and path hashes, story text, gameplay MonoBehaviour/ScriptableObject JSON, index and reports. `research` adds FlatBuffers JSON, terrain heightmaps and IV. `full` adds textures, models, audio, video and lip sync. The GUI's content checkboxes map onto the same profiles.
 2. **Decode in memory.** The `memorypack`, `flatbuffers`, `terrain` and `iv` steps read logical files straight from the VFS chunks (`EndfieldVfsLoader`) instead of from `vfs/` copies. The `vfs` step writes a file only when its final form is the file itself and the profile selects it. Raw copies need `--keep-raw`.
 3. **Pack small files.** Selected outputs made of many small files go into one SQLite store per block: the existing `--document_store` writer, extended to VFS outputs, plus an `inspect-extraction` reader. Examples: MemoryPack JSON, lip sync, audio media. Loose files remain an option for tools that need them.
 4. **No structure dumps by default.** `.structure` files (inferred FlatBuffers layouts) are produced only on request, for the file being investigated.
@@ -310,18 +315,37 @@ The later steps add more on top:
 
 Expected result for `server`: a few GB in well under 100k files, instead of hundreds of GB in millions of files. Media are produced only by `full` or by the media commands (`export-videos`, `audio`).
 
+## Server inputs and coverage
+
+What `endfield-server` and its research tools read, and where it comes from (checked 2026-12-02):
+
+| Server input (corpus path) | AnimeStudio output | State |
+| --- | --- | --- |
+| `protocol/schema.json`, `registry.json`, `endfield.proto` | `il2cpp/protocol/` | Done; identical for 1.7.2 |
+| `layers/resources-*/` tables, JSON data, Lua | `vfs/`, `json-decoded/` (and `--resources-repo`) | Done |
+| `native/ifix/target-manifest.json` | `ifix/` | Done; identical tables |
+| `story/<layer>/dialogue-graphs.jsonl`, `decoded-dialogue/` | `story/` | Done. Same index fields (`asset_name`, `graph`, `graph_sha256`, `graph_bytes`, `declared_type`, `node_count`, `connection_count`), plus source identity (`chunk`, `serialized_file`, `path_id`, `source_offset`). No base64 wrapper is written: `--keep-raw` keeps the TextAsset bytes instead. 3,231 of the corpus's 3,234 graph hashes are identical; the few name differences are most likely the newer Persistent hotfix chunks (not verified). |
+| `native/metadata/constants.jsonl` | `il2cpp/constants.jsonl` | Done: 139,116 constants, with metadata offset, data index and type index matching the corpus rows. The values are correct where the corpus's are not (see Known issues). |
+| `native/metadata/native-protocol-constants.json` | `il2cpp/protocol/` (packet IDs, field numbers, enums) + `constants.jsonl` (locations) | Same facts; the corpus's combined file is not written |
+| `native/metadata/source-map.sqlite`, `databases/protocol.sqlite`, `dialogue-wire-attributes-options.json` | `il2cpp-map.json` has the types, fields with offsets and methods | To do: the SQLite code database |
+| Ghidra native C | none | To do: a `native` step driving Ghidra headless |
+
+What AnimeStudio reads but does not extract completely: native-schema FlatBuffers (no field names), the IV probe payload, Android ARM64 IL2CPP (Cpp2IL can't initialize it), and the one CAB no map lists (Known issues).
+
 ## Improvement backlog
 
 Ranked by expected gain for the effort. Measure before and after each one.
 
 Done:
 - `--verify-assets` writes nothing (`--discard_outputs`).
+- The `story` step reads only TextAssets, in byte ranges of each chunk with no CAB maps, and decodes them in memory. The whole PC game took 104–156 s, against tens of minutes for a full `assets` export.
+- `--profile` step sets; `--keep-raw` for the story intermediates.
 - The `cabmaps` maps and the `videos` Timeline passes run in parallel (`RunInParallel`, sized from free memory and threads).
 - Bundle ranges are balanced by bytes (`AssetsManager.ByteBalancedRange`).
 
 The `unity` step stays sequential: every chunk writes into one shared Unity project (skeleton, plugins, folder `.meta` files).
 
-1. **The output policy above**: profiles, in-memory decoding, packed small files.
+1. **The output policy above**: in-memory decoding of the `vfs` intermediates (memorypack, flatbuffers, terrain, iv read `vfs/` today), packed small files, finer profiles.
 2. **Build the Bundle CAB map per chunk in parallel, then merge.** It is one process over the whole block, the longest of the three maps.
 3. **Make the `videos` passes cheaper.** Each of the three passes loads the whole chunk. One child per chunk applying all three filters would load it once.
 4. **Share encoded textures across converters.** Ranges and continuations re-encode textures that other processes already wrote. A content cache on disk keyed by CAB and path ID would skip the repeats.

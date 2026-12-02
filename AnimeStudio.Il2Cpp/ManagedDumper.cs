@@ -38,8 +38,11 @@ namespace AnimeStudio.Il2Cpp
         /// <summary>The protobuf protocol (messages, enums, packet ids, message id registry) in protocol/.</summary>
         Protocol = 32,
 
-        Default = DummyDll | AddressMap | MemoryPackSchema | Protocol,
-        All = DummyDll | Isil | DiffableCs | AddressMap | MemoryPackSchema | Protocol,
+        /// <summary>Every field default value in the metadata (const fields, enum members) in constants.jsonl.</summary>
+        Constants = 64,
+
+        Default = DummyDll | AddressMap | MemoryPackSchema | Protocol | Constants,
+        All = DummyDll | Isil | DiffableCs | AddressMap | MemoryPackSchema | Protocol | Constants,
     }
 
     public sealed class ManagedDumpOptions
@@ -179,6 +182,7 @@ namespace AnimeStudio.Il2Cpp
                     result.MemoryPackMirrors = schema.Mirrors.Count;
                     schema.Save(Path.Combine(options.OutputDirectory, "memorypack-schema.json"));
                 });
+                Step(ManagedDumpOutputs.Constants, "constants.jsonl", () => ConstantsWriter.Write(context, info, options.OutputDirectory));
                 Step(ManagedDumpOutputs.Protocol, "protocol", () => ProtocolExtractor.Extract(context, log).Save(Path.Combine(options.OutputDirectory, "protocol")));
                 Step(ManagedDumpOutputs.DummyDll, "DummyDll", () => RunFormat(context, "dll_default", options.OutputDirectory, "DummyDll"));
                 Step(ManagedDumpOutputs.DiffableCs, "cs", () => RunFormat(context, "diffable-cs", options.OutputDirectory, "cs"));
