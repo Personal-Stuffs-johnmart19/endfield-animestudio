@@ -89,7 +89,7 @@ namespace AnimeStudio.GUI
             if (animator.m_Controller.TryGet(out var controller))
                 AddController(controller, 0);
             if (Viewer.ViewerCatalog.CharacterKey(name) is { } key)
-                clips.AddRange(Studio.exportableAssets.Where(a => a.Type == ClassIDType.AnimationClip && a.Text.Contains(key, StringComparison.OrdinalIgnoreCase))
+                clips.AddRange(Studio.exportableAssets.Where(a => a.Type == ClassIDType.AnimationClip && Viewer.ViewerCatalog.NamesCharacter(a.Text, key))
                     .Select(a => a.Asset).OfType<AnimationClip>());
             return clips.Distinct().OrderBy(c => c.m_Name, StringComparer.OrdinalIgnoreCase).ToList();
         }

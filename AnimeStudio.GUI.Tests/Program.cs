@@ -202,6 +202,23 @@ internal static class Program
                             worst = Math.Max(worst, (a - b).Length);
                         }
                     Console.WriteLine($"diag rest skinning error {worst}");
+                    // A correct bind pose makes bind × bone rest world the same matrix (the mesh's bind-time world) for every bone.
+                    foreach (var mesh in diagModel.MeshList.Where(m => m.BoneList is { Count: > 3 }).Take(3))
+                    {
+                        var frames = mesh.BoneList.Select(b => diagModel.RootFrame.FindFrameByPath(b.Path)).ToList();
+                        foreach (var (label, convert) in new (string, Func<AnimeStudio.Matrix4x4, OpenTK.Mathematics.Matrix4>)[]
+                        {
+                            ("transposed", AnimeStudio.GUI.Viewer.ViewerSkinning.ToRowMatrix),
+                            ("as stored", m => new OpenTK.Mathematics.Matrix4(m.M00, m.M01, m.M02, m.M03, m.M10, m.M11, m.M12, m.M13, m.M20, m.M21, m.M22, m.M23, m.M30, m.M31, m.M32, m.M33)),
+                        })
+                        {
+                            var products = mesh.BoneList.Select((b, i) => frames[i] == null ? (OpenTK.Mathematics.Matrix4?)null : convert(b.Matrix) * AnimeStudio.GUI.Viewer.ViewerScene.WorldOf(frames[i]!)).Where(x => x != null).Select(x => x!.Value).ToList();
+                            var deviations = products.Select(x => Math.Abs(x.M41 - products[0].M41) + Math.Abs(x.M42 - products[0].M42) + Math.Abs(x.M43 - products[0].M43) + Math.Abs(x.M11 - products[0].M11) + Math.Abs(x.M22 - products[0].M22) + Math.Abs(x.M12 - products[0].M12)).ToList();
+                            var spread = deviations.Count(d => d < 0.01) * 1.0 / deviations.Count;
+                            var frameWorld = mesh.Frame == null ? OpenTK.Mathematics.Matrix4.Identity : AnimeStudio.GUI.Viewer.ViewerScene.WorldOf(mesh.Frame);
+                            Console.WriteLine($"diag {mesh.Path}: {label} agreeing bones {spread:P0} of {deviations.Count}; product translation {products[0].Row3}; renderer frame translation {frameWorld.Row3}");
+                        }
+                    }
                 }                // Some clips (dialog poses) drive bones of other actors; play the first that moves this rig.
                 var played = 0;
                 for (var i = 0; i < Math.Min(content.Animations.Count, 8); i++)
@@ -213,7 +230,24 @@ internal static class Program
                         break;
                     }
                 }
-                var animator = realViewer.Animator;
+                if (Option(args, "--viewer-diagnose") != null)
+                {
+                    var clipAsset = Studio.exportableAssets.FirstOrDefault(a => a.Type == AnimeStudio.ClassIDType.AnimationClip && a.Text == content.Animations[played])?.Asset as AnimeStudio.AnimationClip;
+                    var bindings = clipAsset?.m_MuscleClip?.m_Clip is { } muscle ? (clipAsset.m_ClipBindingConstant ?? muscle.ConvertValueArrayToGenericBinding()).genericBindings : null;
+                    Console.WriteLine($"diag clip {content.Animations[played]}: legacy={clipAsset?.m_Legacy} humanMotion={clipAsset?.m_MuscleClip != null} bindings={bindings?.Count}");
+                    foreach (var group in bindings?.GroupBy(b => (b.typeID, b.attribute)).OrderByDescending(g => g.Count()).Take(12) ?? Enumerable.Empty<IGrouping<(AnimeStudio.ClassIDType, uint), AnimeStudio.GenericBinding>>())
+                        Console.WriteLine($"diag   binding {group.Key.Item1} attribute {group.Key.Item2}: {group.Count()}");
+                    if (content.LoadAnimation?.Invoke(played) is { AnimationList.Count: > 0 } animated)
+                    {
+                        var tracks = animated.AnimationList[0].TrackList.Where(t => t.Rotations.Count > 1).ToList();
+                        float Spread(AnimeStudio.ImportedAnimationKeyframedTrack t) => t.Rotations.Max(k => 1 - Math.Abs(k.value.X * t.Rotations[0].value.X + k.value.Y * t.Rotations[0].value.Y + k.value.Z * t.Rotations[0].value.Z + k.value.W * t.Rotations[0].value.W));
+                        var rotating = tracks.Where(t => Spread(t) > 0.001f).ToList();
+                        Console.WriteLine($"diag rotation tracks {tracks.Count}, moving {rotating.Count}, keys per track {tracks.Select(t => t.Rotations.Count).DefaultIfEmpty(0).Max()}");
+                        foreach (var t in tracks.Where(t => System.Text.RegularExpressions.Regex.IsMatch(t.Path.Split('/').Last(), "(?i)spine|arm|leg|hip|pelvis|clavicle|hand|thigh|calf|knee|elbow|shoulder|neck|root")).Take(25))
+                            Console.WriteLine($"diag   {t.Path}: spread {Spread(t):0.0000}, first {t.Rotations[0].value.X:0.000},{t.Rotations[0].value.Y:0.000},{t.Rotations[0].value.Z:0.000},{t.Rotations[0].value.W:0.000}");
+
+                    }
+                }                var animator = realViewer.Animator;
                 Expect(animator != null && animator.Duration > 0 && animator.AnimatedFrames > 0,
                     $"{character.Text} plays {content.Animations[played]} ({animator?.AnimatedFrames} bones, {animator?.Duration:0.00} s, {animator?.SkinnedMeshes} skinned meshes)");
                 realViewer.Pose((animator?.Duration ?? 0) * 0.5f);

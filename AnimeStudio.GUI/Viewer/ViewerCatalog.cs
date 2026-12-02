@@ -54,6 +54,10 @@ namespace AnimeStudio.GUI.Viewer
             return rigged ? ViewerKind.Character : ViewerKind.Other;
         }
 
+        /// <summary>True when a clip name contains the character key as a whole word (wulfa matches A_actor_wulfa_run, not wulfas).</summary>
+        public static bool NamesCharacter(string clip, string key) =>
+            Regex.IsMatch(clip, $@"(?<![a-z0-9]){Regex.Escape(key)}(?![a-z])", RegexOptions.IgnoreCase);
+
         /// <summary>
         /// The token that names a character in its animation clips: the model name without its type prefix and number
         /// (chr_0003_endminf → endminf; npc_lady_hsteacher_a_29 → lady_hsteacher_a).

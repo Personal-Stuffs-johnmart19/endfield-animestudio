@@ -33,6 +33,8 @@ namespace AnimeStudio.GUI.Viewer
         /// <summary>The converted mesh and frame this was built from (for animation), when it came from a model.</summary>
         public ImportedMesh? Source { get; init; }
         public ImportedFrame? Frame { get; init; }
+        /// <summary>Drawn by its bones (vertices already in world space).</summary>
+        public bool Skinned { get; init; }
         public int VertexCount => Vertices.Length / Stride;
     }
 
@@ -93,8 +95,14 @@ namespace AnimeStudio.GUI.Viewer
                 return index;
             }
 
+            // Models carry LOD copies (…/lod0/…, …_lod1); draw only the most detailed level present.
+            int Lod(ImportedMesh m) => m.Path != null && LodPattern.Match(m.Path) is { Success: true } l ? int.Parse(l.Groups[1].Value, CultureInfo.InvariantCulture) : -1;
+            var lods = model.MeshList.Select(Lod).Where(l => l >= 0).ToList();
+            var bestLod = lods.Count > 0 ? lods.Min() : -1;
             foreach (var mesh in model.MeshList)
             {
+                if (bestLod >= 0 && Lod(mesh) > bestLod)
+                    continue;
                 var frame = mesh.Frame ?? (model.RootFrame == null ? null : model.RootFrame.FindFrameByPath(mesh.Path));
                 var vertices = new float[mesh.VertexList.Count * ViewerMesh.Stride];
                 for (var v = 0; v < mesh.VertexList.Count; v++)
@@ -128,21 +136,45 @@ namespace AnimeStudio.GUI.Viewer
                             indices.Add(submesh.BaseVertex + index);
                     parts.Add(new ViewerPart(start, indices.Count - start, TextureOf(submesh.Material)));
                 }
+                var world = frame == null ? Matrix4.Identity : WorldOf(frame);
+                var skinned = model.RootFrame != null && ViewerSkinning.IsSkinned(mesh);
+                if (skinned)
+                {
+                    // As Unity draws it: bind pose × the bones' current world, in world space.
+                    ViewerSkinning.Apply(mesh, SkinMatrices(model.RootFrame!, mesh, WorldOf), world, vertices);
+                    world = Matrix4.Identity;
+                }
                 scene.Meshes.Add(new ViewerMesh
                 {
                     Name = mesh.Path ?? "Mesh",
                     Vertices = vertices,
                     Indices = indices.ToArray(),
                     Parts = parts,
-                    World = frame == null ? Matrix4.Identity : WorldOf(frame),
+                    World = world,
                     Source = mesh,
                     Frame = frame,
+                    Skinned = skinned,
                 });
             }
             if (scene.Meshes.All(m => m.Vertices.Length == 0 || NormalsMissing(m)))
                 foreach (var mesh in scene.Meshes)
                     ComputeNormals(mesh);
             return scene;
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex LodPattern = new(@"(?i)(?:^|[/_ ])lod(\d+)(?:$|[/_ ])");
+
+        /// <summary>Bind pose × bone world for each bone of a skinned mesh, with the given frame-to-world function.</summary>
+        internal static Matrix4[] SkinMatrices(ImportedFrame root, ImportedMesh mesh, Func<ImportedFrame, Matrix4> world)
+        {
+            var result = new Matrix4[mesh.BoneList.Count];
+            for (var b = 0; b < result.Length; b++)
+            {
+                var bone = mesh.BoneList[b];
+                var frame = bone.Path == null ? null : root.FindFrameByPath(bone.Path);
+                result[b] = frame == null ? (mesh.Frame == null ? Matrix4.Identity : world(mesh.Frame)) : ViewerSkinning.ToRowMatrix(bone.Matrix) * world(frame);
+            }
+            return result;
         }
 
         /// <summary>The world matrix of a frame (row-vector convention: scale, rotation, translation, then the parent's).</summary>
