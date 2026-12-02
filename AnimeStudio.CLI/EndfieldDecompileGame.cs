@@ -47,6 +47,12 @@ namespace AnimeStudio.CLI
             ["full"] = Steps.Where(step => step != "resources").ToArray(),
         };
 
+        /// <summary>The VFS blocks a profile's vfs step writes (absent: every non-bundle block).</summary>
+        internal static readonly IReadOnlyDictionary<string, string[]> ProfileVfsBlocks = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["server"] = EndfieldDecompileTask.ServerVfsBlocks.ToArray(),
+        };
+
         internal const string Help = $"""
             Usage: AnimeStudio.CLI.exe decompile-game <GAME_FOLDER> -o <OUTPUT> [OPTIONS]
                    AnimeStudio.CLI.exe decompile-game --resume <OUTPUT>
@@ -92,7 +98,11 @@ namespace AnimeStudio.CLI
                   --steps <LIST>       Comma list of steps. Defaults to decoding; loose copies and the Unity project are opt-in.
                   --profile <NAME>     A named step set instead of --steps (the last of the two wins): server (il2cpp, vfs, index, release, memorypack,
                                        ifix, story, tables, features, protocol: what the local server reads, no bundle asset export), research (the
-                                       default) or full (every step, also loose copies and the Unity project).
+                                       default) or full (every step, also loose copies and the Unity project). server also limits
+                                   the vfs step to the blocks its steps read (see --vfs-blocks).
+              --vfs-blocks <LIST>  Comma list of VFS block types the vfs step writes (Table, JsonData, Lua, IFixPatch, ...), or
+                                   all (the default). The server profile writes Table, JsonData, JsonLip*, Lua, IFixPatch,
+                                   BundleManifest and the extend data: no audio, video or world streaming blocks.
                   --il2cpp-outputs <LIST>  Add C# and/or ISIL to the managed dump (cs,isil or all).
                   --metadata <FILE>    Metadata from the same game build, if supplied separately.
                   --max-chunks <N>     Export at most N more bundle chunks in this run (for sampling).
@@ -191,6 +201,7 @@ namespace AnimeStudio.CLI
             var keepRaw = false;
             var releaseOnline = false;
             var flatBufferStructure = false;
+            string[]? vfsBlocks = null;
             int? jobsOption = null;
             var online = new MissingFilesOptions();
             for (var i = 1; i < args.Length; i++)
@@ -210,6 +221,16 @@ namespace AnimeStudio.CLI
                             throw new ArgumentException($"Unknown profile '{profile}'; profiles are {string.Join(", ", Profiles.Keys)}.");
                         explicitSteps = true;
                         steps = new HashSet<string>(profileSteps, StringComparer.OrdinalIgnoreCase);
+                        vfsBlocks = ProfileVfsBlocks.GetValueOrDefault(profile);
+                        break;
+                    case "--vfs-blocks":
+                        var blockList = Next(args, ref i);
+                        vfsBlocks = blockList.Equals("all", StringComparison.OrdinalIgnoreCase) ? null
+                            : blockList.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                        if (vfsBlocks?.FirstOrDefault(b => !Enum.TryParse<EndfieldVfsBlockType>(b, ignoreCase: false, out _) || int.TryParse(b, out _)) is { } unknownBlock)
+                            throw new ArgumentException($"Unknown VFS block type '{unknownBlock}'; use names such as Table, JsonData, Lua, or all.");
+                        if (vfsBlocks is { Length: 0 })
+                            throw new ArgumentException("--vfs-blocks names no block; use all for every block.");
                         break;
                     case "--steps":
                         explicitSteps = true;
@@ -399,6 +420,7 @@ namespace AnimeStudio.CLI
                 VerifyAssets = verifyAssets,
                 KeepRaw = keepRaw,
                 FlatBuffersStructure = flatBufferStructure,
+                VfsBlocks = vfsBlocks == null ? null : string.Join(",", vfsBlocks),
                 Jobs = jobsOption,
                 ResourcesRepository = resourcesRepo == null ? null : Path.GetFullPath(resourcesRepo),
                 ResourcesPlatform = resourcesRepo == null ? null : resourcesPlatform,
@@ -509,8 +531,12 @@ namespace AnimeStudio.CLI
                     }
                     var options = new EndfieldVfsExtract.Options { Primary = roots.Primary, Fallback = roots.Fallback, Supplements = roots.Supplements, Output = vfsDir, VerifyMd5 = verify, AdoptExisting = adoptExisting || inputsChanged };
                     options.DeferredBlockTypes.UnionWith(deferredBlocks);
+                    var selected = vfsBlocks?.ToHashSet(StringComparer.Ordinal);
                     foreach (var entry in catalog.Where(e => !IsBundle(e)))
-                        options.BlockHashes.Add(entry.HashDirectory);
+                        if (selected == null || entry.CanonicalInfo is { } info && selected.Contains(info.BlockType.ToString()))
+                            options.BlockHashes.Add(entry.HashDirectory);
+                    if (selected != null)
+                        Console.WriteLine($"[vfs] writing {options.BlockHashes.Count} of {catalog.Count(e => !IsBundle(e))} blocks (--vfs-blocks {string.Join(",", vfsBlocks!)}).");
                     if (options.BlockHashes.Count == 0)
                         return;
                     foreach (var block in EndfieldVfsExtract.Extract(options, Console.Out, (done, total) => Progress("vfs", done, total)))

@@ -107,6 +107,13 @@ internal static class Program
                        Field<TextBox>(decompile, "_output").Text.Contains(gameVersion.Version, StringComparison.Ordinal),
                     "decompile proposes the detected game version for the label and output folder");
             Expect(Field<Button>(decompile, "_resumeTask").Enabled, "the saved task picker is available");
+            Field<Button>(decompile, "_serverPreset").PerformClick();
+            Expect(Field<CheckBox>(decompile, "_serverBlocks").Checked && Field<CheckBox>(decompile, "_vfs").Checked && !Field<CheckBox>(decompile, "_assets").Checked
+                && !Field<CheckBox>(decompile, "_flatBuffers").Checked && !Field<CheckBox>(decompile, "_cabmaps").Checked,
+                "the server preset selects the server steps and blocks without the bundle export");
+            foreach (var control in new[] { "_assets", "_cabmaps", "_flatBuffers", "_terrain", "_iv" })
+                Field<CheckBox>(decompile, control).Checked = Field<CheckBox>(decompile, control).Enabled;
+            Field<CheckBox>(decompile, "_serverBlocks").Checked = false;
             TestGameSource(decompile, args, game);
             Expect(Field<CheckBox>(decompile, "_flatBuffers").Enabled == Field<CheckBox>(decompile, "_json").Enabled,
                 "scene and streaming data decoding follows the managed dump's availability");

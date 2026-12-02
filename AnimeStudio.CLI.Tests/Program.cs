@@ -260,6 +260,12 @@ static class Program
         if (!server.Contains("il2cpp") || !server.Contains("story") || server.Contains("assets") || !server.All(EndfieldDecompileGame.Steps.Contains)
             || EndfieldDecompileGame.Profiles["full"].Length != EndfieldDecompileGame.Steps.Length - 1)
             throw new InvalidDataException("Unexpected decompile-game profiles.");
+        // The server profile's vfs step writes the blocks its steps read, never media or world streaming.
+        var serverBlocks = EndfieldDecompileGame.ProfileVfsBlocks["server"];
+        if (!serverBlocks.Contains("Table") || !serverBlocks.Contains("Lua") || !serverBlocks.Contains("JsonData") || !serverBlocks.Contains("IFixPatch")
+            || serverBlocks.Any(b => b.Contains("Audio") || b.Contains("Video") || b.Contains("Streaming") || b is "Terrain" or "IV")
+            || EndfieldDecompileGame.ProfileVfsBlocks.ContainsKey("research"))
+            throw new InvalidDataException("Unexpected server vfs blocks: " + string.Join(",", serverBlocks));
         // Constant values stay exact in JSON: singles widened, non-finite and > long.MaxValue values as strings.
         AssertEqual<object?>((double)float.Epsilon, AnimeStudio.Il2Cpp.ConstantsWriter.Portable(float.Epsilon), "float constant widened");
         AssertEqual<object?>("NaN", AnimeStudio.Il2Cpp.ConstantsWriter.Portable(double.NaN), "NaN constant");
@@ -2660,8 +2666,9 @@ static class Program
             AssertEqual("unity default resources,unity_builtin_extra", string.Join(",", builtins.Select(Path.GetFileName)), "the APK's player built-in resources are extracted");
             AssertBytesEqual(new byte[] { 4, 5 }, File.ReadAllBytes(builtins[1]), "built-in resources are copied byte-exact");
 
-            var task = new EndfieldDecompileTask { GameFolder = game, Steps = new[] { "vfs" }, Server = "cn", Platform = "android", GameVersion = "1.7.2", OnlineCache = cache, DownloadMissing = true, FallbackAssets = update, Apk = apk };
+            var task = new EndfieldDecompileTask { GameFolder = game, Steps = new[] { "vfs" }, Server = "cn", Platform = "android", GameVersion = "1.7.2", OnlineCache = cache, DownloadMissing = true, FallbackAssets = update, Apk = apk, VfsBlocks = "Table,Lua" };
             var saved = string.Join(" ", task.Arguments(output));
+            AssertEqual(true, saved.Contains("--vfs-blocks Table,Lua", StringComparison.Ordinal), "a saved task resumes with the same vfs blocks");
             AssertEqual(true, saved.Contains($"--server cn --platform android --game-version 1.7.2 --online-cache {cache}", StringComparison.Ordinal) && saved.EndsWith("--download-missing", StringComparison.Ordinal),
                 "a saved task resumes with the same build and cache");
             AssertEqual(true, saved.Contains($"--fallback-assets {update} --apk {apk}", StringComparison.Ordinal), "a saved task resumes with the same base layer and APK");

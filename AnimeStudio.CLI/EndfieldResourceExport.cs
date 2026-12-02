@@ -30,6 +30,12 @@ namespace AnimeStudio.CLI
             ".png", ".jpg", ".jpeg", ".tga", ".dds", ".ktx", ".astc", ".webp", ".bmp", ".exr", ".hdr",
             ".fbx", ".obj", ".mesh", ".wav", ".ogg", ".mp3", ".flac", ".chk", ".dll", ".so", ".exe", ".gz", ".zip", ".7z",
         };
+        /// <summary>
+        /// Step outputs the local server reads, published under &lt;platform&gt;/&lt;step&gt;/ as written: the protocol
+        /// database, table schemas, feature catalogue, release identity, InjectFix patches and story (dialogue graphs,
+        /// boot configs, network mask). SQLite databases are committed like text when under the size limit.
+        /// </summary>
+        internal static readonly string[] StepFolders = { "protocol", "tables", "features", "release", "ifix", "story" };
         private static readonly string[] BinaryJsonBlocks = { "JsonData", "JsonLipChinese", "JsonLipEnglish", "JsonLipJapanese", "JsonLipKorean" };
         private static readonly Dictionary<string, string> BundleBlocks = new(StringComparer.Ordinal)
         {
@@ -46,6 +52,8 @@ namespace AnimeStudio.CLI
               <platform>/coverage/    one status row per file, block totals, local-only outputs, run reports
               <platform>/il2cpp/      type map (per assembly), MemoryPack schema and dump manifest
               <platform>/assets/      exported bundle chunks and their asset counts
+              <platform>/protocol/, tables/, features/, release/, ifix/, story/
+                                      the step outputs the local server reads (databases under 45 MiB included)
               <platform>/export-manifest.json, README.md and .gitattributes at the repository root
             Media, binary and oversized outputs stay in the decompile output and are listed in coverage/local-only.
 
@@ -216,6 +224,7 @@ namespace AnimeStudio.CLI
             private readonly TextWriter _log;
             private readonly string _vfs;
             private readonly SortedDictionary<string, SortedDictionary<string, long>> _blocks = new(StringComparer.Ordinal);
+            private readonly SortedDictionary<string, SortedDictionary<string, long>> _steps = new(StringComparer.Ordinal);
             private readonly SortedDictionary<string, List<JObject>> _status = new(StringComparer.Ordinal);
             private readonly List<JObject> _localRows = new();
 
@@ -263,9 +272,12 @@ namespace AnimeStudio.CLI
                         CopyNormalized(path, Path.Combine(coverage, to));
                 }
                 WriteIl2Cpp();
+                foreach (var step in StepFolders)
+                    WriteStepFolder(step);
                 WriteSplitJsonLines(_localRows, Path.Combine(coverage, "local-only"), "local-only-outputs");
                 WriteAssets(bundleChunks);
                 WriteJson(Path.Combine(coverage, "blocks.json"), JObject.FromObject(_blocks));
+                WriteJson(Path.Combine(coverage, "steps.json"), JObject.FromObject(_steps));
 
                 long Total(string name) => _blocks.Values.Sum(c => c.TryGetValue(name, out var v) ? v : 0);
                 var summary = new Summary(Total("files"), Total("decoded"), Total("raw"), Total("undecoded"), Total("failed"), Total("committedOutputs"), Total("localOutputs"));
@@ -285,6 +297,7 @@ namespace AnimeStudio.CLI
                     ["localOutputs"] = summary.LocalOutputs,
                     ["committedBytes"] = Total("committedBytes"),
                     ["localBytes"] = Total("localBytes"),
+                    ["steps"] = JObject.FromObject(_steps.ToDictionary(s => s.Key, s => new { files = s.Value.GetValueOrDefault("files"), committed = s.Value.GetValueOrDefault("committedOutputs") })),
                 });
                 return summary;
             }
@@ -540,6 +553,42 @@ namespace AnimeStudio.CLI
                         CopyNormalized(file, EndfieldDumpProcessors.ResolveContainedPath(destination, relative, rejectReparsePoints: true));
                     else
                         _localRows.Add(new JObject { ["platform"] = _platform, ["block"] = "il2cpp", ["path"] = "il2cpp/" + relative, ["reason"] = reason, ["bytes"] = new FileInfo(file).Length });
+                }
+            }
+
+            private void WriteStepFolder(string step)
+            {
+                var source = Path.Combine(_source, step);
+                if (!Directory.Exists(source))
+                    return;
+                var destination = Path.Combine(_destination, step);
+                if (!_steps.TryGetValue(step, out var counter))
+                    _steps[step] = counter = new SortedDictionary<string, long>(StringComparer.Ordinal);
+                foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+                {
+                    var relative = Path.GetRelativePath(source, file).Replace('\\', '/');
+                    var size = new FileInfo(file).Length;
+                    var (commit, reason) = Path.GetExtension(file).Equals(".sqlite", StringComparison.OrdinalIgnoreCase) && size <= MaxCommitBytes
+                        ? (true, "database") : Classify(file);
+                    Add(counter, "files");
+                    Add(counter, "bytes", size);
+                    if (commit)
+                    {
+                        var target = EndfieldDumpProcessors.ResolveContainedPath(destination, relative, rejectReparsePoints: true);
+                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                        if (reason == "database")
+                            File.Copy(file, target, overwrite: true);
+                        else
+                            CopyNormalized(file, target);
+                        Add(counter, "committedOutputs");
+                        Add(counter, "committedBytes", size);
+                    }
+                    else
+                    {
+                        Add(counter, "localOutputs");
+                        Add(counter, "localBytes", size);
+                        _localRows.Add(new JObject { ["platform"] = _platform, ["block"] = step, ["path"] = step + "/" + relative, ["reason"] = reason, ["bytes"] = size });
+                    }
                 }
             }
 

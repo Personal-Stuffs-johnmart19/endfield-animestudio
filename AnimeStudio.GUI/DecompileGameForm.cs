@@ -63,6 +63,8 @@ namespace AnimeStudio.GUI
         private readonly CheckBox _cs = new() { Text = "C# declarations", AutoSize = true };
         private readonly CheckBox _isil = new() { Text = "ISIL method bodies", AutoSize = true };
         private readonly CheckBox _strict = new() { Text = "Require full decoding", AutoSize = true };
+        private readonly CheckBox _serverBlocks = new() { Text = "Server game files only", AutoSize = true };
+        private readonly Button _serverPreset = new() { Text = "Server only", AutoSize = true };
         private readonly CheckBox _loose = new() { Text = "Preserve loose files", AutoSize = true };
         private readonly CheckBox _unity = new() { Text = "Unity project", AutoSize = true };
         private readonly Button _openUnity = new() { Text = "Open in Unity", AutoSize = true, Enabled = false };
@@ -119,7 +121,7 @@ namespace AnimeStudio.GUI
             layout.Controls.Add(RowLabel("Repository"), 0, 3);
             layout.Controls.Add(_repository, 1, 3);
             layout.Controls.Add(_chooseRepository, 2, 3);
-            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _index, _json, _flatBuffers, _terrain, _iv, _ifix, _story, _cabmaps, _assets, _cs, _isil, _loose, _unity, _strict, _resources });
+            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _index, _json, _flatBuffers, _terrain, _iv, _ifix, _story, _cabmaps, _assets, _cs, _isil, _loose, _unity, _strict, _serverBlocks, _resources, _serverPreset });
             layout.Controls.Add(RowLabel("Extract"), 0, 4);
             layout.Controls.Add(_selection, 1, 4);
             layout.SetColumnSpan(_selection, 2);
@@ -177,6 +179,7 @@ namespace AnimeStudio.GUI
             ShowProgress(false);
             UpdateNativeChoices();
             _start.Click += async (_, _) => await StartAsync();
+            _serverPreset.Click += (_, _) => ApplyServerPreset();
             _resumeTask.Click += async (_, _) => await ResumeAsync();
             _cancel.Click += (_, _) => Cancel();
             _openOutput.Click += (_, _) => Process.Start(new ProcessStartInfo(_output.Text) { UseShellExecute = true });
@@ -381,6 +384,7 @@ namespace AnimeStudio.GUI
                 _cs.Checked = task.ManagedOutputs?.Split(',').Contains("cs") == true;
                 _isil.Checked = task.ManagedOutputs?.Split(',').Contains("isil") == true;
                 _strict.Checked = task.RequireFullyDecoded;
+                _serverBlocks.Checked = task.VfsBlocks != null;
                 _source.Load(task);
                 await StartAsync(task);
             }
@@ -487,6 +491,18 @@ namespace AnimeStudio.GUI
             return !IsDisposed;
         }
 
+        /// <summary>
+        /// Selects what the local server reads (decompile-game --profile server): managed code, game files limited to the
+        /// server's blocks, the index, gameplay JSON, iFix and dialogue graphs; no bundle export, scene data or media.
+        /// </summary>
+        private void ApplyServerPreset()
+        {
+            foreach (var box in new[] { _managed, _vfs, _index, _json, _ifix, _story, _serverBlocks })
+                box.Checked = box.Enabled;
+            foreach (var box in new[] { _flatBuffers, _terrain, _iv, _cabmaps, _assets, _loose, _unity, _cs, _isil })
+                box.Checked = false;
+        }
+
         private IReadOnlyList<string> SelectedArguments(string game, string output)
         {
             var args = new List<string> { "decompile-game", game, "-o", output, "--steps", string.Join(",", _activeSteps.Where(step => step != "resources")) };
@@ -496,6 +512,9 @@ namespace AnimeStudio.GUI
                 args.AddRange(new[] { "--il2cpp-outputs", _cs.Checked && _isil.Checked ? "cs,isil" : _cs.Checked ? "cs" : "isil" });
             if (_strict.Checked)
                 args.Add("--require-fully-decoded");
+            // With a repository, blocks left out are published as indexed but not extracted.
+            if (_serverBlocks.Checked && _vfs.Checked)
+                args.AddRange(new[] { "--vfs-blocks", string.Join(",", EndfieldDecompileTask.ServerVfsBlocks) });
             if (_assets.Checked && _maxChunks.Value > 0)
                 args.AddRange(new[] { "--max-chunks", _maxChunks.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) });
             if (_resources.Checked)

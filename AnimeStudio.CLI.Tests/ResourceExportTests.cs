@@ -42,6 +42,9 @@ static class ResourceExportTests
             Expect((int)header["typeCount"]! == 3 && header["types"] == null, "type map header keeps the totals, not the types");
             Expect(Rows(Path.Combine(pc, "il2cpp", "types"), "Game.part000.jsonl").Count == 2, "types are split per assembly");
             Expect(File.Exists(Path.Combine(pc, "il2cpp", "memorypack-schema.json")), "MemoryPack schema is committed");
+            Expect(File.Exists(Path.Combine(pc, "release", "release.json")) && File.Exists(Path.Combine(pc, "story", "network-mask.json")),
+                "the server's step outputs are committed");
+            Expect(File.ReadAllBytes(Path.Combine(pc, "protocol", "protocol.sqlite")).Length == 5, "a small step database is committed byte for byte");
             var manifest = JObject.Parse(File.ReadAllText(Path.Combine(pc, EndfieldResourceExport.ManifestName)));
             Expect((string?)manifest["label"] == "9.9.9" && (string?)manifest["decompileInput"] == "identity-1", "export manifest records label and input");
             Expect(File.ReadAllText(Path.Combine(repository, "README.md")).Contains("| pc | 9.9.9 |"), "README lists the platform");
@@ -117,6 +120,9 @@ static class ResourceExportTests
             "{\"assembly\":\"Game.dll\",\"fullName\":\"A\"},{\"assembly\":\"Game.dll\",\"fullName\":\"B\"},{\"assembly\":\"Other.dll\",\"fullName\":\"C\"}]}");
         Write("il2cpp/memorypack-schema.json", "{\"types\":[]}");
         WriteBytes("il2cpp/DummyDll/Game.dll", new byte[] { 0x4D, 0x5A, 0x00, 0x00 });
+        Write("release/release.json", "{\"format\":\"x\"}");
+        WriteBytes("protocol/protocol.sqlite", new byte[] { 0x53, 0x51, 0x4C, 0x00, 0x01 });
+        Write("story/network-mask.json", "{}");
         Write("_decompile/state.json", "{\"InputIdentity\":\"identity-1\"}");
         Write("decompile-report.json", "{}");
     }

@@ -23,6 +23,8 @@ namespace AnimeStudio.Endfield
         public bool KeepRaw { get; set; }
         /// <summary>Write inferred structures of native-schema FlatBuffers (decompile-game --flatbuffers-structure).</summary>
         public bool FlatBuffersStructure { get; set; }
+        /// <summary>VFS block types the vfs step writes (decompile-game --vfs-blocks, comma list); null for every non-bundle block.</summary>
+        public string? VfsBlocks { get; set; }
         /// <summary>Bundle chunks converted at the same time (decompile-game --jobs); null for the default.</summary>
         public int? Jobs { get; set; }
         public string? ResourcesRepository { get; set; }
@@ -40,6 +42,20 @@ namespace AnimeStudio.Endfield
         /// <summary>Cache root of files downloaded from the official CDN for chunks missing locally.</summary>
         public string? OnlineCache { get; set; }
         public bool DownloadMissing { get; set; }
+
+        /// <summary>
+        /// The VFS blocks the server profile's vfs step writes: what its steps and the local server read (tables, JSON data
+        /// and its lip-sync tables, Lua, InjectFix patches, the bundle manifest, extend data); no audio, video or world
+        /// streaming, which no server step decodes.
+        /// </summary>
+        public static readonly IReadOnlyList<string> ServerVfsBlocks = new[]
+        {
+            nameof(EndfieldVfsBlockType.Table), nameof(EndfieldVfsBlockType.JsonData), nameof(EndfieldVfsBlockType.Lua),
+            nameof(EndfieldVfsBlockType.IFixPatch), nameof(EndfieldVfsBlockType.BundleManifest),
+            nameof(EndfieldVfsBlockType.InitialExtendData), nameof(EndfieldVfsBlockType.ExtendData),
+            nameof(EndfieldVfsBlockType.JsonLipChinese), nameof(EndfieldVfsBlockType.JsonLipEnglish),
+            nameof(EndfieldVfsBlockType.JsonLipJapanese), nameof(EndfieldVfsBlockType.JsonLipKorean),
+        };
 
         public static string ReceiptPath(string output) => Path.Combine(output, "_decompile", "task.json");
 
@@ -64,6 +80,7 @@ namespace AnimeStudio.Endfield
             Add("--il2cpp-outputs", ManagedOutputs);
             Add("--max-chunks", MaxChunks?.ToString(System.Globalization.CultureInfo.InvariantCulture));
             Add("--jobs", Jobs?.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Add("--vfs-blocks", VfsBlocks);
             Add("--resources-repo", ResourcesRepository);
             Add("--resources-platform", ResourcesPlatform);
             Add("--resources-label", ResourcesLabel);
