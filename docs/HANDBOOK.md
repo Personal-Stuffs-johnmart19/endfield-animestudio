@@ -149,7 +149,7 @@ Unity objects reference other serialized files by CAB name (`PPtr` with `m_FileI
   - JsonData stays on disk, because its text JSON and StringPool are outputs too.
   - On PC 1.7.2 this saves about 216k files and 8.4 GB. The outputs are byte-identical to decoding the copies (checked for JsonLipEnglish, JsonData, DynamicStreaming and IV, including the order of `decode-results.jsonl`).
 - **FlatBuffer structures on request.** Native-schema FlatBuffers are written decompressed (`.fb`). `--flatbuffers-structure` also writes the inferred `.structure.json` of each, which is 63k files and 6.1 GB on 1.7.2.
-- **Parallel tree decoders.** `flatbuffers` and `terrain` decode files on all hardware threads in batches of 1,024 (`EndfieldFileTree.ProcessInOrder`), writing results in the listing order. Measured on 16 threads: Streaming 649 s → 62 s, DynamicStreaming 117 s → 4 s, terrain 459 s → 173 s, with byte-identical output. `memorypack` and `iv` are still sequential: the MemoryPack decoder learns root types into a shared dictionary.
+- **Parallel tree decoders.** `flatbuffers` and `terrain` decode files on all hardware threads in batches of 1,024 (`EndfieldFileTree.ProcessInOrder`), writing results in the listing order. Measured on 16 threads: Streaming 649 s → 62 s, DynamicStreaming 117 s → 4 s, terrain 459 s → 173 s, with byte-identical output. `memorypack` learns each folder's root type first, then decodes its files the same way, one `MemoryPackDecoder.Fork()` per thread (a decoder's member and size caches and recursion guard are not thread-safe): 543 s → 281 s for JsonData and the four lip-sync blocks, byte-identical across 130,334 files. `iv` stays sequential (302 large files).
 - State lives in `<output>/_decompile/`: `state.json` (done steps, fingerprints, failures), `task.json` (the original arguments, for `--resume`) and `run.lock`.
 - Exit code 2 means unresolved failures, for example omitted model parts or missing chunks.
 
@@ -346,22 +346,21 @@ Done:
 - `--verify-assets` writes nothing (`--discard_outputs`).
 - The `story` step reads only TextAssets, in byte ranges of each chunk with no CAB maps, and decodes them in memory. The whole PC game took 104–156 s, against tens of minutes for a full `assets` export.
 - `--profile` step sets; `--keep-raw` for the story intermediates.
-- The `vfs` intermediates are decoded in memory (216k files, 8.4 GB fewer); FlatBuffer structures are opt-in (63k files, 6.1 GB fewer); `flatbuffers` and `terrain` decode in parallel.
+- The `vfs` intermediates are decoded in memory (216k files, 8.4 GB fewer); FlatBuffer structures are opt-in (63k files, 6.1 GB fewer); `flatbuffers`, `terrain` and `memorypack` decode in parallel.
 - The `cabmaps` maps and the `videos` Timeline passes run in parallel (`RunInParallel`, sized from free memory and threads).
 - Bundle ranges are balanced by bytes (`AssetsManager.ByteBalancedRange`).
 
 The `unity` step stays sequential: every chunk writes into one shared Unity project (skeleton, plugins, folder `.meta` files).
 
 1. **The output policy above**: packed small files (the 91k lip-sync and 245k audio files), finer profiles (audio and video only in `full`).
-2. **Parallel MemoryPack decoding.** JsonData takes about 135 s and each JsonLip language about 70 s, single-threaded. Learn the root types first, then decode files in parallel as `flatbuffers` does.
-3. **Build the Bundle CAB map per chunk in parallel, then merge.** It is one process over the whole block, the longest of the three maps.
-4. **Make the `videos` passes cheaper.** Each of the three passes loads the whole chunk. One child per chunk applying all three filters would load it once.
-5. **Share encoded textures across converters.** Ranges and continuations re-encode textures that other processes already wrote. A content cache on disk keyed by CAB and path ID would skip the repeats.
-6. **Don't re-verify chunk MD5 in the `assets` step** when the `vfs`/`index` ledger already verified the same chunk bytes.
-7. **Parent process memory.** The parent once held 22 GB with no children running. Profile it: likely the catalogue, the ledger or the MD5 digests.
-8. **Group exports by dependency.** Ordering a range's assets by referenced CABs would load fewer dependency bundles per converter and cause fewer restarts.
-9. **Faster or parallel texture encoding inside a converter.** Decoding and encoding run single-threaded per texture. With few converters (a small PC), encoding large textures on a few threads would help. GPU decoding helps only if decoding, rather than PNG compression, turns out to dominate.
-10. **Finish the remaining corpus stages** (ENDFIELD.md item 7) and the file-type routing and skip policy.
+2. **Build the Bundle CAB map per chunk in parallel, then merge.** It is one process over the whole block, the longest of the three maps.
+3. **Make the `videos` passes cheaper.** Each of the three passes loads the whole chunk. One child per chunk applying all three filters would load it once.
+4. **Share encoded textures across converters.** Ranges and continuations re-encode textures that other processes already wrote. A content cache on disk keyed by CAB and path ID would skip the repeats.
+5. **Don't re-verify chunk MD5 in the `assets` step** when the `vfs`/`index` ledger already verified the same chunk bytes.
+6. **Parent process memory.** The parent once held 22 GB with no children running. Profile it: likely the catalogue, the ledger or the MD5 digests.
+7. **Group exports by dependency.** Ordering a range's assets by referenced CABs would load fewer dependency bundles per converter and cause fewer restarts.
+8. **Faster or parallel texture encoding inside a converter.** Decoding and encoding run single-threaded per texture. With few converters (a small PC), encoding large textures on a few threads would help. GPU decoding helps only if decoding, rather than PNG compression, turns out to dominate.
+9. **Finish the remaining corpus stages** (ENDFIELD.md item 7) and the file-type routing and skip policy.
 
 ## Handover checklist
 

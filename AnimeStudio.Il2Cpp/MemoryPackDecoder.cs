@@ -66,6 +66,20 @@ namespace AnimeStudio.Il2Cpp
         private readonly HashSet<string> _sizing = new(StringComparer.Ordinal);
         private readonly Dictionary<int, List<string>> _mirrorsByMemberCount;
 
+        /// <summary>
+        /// A decoder over the same schema and string pool with its own caches, for another thread: one instance keeps
+        /// lazy member and size caches and a recursion guard, so it must not be shared between threads.
+        /// </summary>
+        public MemoryPackDecoder Fork() => new(this);
+
+        private MemoryPackDecoder(MemoryPackDecoder source)
+        {
+            _schema = source._schema;
+            _strings = source._strings;
+            _mirrorByKey = source._mirrorByKey;
+            _mirrorsByMemberCount = source._mirrorsByMemberCount;
+        }
+
         public MemoryPackDecoder(MemoryPackSchema schema, IReadOnlyList<string> stringPool)
         {
             _schema = schema;

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -94,27 +95,30 @@ namespace AnimeStudio.Il2Cpp
 
         /// <summary>Decodes one file of <paramref name="directoryName"/>; the root must have been learned or pinned.</summary>
         public MemoryPackFileResult DecodeFile(string relativePath, string directoryName, byte[] data)
+            => DecodeFile(_decoder, relativePath, directoryName, data);
+
+        private MemoryPackFileResult DecodeFile(MemoryPackDecoder decoder, string relativePath, string directoryName, byte[] data)
         {
             var result = new MemoryPackFileResult { Path = relativePath, Size = data.Length };
             _roots.TryGetValue(directoryName, out var root);
             root ??= RootOverrides.TryGetValue(directoryName, out var pinned) ? pinned : null;
-            root ??= data.Length > 0 ? _decoder.MirrorsWithMemberCount(data[0]).FirstOrDefault() : null;
+            root ??= data.Length > 0 ? decoder.MirrorsWithMemberCount(data[0]).FirstOrDefault() : null;
             if (root == null)
             {
                 result.Error = "no root type";
                 return result;
             }
 
-            var attempt = TryDecode(data, root, out var value, out var error);
+            var attempt = TryDecode(decoder, data, root, out var value, out var error);
             result.Root = root;
             if (!attempt.Exact && data.Length > 0)
             {
                 // Mixed directories: try the other mirrors with the same header (member count).
-                foreach (var alternative in _decoder.MirrorsWithMemberCount(data[0]))
+                foreach (var alternative in decoder.MirrorsWithMemberCount(data[0]))
                 {
                     if (alternative == root)
                         continue;
-                    var other = TryDecode(data, alternative, out var otherValue, out _);
+                    var other = TryDecode(decoder, data, alternative, out var otherValue, out _);
                     if (other.Exact)
                     {
                         attempt = other;
@@ -134,10 +138,13 @@ namespace AnimeStudio.Il2Cpp
         }
 
         private (bool Exact, int Consumed) TryDecode(byte[] data, string mirror, out JToken? value, out string? error)
+            => TryDecode(_decoder, data, mirror, out value, out error);
+
+        private static (bool Exact, int Consumed) TryDecode(MemoryPackDecoder decoder, byte[] data, string mirror, out JToken? value, out string? error)
         {
             try
             {
-                value = _decoder.DecodeMirror(data, mirror, out var consumed);
+                value = decoder.DecodeMirror(data, mirror, out var consumed);
                 error = consumed == data.Length ? null : $"leftover {data.Length - consumed} bytes";
                 return (consumed == data.Length, consumed);
             }
@@ -180,6 +187,8 @@ namespace AnimeStudio.Il2Cpp
             Directory.CreateDirectory(outputRoot);
             using var results = new StreamWriter(Path.Combine(outputRoot, "decode-results.jsonl"), false, new UTF8Encoding(false));
             var groups = files.GroupBy(f => f.Split('/')[0], StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal);
+            var parallel = new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Environment.ProcessorCount };
+            using var decoders = new ThreadLocal<MemoryPackDecoder>(() => _decoder.Fork());
             foreach (var group in groups)
             {
                 var name = group.Key;
@@ -203,18 +212,13 @@ namespace AnimeStudio.Il2Cpp
                 if (binaries.Count > 0)
                     LearnRoot(name, binaries.Select(f => (Func<byte[]>)(() => Load(f))).ToList());
 
-                foreach (var relative in binaries)
+                // The root is learned (above), so files decode independently: in parallel batches, one decoder per
+                // thread (a decoder's caches are not thread-safe), results written in the listing order.
+                MemoryPackFileResult Decode(string relative)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var result = DecodeFile(relative, name, Load(relative));
-                    cache?.Remove(relative);
+                    var result = DecodeFile(decoders.Value!, relative, name, Load(relative));
                     if (!result.Exact)
-                    {
-                        results.WriteLine(JsonConvert.SerializeObject(result));
-                        counts[1]++;
-                        continue;
-                    }
-                    counts[0]++;
+                        return result;
                     var target = Path.Combine(outputRoot, relative.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? relative : relative + ".json");
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                     var temporary = target + ".partial";
@@ -224,7 +228,23 @@ namespace AnimeStudio.Il2Cpp
                         Document(result).WriteTo(json);
                     File.Move(temporary, target, overwrite: true);
                     result.OutputLength = new FileInfo(target).Length;
-                    results.WriteLine(JsonConvert.SerializeObject(result));
+                    result.Value = null;
+                    return result;
+                }
+                const int Batch = 512;
+                var outcomes = new MemoryPackFileResult[Math.Min(Batch, binaries.Count)];
+                for (var start = 0; start < binaries.Count; start += Batch)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var count = Math.Min(Batch, binaries.Count - start);
+                    var first = start;
+                    Parallel.For(0, count, parallel, j => outcomes[j] = Decode(binaries[first + j]));
+                    for (var j = 0; j < count; j++)
+                    {
+                        results.WriteLine(JsonConvert.SerializeObject(outcomes[j]));
+                        counts[outcomes[j].Exact ? 0 : 1]++;
+                        cache?.Remove(binaries[first + j]);
+                    }
                 }
 
                 summary.Decoded += counts[0];
