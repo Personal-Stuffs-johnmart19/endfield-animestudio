@@ -32,6 +32,7 @@ namespace AnimeStudio.CLI
             rootCommand.Options.Add(optionsBinder.ExportFrom);
             rootCommand.Options.Add(optionsBinder.MemoryCapMb);
             rootCommand.Options.Add(optionsBinder.BlockOffsets);
+            rootCommand.Options.Add(optionsBinder.DiscardOutputs);
             rootCommand.Options.Add(optionsBinder.LoggerFlags);
             rootCommand.Options.Add(optionsBinder.TypeFilter);
             rootCommand.Options.Add(optionsBinder.NameFilter);
@@ -92,6 +93,7 @@ namespace AnimeStudio.CLI
         public int ExportFrom { get; set; }
         public int MemoryCapMb { get; set; }
         public FileInfo BlockOffsets { get; set; }
+        public bool DiscardOutputs { get; set; }
         public LoggerEvent[] LoggerFlags { get; set; }
         public string[] TypeFilter { get; set; }
         public Regex[] NameFilter { get; set; }
@@ -142,6 +144,7 @@ namespace AnimeStudio.CLI
         public readonly Option<int> ExportFrom;
         public readonly Option<int> MemoryCapMb;
         public readonly Option<FileInfo> BlockOffsets;
+        public readonly Option<bool> DiscardOutputs;
         public readonly Option<LoggerEvent[]> LoggerFlags;
         public readonly Option<string[]> TypeFilter;
         public readonly Option<Regex[]> NameFilter;
@@ -222,6 +225,10 @@ namespace AnimeStudio.CLI
             BlockOffsets = new Option<FileInfo>("--block_offsets")
             {
                 Description = "A text file with every bundle offset of the input block file, one per line, so --export_slice loads only its share of the bundles."
+            };
+            DiscardOutputs = new Option<bool>("--discard_outputs")
+            {
+                Description = "Convert every selected asset and record it in the export manifest, but write no exported files (FBX writing is skipped)."
             };
             StrictExport = new Option<bool>("--strict_export")
             {
@@ -587,6 +594,7 @@ namespace AnimeStudio.CLI
             ExportFrom = parseResult.GetValue(ExportFrom),
             MemoryCapMb = parseResult.GetValue(MemoryCapMb),
             BlockOffsets = parseResult.GetValue(BlockOffsets),
+            DiscardOutputs = parseResult.GetValue(DiscardOutputs),
             LoggerFlags = parseResult.GetValue(LoggerFlags),
             TypeFilter = parseResult.GetValue(TypeFilter),
             NameFilter = parseResult.GetValue(NameFilter),

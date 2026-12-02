@@ -558,6 +558,21 @@ CREATE INDEX IF NOT EXISTS objects_script ON objects (script_path_id) WHERE scri
         [ThreadStatic]
         private static bool documentTargetActive;
 
+        /// <summary>
+        /// --discard_outputs: every asset is still converted (and recorded in the export manifest) but nothing is written,
+        /// for checking that a whole game converts without writing its millions of files.
+        /// </summary>
+        public static bool Discard { get; set; }
+
+        /// <summary>A file to write an export into; with <see cref="Discard"/>, a stream that drops the bytes.</summary>
+        public static Stream Create(string path) => Discard ? Stream.Null : File.Create(path);
+
+        public static void CreateDirectory(string path)
+        {
+            if (!Discard)
+                Directory.CreateDirectory(path);
+        }
+
         /// <summary>Route documents from a JSON or Convert export loop for its lifetime.</summary>
         public static IDisposable Route(bool documentTarget) => new RouteScope(documentTarget);
 
@@ -598,6 +613,12 @@ CREATE INDEX IF NOT EXISTS objects_script ON objects (script_path_id) WHERE scri
 
         public static void WriteAllText(string exportFullPath, string contents)
         {
+            if (Discard)
+            {
+                // Encoded anyway, so text that would fail to write fails here too.
+                FileWriteAllTextEncoding.GetByteCount(contents ?? "");
+                return;
+            }
             if (!Routes(exportFullPath))
             {
                 File.WriteAllText(exportFullPath, contents);
@@ -610,6 +631,11 @@ CREATE INDEX IF NOT EXISTS objects_script ON objects (script_path_id) WHERE scri
 
         public static void WriteAllBytes(string exportFullPath, byte[] bytes)
         {
+            if (Discard)
+            {
+                if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+                return;
+            }
             if (!Routes(exportFullPath))
             {
                 File.WriteAllBytes(exportFullPath, bytes);
@@ -622,6 +648,8 @@ CREATE INDEX IF NOT EXISTS objects_script ON objects (script_path_id) WHERE scri
         /// <summary>A loose sidecar next to a routed document: its folder may not exist yet.</summary>
         public static void EnsureDirectoryFor(string path)
         {
+            if (Discard)
+                return;
             var directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
         }

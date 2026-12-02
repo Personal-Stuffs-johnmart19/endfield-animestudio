@@ -56,6 +56,28 @@ static class Program
             || EndfieldDecompileGame.SlicesFor(50L << 20, 16, 16) != 16 || EndfieldDecompileGame.SlicesFor(50L << 20, 16, 2) != 2)
             throw new InvalidDataException("Unexpected range counts.");
 
+        // Bundle ranges are balanced by bytes: one 900-byte bundle and ten 10-byte bundles split 2 ways put the big one alone.
+        var offsets = new List<long> { 0 };
+        for (var i = 0; i < 10; i++)
+            offsets.Add(900 + i * 10);
+        var firstHalf = AssetsManager.ByteBalancedRange(offsets, 1000, 0, 2);
+        var secondHalf = AssetsManager.ByteBalancedRange(offsets, 1000, 1, 2);
+        if (firstHalf != (0, 1) || secondHalf != (1, 11))
+            throw new InvalidDataException($"Byte-balanced ranges were {firstHalf} and {secondHalf}.");
+        foreach (var count in new[] { 1, 3, 7, 16 })
+        {
+            var next = 0;
+            for (var i = 0; i < count; i++)
+            {
+                var (first, end) = AssetsManager.ByteBalancedRange(offsets, 1000, i, count);
+                if (first != next || end < first)
+                    throw new InvalidDataException($"Byte range {i}/{count} is [{first},{end}), expected to start at {next}.");
+                next = end;
+            }
+            if (next != offsets.Count)
+                throw new InvalidDataException($"Byte ranges of {count} cover {next} of {offsets.Count} bundles.");
+        }
+
         const ulong GiB = 1UL << 30;
         var big = EndfieldDecompileGame.PlanConverters(100 * GiB, 128 * GiB, 16, null);
         var small = EndfieldDecompileGame.PlanConverters(9 * GiB, 16 * GiB, 8, null);

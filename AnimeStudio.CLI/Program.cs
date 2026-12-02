@@ -109,6 +109,7 @@ namespace AnimeStudio.CLI
                 (Studio.ExportSliceIndex, Studio.ExportSliceCount) = o.ExportSlice;
                 Studio.ExportFrom = o.ExportFrom;
                 assetsManager.BlockSlice = o.ExportSlice;
+                DocumentOutput.Discard = o.DiscardOutputs;
                 if (o.BlockOffsets != null)
                     assetsManager.BlockOffsets = (o.Input.FullName, File.ReadLines(o.BlockOffsets.FullName)
                         .Where(line => line.Length > 0).Select(line => long.Parse(line, System.Globalization.CultureInfo.InvariantCulture)).ToArray());

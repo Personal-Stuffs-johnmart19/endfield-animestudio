@@ -307,7 +307,7 @@ namespace AnimeStudio.CLI
                 }
                 using (image)
                 {
-                    using (var file = File.Create(exportFullPath))
+                    using (var file = DocumentOutput.Create(exportFullPath))
                     {
                         image.WriteToStream(file, type);
                     }
@@ -384,7 +384,7 @@ namespace AnimeStudio.CLI
                 });
             }
 
-            File.WriteAllBytes(payloadPath, payload);
+            DocumentOutput.WriteAllBytes(payloadPath, payload);
             using var sha = SHA256.Create();
             var payloadSha256 = Convert.ToHexString(sha.ComputeHash(payload));
             var settings = texture.m_TextureSettings;
@@ -458,7 +458,7 @@ namespace AnimeStudio.CLI
             }
 
             var payload = cubemap.image_data.GetData();
-            File.WriteAllBytes(payloadPath, payload);
+            DocumentOutput.WriteAllBytes(payloadPath, payload);
 
             var faceNames = new[]
             {
@@ -501,7 +501,7 @@ namespace AnimeStudio.CLI
             var sliceRoot = payloadPath + ".faces";
             if (layoutValidated)
             {
-                Directory.CreateDirectory(sliceRoot);
+                DocumentOutput.CreateDirectory(sliceRoot);
                 for (var face = 0; face < faceCount; face++)
                 {
                     var offset = face * calculatedFaceSize;
@@ -514,7 +514,7 @@ namespace AnimeStudio.CLI
                         Buffer.BlockCopy(payload, offset, slice, 0, byteSize);
                         var stem = $"face{face}_{faceNames[face]}_mip{mip}_{mipWidth}x{mipHeight}";
                         var rawSlicePath = Path.Combine(sliceRoot, stem + ".bc6h");
-                        File.WriteAllBytes(rawSlicePath, slice);
+                        DocumentOutput.WriteAllBytes(rawSlicePath, slice);
 
                         var previewPath = Path.Combine(sliceRoot, stem + ".png");
                         var previewWritten = false;
@@ -527,7 +527,7 @@ namespace AnimeStudio.CLI
                         {
                             if (image != null)
                             {
-                                using var stream = File.Create(previewPath);
+                                using var stream = DocumentOutput.Create(previewPath);
                                 image.WriteToStream(stream, ImageFormat.Png);
                                 previewWritten = true;
                             }
@@ -22131,7 +22131,7 @@ namespace AnimeStudio.CLI
                 // against the store.
                 return DocumentOutput.Claim(item, dir, pathIdFileName, extension, Properties.Settings.Default.allowDuplicates, out fullPath);
             }
-            Directory.CreateDirectory(dir);
+            DocumentOutput.CreateDirectory(dir);
             if (!Properties.Settings.Default.allowDuplicates)
             {
                 if (Directory.Exists(fullPath))
@@ -22180,14 +22180,14 @@ namespace AnimeStudio.CLI
                     // Recreate the fixed export folder so stale files from prior runs do not linger.
                     Directory.Delete(fullPath, true);
                 }
-                Directory.CreateDirectory(fullPath);
+                DocumentOutput.CreateDirectory(fullPath);
                 return true;
             }
             if (Properties.Settings.Default.allowDuplicates)
             {
                 if (!Directory.Exists(fullPath) && !File.Exists(fullPath))
                 {
-                    Directory.CreateDirectory(fullPath);
+                    DocumentOutput.CreateDirectory(fullPath);
                     return true;
                 }
                 for (int i = 0; ; i++)
@@ -22195,7 +22195,7 @@ namespace AnimeStudio.CLI
                     fullPath = Path.Combine(dir, $"{fileName} ({i})");
                     if (!Directory.Exists(fullPath) && !File.Exists(fullPath))
                     {
-                        Directory.CreateDirectory(fullPath);
+                        DocumentOutput.CreateDirectory(fullPath);
                         return true;
                     }
                 }
@@ -22243,7 +22243,7 @@ namespace AnimeStudio.CLI
             if (options.exportMaterials)
             {
                 var materialExportPath = Path.Combine(Path.GetDirectoryName(fbxExportPath), "Materials");
-                Directory.CreateDirectory(materialExportPath);
+                DocumentOutput.CreateDirectory(materialExportPath);
                 foreach (var material in options.materials)
                 {
                     var matItem = new AssetItem(material);
@@ -22289,7 +22289,7 @@ namespace AnimeStudio.CLI
             if (options.exportMaterials)
             {
                 var materialExportPath = Path.Combine(exportPath, "Materials");
-                Directory.CreateDirectory(materialExportPath);
+                DocumentOutput.CreateDirectory(materialExportPath);
                 foreach (var material in options.materials)
                 {
                     var matItem = new AssetItem(material);
@@ -22317,7 +22317,9 @@ namespace AnimeStudio.CLI
                 fbxVersion = Properties.Settings.Default.fbxVersion,
                 fbxFormat = Properties.Settings.Default.fbxFormat
             };
-            ModelExporter.ExportFbx(exportPath, convert, exportOptions);
+            // With --discard_outputs the model is converted (where omitted parts are found) but no FBX is written.
+            if (!DocumentOutput.Discard)
+                ModelExporter.ExportFbx(exportPath, convert, exportOptions);
         }
 
         public static bool ExportDumpFile(AssetItem item, string exportPath)

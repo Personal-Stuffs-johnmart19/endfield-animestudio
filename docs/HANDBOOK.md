@@ -266,13 +266,64 @@ These rules come from the maintainer and from past incidents.
 - **Unity project limits.** HyperGryph native component classes and a few managed-reference MonoBehaviours can't round-trip into the Unity editor (see ENDFIELD.md).
 - **Remaining stages.** The corpus stages still outside AnimeStudio are listed in ENDFIELD.md "Remaining work", item 7: story TextAssets, table schemas and the feature catalogue, the code database, the native field-offset and constant map, a Ghidra-driving `native` step, and reports.
 
+## What gets written (output analysis)
+
+A full decompile used to leave millions of files and hundreds of GB on disk. Many were intermediates or content nobody uses. Deleting one PC output took over 3.6 million file deletions. This section records what is written and why, and the policy to move to.
+
+### Measured: the `vfs` step on PC 1.7.2
+
+From the extraction ledger: 287,470 logical files (29.5 GB) became **533,028 output files (30.0 GB)**.
+
+| Block | Files in | Outputs | Size | What the output is | Used for |
+| --- | --- | --- | --- | --- | --- |
+| Audio, Audio{Chinese,English,Japanese,Korean}, InitAudio, HotfixAudio | 25 `.pck` | 245,220 `.wem`/`.bnk` | 12.8 GB | Unpacked Wwise media | Media only; never by the server |
+| Terrain | 63,692 | 63,692 raw `.bytes` | 1.5 GB | Raw copy; the `terrain` step writes PNG + JSON from it (another 127k files) | Intermediate |
+| Streaming | 61,481 | 61,481 raw `.bytes` | 0.8 GB | Raw copy; the `flatbuffers` step writes `.fb`, and with `--infer-structure` a `.structure` several times larger | Intermediate |
+| JsonData (MemoryPack) | 60,591 | 60,591 raw binaries | 0.2 GB | Raw copy; `memorypack` writes the JSON (39k files) | Intermediate |
+| JsonLip ×4 languages | 91,129 | 91,129 raw binaries | 0.8 GB | Raw copy; `memorypack` writes 91k JSON files | Intermediate; lip sync is media |
+| IV | 302 | 302 raw | 5.3 GB | Raw copy; the `iv` step decodes it | Intermediate; lighting only |
+| Video | 747 | 747 `.mp4` | 7.1 GB | Remuxed video | Media only |
+| Table | 863 | 863 JSON | 0.6 GB | Decoded tables | **Server, research** |
+| Lua | 1,567 | 1,567 | 0.02 GB | Decrypted source | **Server, research** |
+| JsonData (text JSON), ExtendData, BundleManifest, IFix | ~4,400 | ~4,750 | 0.8 GB | Decoded data | **Server, research** |
+
+The later steps add more on top:
+- **Decoded data:** about 130k MemoryPack JSON files, about 63k `.fb` files plus optional `.structure` dumps, 127k terrain files and the IV output.
+- **Bundle conversion:** millions of textures, meshes, FBX and MonoBehaviour JSON files.
+- **Resources repository:** a second copy of the text outputs.
+
+### Problems
+
+1. **Intermediates on disk.** About 277k raw files (8.6 GB) are written only so a later step can read them back and decode them.
+2. **Media written whether wanted or not.** 245k audio files and 7 GB of video for every run, including runs that only need server data.
+3. **Huge numbers of small files.** Lip sync (91k), MemoryPack JSON (39k) and audio (245k) each cost a file-system entry. Writing and deleting them dominates disk time far more than their bytes do.
+4. **Verify runs wrote everything and deleted it.** Fixed: `--verify-assets` now converts with `--discard_outputs` and writes only the manifests.
+5. **Raw copies are redundant anyway.** The index records every logical file's chunk, offset and MD5, so any raw file can be extracted again from the install in milliseconds.
+
+### Proposed policy (not yet implemented)
+
+1. **Output profiles.** `--profile server` (the default for server work): tables, Lua, decoded JSON data, protocol, IL2CPP map, schema and DummyDll, iFix, bundle manifest and path hashes, story text, gameplay MonoBehaviour/ScriptableObject JSON, index and reports. `research` adds FlatBuffers JSON, terrain heightmaps and IV. `full` adds textures, models, audio, video and lip sync. The GUI's content checkboxes map onto the same profiles.
+2. **Decode in memory.** The `memorypack`, `flatbuffers`, `terrain` and `iv` steps read logical files straight from the VFS chunks (`EndfieldVfsLoader`) instead of from `vfs/` copies. The `vfs` step writes a file only when its final form is the file itself and the profile selects it. Raw copies need `--keep-raw`.
+3. **Pack small files.** Selected outputs made of many small files go into one SQLite store per block: the existing `--document_store` writer, extended to VFS outputs, plus an `inspect-extraction` reader. Examples: MemoryPack JSON, lip sync, audio media. Loose files remain an option for tools that need them.
+4. **No structure dumps by default.** `.structure` files (inferred FlatBuffers layouts) are produced only on request, for the file being investigated.
+5. **Resources repository without a second copy.** Write it straight from the decoded data, or hard-link files from the decompile output on the same volume.
+
+Expected result for `server`: a few GB in well under 100k files, instead of hundreds of GB in millions of files. Media are produced only by `full` or by the media commands (`export-videos`, `audio`).
+
 ## Improvement backlog
 
 Ranked by expected gain for the effort. Measure before and after each one.
 
-1. **Write nothing in `--verify-assets`.** Converters write every PNG/FBX and then delete it. A discard sink for verify mode would remove most disk writes and some CPU.
-2. **Use the scheduler for the other per-chunk loops.** The `unity` and `videos` steps and the `cabmaps` step still run their child processes one after another.
-3. **Balance ranges by size.** Ranges split bundles by count, so some finish early and CPU drops near the end of a lone chunk. Split by bundle byte length (from the VFS metadata), or use smaller ranges.
+Done:
+- `--verify-assets` writes nothing (`--discard_outputs`).
+- The `cabmaps` maps and the `videos` Timeline passes run in parallel (`RunInParallel`, sized from free memory and threads).
+- Bundle ranges are balanced by bytes (`AssetsManager.ByteBalancedRange`).
+
+The `unity` step stays sequential: every chunk writes into one shared Unity project (skeleton, plugins, folder `.meta` files).
+
+1. **The output policy above**: profiles, in-memory decoding, packed small files.
+2. **Build the Bundle CAB map per chunk in parallel, then merge.** It is one process over the whole block, the longest of the three maps.
+3. **Make the `videos` passes cheaper.** Each of the three passes loads the whole chunk. One child per chunk applying all three filters would load it once.
 4. **Share encoded textures across converters.** Ranges and continuations re-encode textures that other processes already wrote. A content cache on disk keyed by CAB and path ID would skip the repeats.
 5. **Don't re-verify chunk MD5 in the `assets` step** when the `vfs`/`index` ledger already verified the same chunk bytes.
 6. **Parent process memory.** The parent once held 22 GB with no children running. Profile it: likely the catalogue, the ledger or the MD5 digests.

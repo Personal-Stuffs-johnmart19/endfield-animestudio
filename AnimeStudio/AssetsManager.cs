@@ -36,6 +36,36 @@ namespace AnimeStudio
         /// load on demand when referenced. <see cref="BlockSliceApplied"/> tells whether an input was split this way.
         /// </summary>
         public (int Index, int Count) BlockSlice { get; set; } = (0, 1);
+
+        /// <summary>
+        /// The bundles [First, End) of range <paramref name="index"/> of <paramref name="count"/>, balanced by bytes rather than
+        /// by bundle count (a bundle runs to the next offset, the last one to <paramref name="fileLength"/>), so ranges with a
+        /// few large texture bundles don't take far longer than the rest. Every bundle is in exactly one range.
+        /// </summary>
+        public static (int First, int End) ByteBalancedRange(IReadOnlyList<long> sortedOffsets, long fileLength, int index, int count)
+        {
+            var n = sortedOffsets.Count;
+            if (n == 0 || count <= 1)
+                return (0, n);
+            var start = sortedOffsets[0];
+            var total = Math.Max(1, fileLength - start);
+            int Boundary(int k)
+            {
+                if (k <= 0) return 0;
+                if (k >= count) return n;
+                var target = start + total * k / count;
+                // The first bundle that starts at or after this share of the bytes.
+                var lo = 0;
+                var hi = n;
+                while (lo < hi)
+                {
+                    var mid = (lo + hi) / 2;
+                    if (sortedOffsets[mid] < target) lo = mid + 1; else hi = mid;
+                }
+                return lo;
+            }
+            return (Boundary(index), Boundary(index + 1));
+        }
         /// <summary>Every bundle offset of one block file (for example from the Endfield VFS metadata), which <see cref="BlockSlice"/> splits.</summary>
         public (string Path, long[] Offsets) BlockOffsets { get; set; }
         public bool BlockSliceApplied { get; private set; }
@@ -737,8 +767,7 @@ namespace AnimeStudio
                     if (sliced)
                     {
                         var all = known!.Distinct().OrderBy(o => o).ToList();
-                        var first = (int)((long)all.Count * BlockSlice.Index / BlockSlice.Count);
-                        var end = (int)((long)all.Count * (BlockSlice.Index + 1) / BlockSlice.Count);
+                        var (first, end) = ByteBalancedRange(all, ((OffsetStream)stream).Length + ((OffsetStream)stream).Offset, BlockSlice.Index, BlockSlice.Count);
                         var share = all.GetRange(first, end - first);
                         // Bundles no CAB map lists (ones the current metadata no longer names) can't be loaded on demand,
                         // yet a whole-file load would have them: every share loads them too, as dependencies only.

@@ -602,21 +602,27 @@ namespace AnimeStudio.CLI
                 {
                     Directory.CreateDirectory(mapsDir);
                     var processed = 0;
-                    foreach (var (name, dir, bundleSlots) in mapSources)
+                    var mapSync = new object();
+                    Progress("cabmaps", 0, mapSources.Count);
+                    // The maps are independent; build them side by side.
+                    RunInParallel(mapSources, 4 * GiB, source =>
                     {
-                        Progress("cabmaps", processed++, mapSources.Count);
+                        var (name, dir, bundleSlots) = source;
                         var target = Path.Combine(mapsDir, name + ".bin");
                         File.Delete(target);
                         // Only the bundles the current block metadata lists. Chunks keep replaced bundles at unlisted offsets,
                         // and a folder can hold staged chunks; either would map stale copies of live CAB names.
                         var filterData = Path.Combine(stateDir, name + ".bundles.json");
                         WriteAtomic(filterData, JsonConvert.SerializeObject(bundleSlots));
-                        var child = RunChild(new[] { dir, Path.Combine(stateDir, "cabmap-scratch"), "--game", "ArknightsEndfield", "--map_op", "CABMap", "--map_name", name, "--cab_map_dir", mapsDir,
+                        var child = RunChild(new[] { dir, Path.Combine(stateDir, "cabmap-scratch-" + name), "--game", "ArknightsEndfield", "--map_op", "CABMap", "--map_name", name, "--cab_map_dir", mapsDir,
                             "--filter_data", filterData, "--strict_export", "--silent" }, $"[cabmaps] {name}");
-                        if (!child.Complete || !File.Exists(target))
-                            Fail("cabmaps", name, $"No complete CAB map was produced. {child.Diagnostic}");
-                    }
-                    Progress("cabmaps", processed, mapSources.Count);
+                        lock (mapSync)
+                        {
+                            if (!child.Complete || !File.Exists(target))
+                                Fail("cabmaps", name, $"No complete CAB map was produced. {child.Diagnostic}");
+                            Progress("cabmaps", ++processed, mapSources.Count);
+                        }
+                    });
                 });
 
             var assetsDir = Path.Combine(output, "assets");
@@ -718,6 +724,9 @@ namespace AnimeStudio.CLI
                                     File.WriteAllLines(offsetsFile, chunk.Files.Select(f => f.Offset).Distinct().OrderBy(o => o).Select(o => o.ToString(CultureInfo.InvariantCulture)));
                             var childArgs = new List<string> { chunkPath, rangeDir, "--game", "ArknightsEndfield", "--export_type", "Convert", "--strict_export", "--silent", "--export_manifest_jsonl", manifest, "--load_dependencies_on_demand",
                                 "--export_slice", $"{unit.Slice}/{unit.Slices}", "--export_from", unit.From.ToString(CultureInfo.InvariantCulture), "--memory_cap_mb", capMb.ToString(CultureInfo.InvariantCulture), "--block_offsets", offsetsFile };
+                            // --verify-assets keeps only the manifests: convert everything but write nothing.
+                            if (verifyAssets)
+                                childArgs.Add("--discard_outputs");
                             var dummyDlls = Path.Combine(il2cppDir, "DummyDll");
                             if (state.Done.ContainsKey("il2cpp") && Directory.Exists(dummyDlls))
                                 childArgs.AddRange(new[] { "--dummy_dlls", dummyDlls });
@@ -1153,6 +1162,49 @@ namespace AnimeStudio.CLI
             return Math.Clamp(Math.Max(wanted, minimum), 1, Math.Max(1, Math.Min(16, jobs)));
         }
 
+        /// <summary>
+        /// Runs independent child exports side by side: at most one per hardware thread and as many as the free memory holds
+        /// at about <paramref name="perChild"/> each (the system keeps an eighth of RAM). Each starts only while that much is
+        /// still free, or when none is running.
+        /// </summary>
+        private static void RunInParallel<T>(IEnumerable<T> items, ulong perChild, Action<T> run)
+        {
+            var list = items.ToList();
+            if (list.Count == 0)
+                return;
+            var total = TotalPhysicalMemory();
+            var reserve = Math.Max(2 * GiB, total / 8);
+            var available = AvailablePhysicalMemory();
+            var byMemory = available > reserve ? (int)Math.Min(int.MaxValue, (available - reserve) / perChild) : 1;
+            var degree = Math.Clamp(Math.Min(byMemory, list.Count), 1, Math.Max(1, Environment.ProcessorCount));
+            var sync = new object();
+            var running = 0;
+            Parallel.ForEach(Partitioner.Create(list, EnumerablePartitionerOptions.NoBuffering), new ParallelOptions { MaxDegreeOfParallelism = degree }, item =>
+            {
+                while (true)
+                {
+                    lock (sync)
+                    {
+                        if (running == 0 || AvailablePhysicalMemory() >= reserve / 2 + perChild)
+                        {
+                            running++;
+                            break;
+                        }
+                    }
+                    Thread.Sleep(500);
+                }
+                try
+                {
+                    run(item);
+                }
+                finally
+                {
+                    lock (sync)
+                        running--;
+                }
+            });
+        }
+
         /// <summary>The asset index a capped converter left for the next process, from its manifest summary.</summary>
         internal static int? ReadResumeAt(string manifest)
         {
@@ -1406,18 +1458,26 @@ namespace AnimeStudio.CLI
             if (pending > 0)
                 log.WriteLine($"[videos] reading cutscene and dialog Timelines: {pending} of {chunks.Count * passes.Length} chunk passes left (once per output)");
             var done = chunks.Count * passes.Length - pending;
+            var logSync = new object();
+            var work = new List<(EndfieldVfsCatalogEntry Entry, EndfieldVfsChunkInfo Chunk, string ChunkPath, (string Folder, string Label, string[] Filter) Pass)>();
             foreach (var (entry, chunk, chunkPath, missing) in ResolveBundleChunks(loader, chunks))
             {
                 foreach (var pass in passes)
                 {
-                    var target = Path.Combine(pass.Folder, entry.HashDirectory, chunk.FileName);
-                    if (File.Exists(Path.Combine(target, ".done")))
+                    if (File.Exists(Path.Combine(pass.Folder, entry.HashDirectory, chunk.FileName, ".done")))
                         continue;
                     if (chunkPath == null)
-                    {
                         log.WriteLine($"[videos] {entry.HashDirectory}/{chunk.FileName}: {missing}");
-                        continue;
-                    }
+                    else
+                        work.Add((entry, chunk, chunkPath, pass));
+                }
+            }
+            // Each pass of each chunk writes its own folder, so they run side by side; each loads its whole chunk.
+            RunInParallel(work, 12 * GiB, item =>
+            {
+                var (entry, chunk, chunkPath, pass) = item;
+                {
+                    var target = Path.Combine(pass.Folder, entry.HashDirectory, chunk.FileName);
                     if (Directory.Exists(target))
                         Directory.Delete(target, recursive: true);
                     var args = new List<string> { chunkPath, target, "--game", "ArknightsEndfield", "--silent", "--types", "MonoBehaviour", "--export_type", "JSON",
@@ -1430,16 +1490,17 @@ namespace AnimeStudio.CLI
                     }
                     if (Directory.Exists(dummyDlls))
                         args.AddRange(new[] { "--dummy_dlls", dummyDlls });
-                    var child = RunChild(args, $"[videos] {pass.Label} in {entry.CanonicalInfo!.BlockType} {chunk.FileName} ({++done}/{chunks.Count * passes.Length})");
+                    var child = RunChild(args, $"[videos] {pass.Label} in {entry.CanonicalInfo!.BlockType} {chunk.FileName} ({Interlocked.Increment(ref done)}/{chunks.Count * passes.Length})");
                     if (child.Complete)
                     {
                         Directory.CreateDirectory(target);
                         File.WriteAllText(Path.Combine(target, ".done"), DateTime.UtcNow.ToString("o"));
                     }
                     else
-                        log.WriteLine($"[videos] {entry.HashDirectory}/{chunk.FileName}: {child.Diagnostic}");
+                        lock (logSync)
+                            log.WriteLine($"[videos] {entry.HashDirectory}/{chunk.FileName}: {child.Diagnostic}");
                 }
-            }
+            });
             // Bundles outside the dialog folders that play a video (cutscene prefabs without a container path): read only
             // those bundles for their audio and dialog tracks.
             var cutsceneBundles = Directory.Exists(passes[2].Folder)
@@ -1450,11 +1511,12 @@ namespace AnimeStudio.CLI
                     .Select(doc => (Source: (string?)doc["$animestudio"]?["sourceOriginalPath"] ?? "", Offset: (long?)doc["$animestudio"]?["sourceOffset"] ?? -1))
                     .Where(b => b.Source.Length > 0 && File.Exists(b.Source)).Distinct().GroupBy(b => b.Source, StringComparer.OrdinalIgnoreCase).ToList()
                 : new List<IGrouping<string, (string Source, long Offset)>>();
-            foreach (var bundles in cutsceneBundles)
+            // Each reads only the listed bundles of one chunk.
+            RunInParallel(cutsceneBundles, 4 * GiB, bundles =>
             {
                 var target = Path.Combine(output, "_decompile", FmvCutsceneFolder, Path.GetFileName(Path.GetDirectoryName(bundles.Key)!), Path.GetFileName(bundles.Key));
                 if (File.Exists(Path.Combine(target, ".done")))
-                    continue;
+                    return;
                 if (Directory.Exists(target))
                     Directory.Delete(target, recursive: true);
                 Directory.CreateDirectory(target);
@@ -1475,8 +1537,9 @@ namespace AnimeStudio.CLI
                 if (child.Complete)
                     File.WriteAllText(Path.Combine(target, ".done"), DateTime.UtcNow.ToString("o"));
                 else
-                    log.WriteLine($"[videos] {bundles.Key}: {child.Diagnostic}");
-            }
+                    lock (logSync)
+                        log.WriteLine($"[videos] {bundles.Key}: {child.Diagnostic}");
+            });
             return true;
         }
 
