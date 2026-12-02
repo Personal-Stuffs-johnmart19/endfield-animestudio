@@ -44,6 +44,10 @@ internal static class EndfieldFlatBufferTests
         if (inferred.Json["root"]?["$slots"]?.Value<int>() != 5 || inferred.Json["compressed"]?.Value<bool>() != true ||
             inferred.Json["root"]?["f2"]?["tables"]?[0]?["f0"]?["int32"]?.Value<int>() != 7)
             throw new InvalidDataException("The inferred structure lost the vtable layout or the nested table.");
+        // A scalar vector is bounded by the next object (here the buffer end), which gives its element width.
+        var values = inferred.Json["root"]?["f4"];
+        if (values?["elementWidth"]?.Value<int>() != 4 || values["int32"]?.Select(v => v.Value<int>()).SequenceEqual(new[] { -1, 3 }) != true)
+            throw new InvalidDataException($"The int32 vector was not typed from its bounds: {values}");
         if (EndfieldFlatBufferStructure.Infer(Encoding.ASCII.GetBytes("not a flatbuffer at all")) != null)
             throw new InvalidDataException("Text was taken for a FlatBuffer.");
         TestTerrainTexture();

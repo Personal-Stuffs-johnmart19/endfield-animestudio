@@ -397,6 +397,7 @@ namespace AnimeStudio.GUI
             {
                 assetsManager.FilterData = new AssetFilterData { Items = filterData };
             }
+            await PrepareEndfieldLoad(paths);
             if (paths.Length == 1 && Directory.Exists(paths[0]))
             {
                 await Task.Run(() => assetsManager.LoadFolder(paths[0]));
@@ -422,6 +423,7 @@ namespace AnimeStudio.GUI
                 {
                     paths = File.ReadAllLines(paths[0]);
                 }
+                await PrepareEndfieldLoad(paths);
                 await Task.Run(() => assetsManager.LoadFiles(paths));
                 BuildAssetStructures(paths);
             }
@@ -441,6 +443,7 @@ namespace AnimeStudio.GUI
                 ResetForm();
                 assetsManager.SpecifyUnityVersion = specifyUnityVersion.Text;
                 assetsManager.Game = Studio.Game;
+                await PrepareEndfieldLoad(new[] { openFolderDialog.Folder });
                 await Task.Run(() => assetsManager.LoadFolder(openFolderDialog.Folder));
                 BuildAssetStructures(openFolderDialog.Folder);
             }

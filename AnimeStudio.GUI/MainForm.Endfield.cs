@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Newtonsoft.Json;
 
@@ -35,6 +36,87 @@ namespace AnimeStudio.GUI
             contextMenuStrip1.Items.Add(new ToolStripMenuItem("Open in model viewer", null, (_, _) => OpenInViewer(GetSelectedAssets().FirstOrDefault())));
             menuStrip1.Items.Insert(Math.Max(0, menuStrip1.Items.IndexOf(miscToolStripMenuItem)), menu);
             Il2CppSession.RestoreLast();
+        }
+
+        /// <summary>The Endfield install a path belongs to (the path itself or one of its parent folders), or null.</summary>
+        internal static string? InstallContaining(string? path)
+        {
+            for (var folder = File.Exists(path) ? Path.GetDirectoryName(path) : path; !string.IsNullOrEmpty(folder); folder = Path.GetDirectoryName(folder))
+                if (EndfieldInstallLocator.IsInstall(folder))
+                    return Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+            return null;
+        }
+
+        /// <summary>
+        /// Before loading files from an Endfield install: builds its CAB maps once (cached per install and rebuilt when the
+        /// game files change, by the same decompile-game cabmaps step the CLI uses), loads them in the CLI's order and
+        /// turns on dependency resolution, so bundles from the game folder resolve their dependencies with no separate
+        /// CAB map step. A CAB map the user selected is kept.
+        /// </summary>
+        private async Task PrepareEndfieldLoad(IEnumerable<string> paths)
+        {
+            Studio.assetsManager.ResolveDependencies = enableResolveDependencies.Checked;
+            if (Studio.Game?.Type != GameType.ArknightsEndfield || !string.IsNullOrEmpty(Properties.Settings.Default.selectedCABMapName))
+                return;
+            var install = paths.Select(InstallContaining).FirstOrDefault(i => i != null);
+            if (install == null)
+                return;
+            _endfieldGameFolder = install;
+            StatusStripUpdate("Preparing the bundle dependency maps of this Endfield install (first time only)...");
+            IReadOnlyList<string> maps;
+            try
+            {
+                maps = await Task.Run(() => EndfieldMapsFor(install));
+            }
+            catch (Exception e) when (e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+            {
+                StatusStripUpdate($"Bundle dependency maps were not built: {e.Message}");
+                return;
+            }
+            if (maps.Count == 0 || !AssetsHelper.LoadCABMap(maps[0]))
+            {
+                StatusStripUpdate("This install has no bundle dependency maps; dependencies will not resolve.");
+                return;
+            }
+            foreach (var fallback in maps.Skip(1))
+                AssetsHelper.LoadCABMapFallback(fallback);
+            Studio.assetsManager.ResolveDependencies = true;
+            StatusStripUpdate($"Loaded {maps.Count} bundle dependency maps for {install}.");
+        }
+
+        /// <summary>The CAB maps of an install from the per-install cache, building them with the bundled CLI when needed.</summary>
+        internal static IReadOnlyList<string> EndfieldMapsFor(string install)
+        {
+            var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(install.ToUpperInvariant())))[..16];
+            var cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnimeStudio", "endfield-maps", key);
+            var cli = DecompileGameForm.FindCli() ?? throw new InvalidOperationException("AnimeStudio.CLI.exe was not found beside the GUI.");
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var (exitCode, output) = RunCli(cli, "decompile-game", install, "-o", cache, "--steps", "cabmaps");
+                if (exitCode == 0)
+                    break;
+                // The game was updated (or the cache came from an older AnimeStudio): build the maps from scratch.
+                if (attempt == 0 && output.Contains("different inputs", StringComparison.OrdinalIgnoreCase) && Directory.Exists(cache))
+                {
+                    Directory.Delete(cache, recursive: true);
+                    continue;
+                }
+                throw new InvalidOperationException(output.Trim().Split('\n').LastOrDefault()?.Trim() ?? $"exit code {exitCode}");
+            }
+            var mapsDir = Path.Combine(cache, "cabmaps");
+            return Directory.Exists(mapsDir) ? Directory.GetFiles(mapsDir, "*.bin").OrderBy(m => Path.GetFileName(m), StringComparer.Ordinal).ToList() : Array.Empty<string>();
+        }
+
+        private static (int ExitCode, string Output) RunCli(string cli, params string[] arguments)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(cli) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var argument in arguments)
+                start.ArgumentList.Add(argument);
+            using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("AnimeStudio.CLI.exe did not start.");
+            var error = process.StandardError.ReadToEndAsync();
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            return (process.ExitCode, output + error.Result);
         }
 
         private Viewer.ModelViewerForm? _viewer;

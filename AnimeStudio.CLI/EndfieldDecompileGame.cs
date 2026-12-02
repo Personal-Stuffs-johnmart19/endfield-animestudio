@@ -63,6 +63,8 @@ namespace AnimeStudio.CLI
                   --il2cpp-outputs <LIST>  Add C# and/or ISIL to the managed dump (cs,isil or all).
                   --metadata <FILE>    Metadata from the same game build, if supplied separately.
                   --max-chunks <N>     Export at most N more bundle chunks in this run (for sampling).
+                  --verify-assets      Convert every bundle object as the assets step does, but keep only each
+                                       chunk's export manifest (per-asset results); the converted files are deleted.
                   --verify-md5         Explicitly request the default MD5 verification.
                   --require-fully-decoded  Return exit code 2 unless the default workflow completed with no undecoded VFS entries.
                   --redo <LIST>        Rebuild these finished steps (for example after an AnimeStudio update fixed them).
@@ -106,6 +108,7 @@ namespace AnimeStudio.CLI
             var managedOutputs = ManagedDumpOutputs.Default;
             int? maxChunks = null;
             var verify = true;
+            var verifyAssets = false;
             var online = new MissingFilesOptions();
             for (var i = 1; i < args.Length; i++)
             {
@@ -151,6 +154,9 @@ namespace AnimeStudio.CLI
                         break;
                     case "--resources-label":
                         resourcesLabel = Next(args, ref i);
+                        break;
+                    case "--verify-assets":
+                        verifyAssets = true;
                         break;
                     case "--verify-md5":
                         verify = true;
@@ -259,6 +265,7 @@ namespace AnimeStudio.CLI
                 ManagedOutputs = code.Count == 0 ? null : string.Join(",", code),
                 MaxChunks = maxChunks,
                 RequireFullyDecoded = requireFullyDecoded,
+                VerifyAssets = verifyAssets,
                 ResourcesRepository = resourcesRepo == null ? null : Path.GetFullPath(resourcesRepo),
                 ResourcesPlatform = resourcesRepo == null ? null : resourcesPlatform,
                 ResourcesLabel = resourcesLabel,
@@ -563,7 +570,8 @@ namespace AnimeStudio.CLI
                     {
                         var key = entry.HashDirectory + "/" + chunk.FileName;
                         var target = ChunkTarget(assetsDir, entry, chunk);
-                        if (ChunkComplete(target))
+                        // A chunk checked with --verify-assets kept only its manifest; a full export converts it again.
+                        if (ChunkComplete(target) && (verifyAssets || !File.Exists(Path.Combine(target, VerifyOnlyMarker))))
                         {
                             state.Failures.RemoveAll(f => f.Step == "assets" && f.Item == key);
                             done++;
@@ -615,6 +623,14 @@ namespace AnimeStudio.CLI
                                 Fail("assets", key, $"Bundle export did not complete. {exportIssue}");
                                 Save();
                                 continue;
+                            }
+                            if (verifyAssets)
+                            {
+                                foreach (var file in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories).Where(f => !string.Equals(f, manifest, StringComparison.OrdinalIgnoreCase)).ToList())
+                                    File.Delete(file);
+                                foreach (var directory in Directory.EnumerateDirectories(staging).ToList())
+                                    Directory.Delete(directory, recursive: true);
+                                File.WriteAllText(Path.Combine(staging, VerifyOnlyMarker), "Every object was converted; only the export manifest is kept.");
                             }
                             var files = Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories)
                                 .Select(f => new ChunkOutput(Path.GetRelativePath(staging, f), new FileInfo(f).Length)).ToArray();
@@ -902,6 +918,9 @@ namespace AnimeStudio.CLI
             var excluded = (long)summary["excludedCount"]!;
             return excluded == 0 ? null : $"The exporter excluded {excluded} asset(s) that could not be decoded exactly.";
         }
+
+        /// <summary>Marks a chunk exported with --verify-assets: only its export manifest was kept.</summary>
+        private const string VerifyOnlyMarker = ".verify-only";
 
         private static bool ChunkComplete(string path)
         {
@@ -1252,6 +1271,14 @@ namespace AnimeStudio.CLI
                     if (!ChunkComplete(chunkDir))
                         continue;
                     chunksDone++;
+                    if (File.Exists(Path.Combine(chunkDir, VerifyOnlyMarker)))
+                    {
+                        // Verified without keeping the files: count the converted assets from the manifest.
+                        foreach (var line in File.ReadLines(Path.Combine(chunkDir, "_export-manifest.jsonl")))
+                            if (JObject.Parse(line) is { } row && (string?)row["kind"] == "output" && (string?)row["type"] is { } type)
+                                assetTypes[type] = assetTypes.GetValueOrDefault(type) + 1;
+                        continue;
+                    }
                     foreach (var typeDir in Directory.EnumerateDirectories(chunkDir))
                     {
                         var name = Path.GetFileName(typeDir);

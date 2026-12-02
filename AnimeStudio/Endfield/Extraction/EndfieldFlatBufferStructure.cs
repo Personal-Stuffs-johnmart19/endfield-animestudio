@@ -39,6 +39,7 @@ namespace AnimeStudio.Endfield
             {
                 var root = BinaryPrimitives.ReadUInt32LittleEndian(buffer);
                 var nodes = 0;
+                _starts = ObjectStarts(buffer, root);
                 var json = new JObject
                 {
                     ["$schema"] = "inferred: the schema of this FlatBuffer is compiled into the native engine",
@@ -50,6 +51,128 @@ namespace AnimeStudio.Endfield
                     json["truncated"] = $"Stopped after {MaxNodes} tables and vectors.";
                 return new Inferred(compressed, json);
             }
+        }
+
+        /// <summary>The start of every object the root reaches (tables, vtables, strings, vectors), sorted, ending with the buffer length.</summary>
+        [ThreadStatic] private static long[]? _starts;
+
+        /// <summary>
+        /// Every object start reachable from the root. FlatBuffers lays objects out one after another, so the next start after a
+        /// vector bounds its data, which gives the element width of scalar and struct vectors.
+        /// </summary>
+        private static long[] ObjectStarts(byte[] b, long root)
+        {
+            var starts = new System.Collections.Generic.HashSet<long> { b.Length };
+            var visited = new System.Collections.Generic.HashSet<long>();
+            var pending = new System.Collections.Generic.Stack<long>();
+            pending.Push(root);
+            while (pending.Count > 0 && visited.Count < MaxNodes)
+            {
+                var table = pending.Pop();
+                if (!visited.Add(table) || !IsTable(b, table))
+                    continue;
+                starts.Add(table);
+                var vtable = table - BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan((int)table));
+                starts.Add(vtable);
+                var size = BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan((int)vtable));
+                for (var slot = 0; slot < (size - 4) / 2; slot++)
+                {
+                    var offset = BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan((int)vtable + 4 + slot * 2));
+                    var at = table + offset;
+                    if (offset == 0 || (at & 3) != 0 || at + 4 > b.Length)
+                        continue;
+                    var target = at + BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan((int)at));
+                    if (target <= at || target + 4 > b.Length || (target & 3) != 0)
+                        continue;
+                    if (String(b, target) != null)
+                    {
+                        starts.Add(target);
+                        continue;
+                    }
+                    if (IsTable(b, target))
+                    {
+                        pending.Push(target);
+                        continue;
+                    }
+                    starts.Add(target);
+                    var count = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan((int)target));
+                    if (count == 0 || target + 4 + count * 4L > b.Length)
+                        continue;
+                    for (var i = 0L; i < count; i++)
+                    {
+                        var element = target + 4 + i * 4;
+                        var elementTarget = element + BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan((int)element));
+                        if (elementTarget <= target || elementTarget >= b.Length || (elementTarget & 3) != 0)
+                            break;
+                        if (String(b, elementTarget) != null)
+                            starts.Add(elementTarget);
+                        else if (IsTable(b, elementTarget))
+                            pending.Push(elementTarget);
+                        else
+                            break;
+                    }
+                }
+            }
+            var sorted = starts.ToArray();
+            Array.Sort(sorted);
+            return sorted;
+        }
+
+        /// <summary>
+        /// A scalar or struct vector decoded with the element width its bounds allow: the data runs from the count to the next
+        /// object start, up to 7 bytes of alignment padding.
+        /// </summary>
+        private static JObject? TypedVector(byte[] b, long target, uint count)
+        {
+            if (_starts == null || count == 0)
+                return null;
+            var index = Array.BinarySearch(_starts, target + 1);
+            var next = _starts[index >= 0 ? index : ~index];
+            var gap = next - (target + 4);
+            if (gap < count)
+                return null;
+            var width = gap / count;
+            if (gap - width * count >= 8 || width > 256)
+                return null;
+            var data = b.AsSpan((int)target + 4, (int)(width * count)).ToArray();
+            var json = new JObject { ["vector"] = count, ["elementWidth"] = width };
+            if (count > 65_536)
+            {
+                json["headHex"] = Convert.ToHexString(data, 0, Math.Min(data.Length, MaxHex));
+                return json;
+            }
+            switch (width)
+            {
+                case 1:
+                    json["uint8"] = new JArray(data.Select(v => (int)v));
+                    break;
+                case 2:
+                    json["int16"] = new JArray(Enumerable.Range(0, (int)count).Select(i => (int)BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(i * 2))));
+                    break;
+                case 4:
+                    json["int32"] = new JArray(Enumerable.Range(0, (int)count).Select(i => BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(i * 4))));
+                    var floats = Enumerable.Range(0, (int)count).Select(i => BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(i * 4))).ToArray();
+                    if (floats.All(f => Plausible(f)) && floats.Any(f => f != 0 && Math.Abs(BitConverter.SingleToInt32Bits(f)) > 0x00800000))
+                        json["float32"] = new JArray(floats.Select(Float));
+                    break;
+                case 8:
+                    json["int64"] = new JArray(Enumerable.Range(0, (int)count).Select(i => BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan(i * 8))));
+                    break;
+                default:
+                    if (width % 4 == 0)
+                    {
+                        // Structs: each element as its 32-bit words, read as integers and as floats.
+                        var words = (int)(width / 4);
+                        json["structInt32"] = new JArray(Enumerable.Range(0, (int)count).Select(i =>
+                            new JArray(Enumerable.Range(0, words).Select(w => BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan((int)(i * width) + w * 4))))));
+                        json["structFloat32"] = new JArray(Enumerable.Range(0, (int)count).Select(i =>
+                            new JArray(Enumerable.Range(0, words).Select(w => Float(BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan((int)(i * width) + w * 4)))))));
+                    }
+                    else
+                        json["hex"] = Convert.ToHexString(data, 0, Math.Min(data.Length, 4096));
+                    break;
+            }
+            return json;
         }
 
         private static bool IsTable(byte[] b, long position)
@@ -172,6 +295,8 @@ namespace AnimeStudio.Endfield
             if (count <= b.Length - target - 4)
             {
                 nodes++;
+                if (TypedVector(b, target, count) is { } typed)
+                    return typed;
                 var bytes = b.AsSpan((int)target + 4, (int)Math.Min(MaxHex, b.Length - target - 4));
                 return new JObject { ["vector"] = count, ["elementWidth"] = "unknown", ["headHex"] = Convert.ToHexString(bytes) };
             }

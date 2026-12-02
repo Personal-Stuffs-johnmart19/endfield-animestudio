@@ -17,6 +17,8 @@ namespace AnimeStudio.Endfield
         public string? ManagedOutputs { get; set; }
         public int? MaxChunks { get; set; }
         public bool RequireFullyDecoded { get; set; }
+        /// <summary>Convert every bundle object but keep only each chunk's export manifest (decompile-game --verify-assets).</summary>
+        public bool VerifyAssets { get; set; }
         public string? ResourcesRepository { get; set; }
         public string? ResourcesPlatform { get; set; }
         public string? ResourcesLabel { get; set; }
@@ -66,6 +68,8 @@ namespace AnimeStudio.Endfield
             Add("--online-cache", OnlineCache);
             if (RequireFullyDecoded)
                 args.Add("--require-fully-decoded");
+            if (VerifyAssets)
+                args.Add("--verify-assets");
             if (DownloadMissing)
                 args.Add("--download-missing");
             return args.ToArray();
