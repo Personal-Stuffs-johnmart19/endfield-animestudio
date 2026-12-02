@@ -1753,6 +1753,11 @@ static class Program
         }
         AssertEqual("raw", EndfieldVfsExtract.DecoderFor(23), "unknown block type 23 is extracted raw");
         AssertEqual("akpk", EndfieldVfsExtract.DecoderFor((byte)EndfieldVfsBlockType.AudioKorean), "voice blocks are AKPK");
+        // ExtendData files each have their own decoder; the resume ledger re-decodes a file kept raw once its decoder exists.
+        AssertEqual("fac-bone-trs", EndfieldVfsExtract.FileDecoder("compress-data", "Main/FacBone/FacBoneTRS.bin"), "FacBoneTRS.bin is decoded");
+        AssertEqual("path-hash-index", EndfieldVfsExtract.FileDecoder("compress-data", "Main/StringPathHash.bin"), "StringPathHash.bin is decoded");
+        AssertEqual("raw", EndfieldVfsExtract.FileDecoder("compress-data", "Main/Unknown.bin"), "unknown ExtendData files stay raw");
+        AssertEqual("bundle-manifest", EndfieldVfsExtract.FileDecoder("bundle-manifest", "Bundles/Windows/manifest.hgmmap"), "other blocks use the block decoder");
         AssertEqual("unityfs", EndfieldVfsExtract.SniffFormat("UnityFS\0"u8), "UnityFS signature");
         AssertEqual("json", EndfieldVfsExtract.SniffFormat("\uFEFF  [1]"u8), "BOM-prefixed JSON");
         AssertEqual("binary", EndfieldVfsExtract.SniffFormat(new byte[] { 0x99, 0x01 }), "opaque binary");

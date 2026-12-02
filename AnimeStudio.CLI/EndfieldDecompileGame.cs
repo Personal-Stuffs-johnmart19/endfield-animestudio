@@ -442,13 +442,14 @@ namespace AnimeStudio.CLI
                             continue;
                         }
                         var before = processed;
+                        // Buffers read by native code get an inferred structure (tables, vectors, scalars, strings; no names).
                         var summary = decoder.DecodeTree(input, Path.Combine(flatBuffersDir, block), (done, total) =>
                         {
                             if (done % 1024 == 0 || done == total)
                                 Progress("flatbuffers", done, total);
-                        });
+                        }, inferStructure: true);
                         processed++;
-                        Console.WriteLine($"[flatbuffers] {block}: {summary.Decoded} decoded, {summary.NativeSchema} native-schema buffers kept as .fb, {summary.Undecoded} not FlatBuffers");
+                        Console.WriteLine($"[flatbuffers] {block}: {summary.Decoded} decoded, {summary.NativeSchema} native-schema buffers decoded structurally (no field names), {summary.Undecoded} not FlatBuffers");
                         if (summary.Undecoded > 0)
                             Fail("flatbuffers", block, $"{summary.Undecoded} files are not FlatBuffers; see flatbuffers/{block}/decode-results.jsonl");
                     }
@@ -1239,14 +1240,15 @@ namespace AnimeStudio.CLI
             if (File.Exists(manifest))
                 il2cpp = JsonConvert.DeserializeObject(File.ReadAllText(manifest));
 
-            // FlatBuffers blocks count only the files no schema decoded: native-schema buffers and non-FlatBuffers files.
+            // FlatBuffers blocks count only files that are not FlatBuffers; buffers read by native code are decoded structurally
+            // (no field names) and listed under structureOnlyFlatBuffers.
             var undecoded = (vfs?["blocks"] as JArray)?.OfType<JObject>().Where(block =>
                 (int?)block["raw"] > 0 &&
                 (!memoryPack.ContainsKey((string?)block["blockType"] ?? "") || !state.Done.ContainsKey("memorypack")))
                 .Select(block => (block: (string?)block["blockType"], files: (int?)block["raw"],
                     flat: flatBuffers.GetValueOrDefault((string?)block["blockType"] ?? "")))
                 .Select(b => b.flat != null
-                    ? new { block = (string?)b.block, files = (int?)(b.flat.Undecoded + b.flat.NativeSchema), nativeSchemaFlatBuffers = (int?)b.flat.NativeSchema }
+                    ? new { block = (string?)b.block, files = (int?)b.flat.Undecoded, nativeSchemaFlatBuffers = (int?)b.flat.NativeSchema }
                     : b.block == "Terrain" && terrain != null
                     ? new { block = (string?)b.block, files = (int?)terrain.Undecoded, nativeSchemaFlatBuffers = (int?)null }
                     : b.block == "IFixPatchOut" && ifixUndecoded != null
@@ -1275,6 +1277,7 @@ namespace AnimeStudio.CLI
                 fullyDecoded,
                 allVfsChecksumsVerified,
                 undecodedVfsBlocks = undecoded,
+                structureOnlyFlatBuffers = flatBuffers.Where(f => f.Value.NativeSchema > 0).ToDictionary(f => f.Key, f => f.Value.NativeSchema),
                 state,
                 il2cpp,
                 blocks,

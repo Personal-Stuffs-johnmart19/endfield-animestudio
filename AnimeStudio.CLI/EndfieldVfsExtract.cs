@@ -154,6 +154,17 @@ namespace AnimeStudio.CLI
             return options;
         }
 
+        /// <summary>The decoder for one file of a block: ExtendData files each have their own format.</summary>
+        internal static string FileDecoder(string blockDecoder, string fileName) => blockDecoder == "compress-data"
+            ? Path.GetFileName(fileName).ToLowerInvariant() switch
+            {
+                "compressdata.bin" => "compress-data",
+                "stringpathhash.bin" or "initstringpathhash.bin" => "path-hash-index",
+                "facbonetrs.bin" => "fac-bone-trs",
+                _ => "raw",
+            }
+            : blockDecoder;
+
         /// <summary>Which decoder a block type uses; "raw" means byte-exact extraction only.</summary>
         internal static string DecoderFor(byte blockTypeValue)
         {
@@ -250,7 +261,9 @@ namespace AnimeStudio.CLI
                         {
                             Interlocked.Increment(ref block.Files);
                             var key = $"{entry.HashDirectory}/{file.FileName}";
-                            if (completed.TryGetValue(key, out var done) && done.Outputs.All(IsComplete))
+                            var fileDecoder = FileDecoder(block.Decoder, file.FileName);
+                            // A file kept raw before its decoder existed is decoded now; finished files are otherwise reused.
+                            if (completed.TryGetValue(key, out var done) && done.Outputs.All(IsComplete) && (done.Decoded || fileDecoder == "raw"))
                             {
                                 Interlocked.Increment(ref block.Resumed);
                                 if (done.Decoded)
@@ -278,17 +291,11 @@ namespace AnimeStudio.CLI
                                 return;
                             }
 
-                            var fileDecoder = block.Decoder == "compress-data" ? Path.GetFileName(file.FileName).ToLowerInvariant() switch
-                            {
-                                "compressdata.bin" => "compress-data",
-                                "stringpathhash.bin" or "initstringpathhash.bin" => "path-hash-index",
-                                "facbonetrs.bin" => "fac-bone-trs",
-                                _ => "raw",
-                            } : block.Decoder;
                             var result = ExtractOne(loader, chunkPath, chunk, file, fileDecoder, blockOutput, options);
                             block.Formats.AddOrUpdate(result.Format, 1, (_, n) => n + 1);
                             row["status"] = result.Status.ToString().ToLowerInvariant();
                             row["format"] = result.Format;
+                            row["decoder"] = fileDecoder;
                             row["outputs"] = new JArray(result.Outputs.Select(path => Path.GetRelativePath(output, path).Replace('\\', '/')));
                             var outputFiles = result.Outputs.Select(path => new FileInfo(path)).ToArray();
                             row["outputLengths"] = new JArray(outputFiles.Select(file => file.Length));
