@@ -230,7 +230,7 @@ Checked with Unity 2021.3.34f1 in batch mode on Bundle and InitialBundle chunks:
 - Materials resolve their shaders across chunks, and meshes have their vertices and submeshes.
 
 Known limits:
-- Components of HyperGryph's native engine classes (for example `MultiCollider`) are not stock Unity classes, so the editor drops them when it loads a prefab.
+- HyperGryph's `MultiCollider` is converted: each of its mesh, convex, box, capsule and sphere colliders becomes a child GameObject with the stock collider, at the sub-collider's position, rotation and scale. Other HyperGryph native component classes are not stock Unity classes, so the editor drops them when it loads a prefab.
 - Four engine-manager classes derive from types that HyperGryph added to `UnityEngine.CoreModule`, which the editor cannot load.
 - A few MonoBehaviours whose serialized data the type tree does not fully describe (managed reference registries) keep only the fields before that point. The CLI log lists them.
 - ScriptableObjects from the obfuscated `Rewired_Core` input plugin do not load.

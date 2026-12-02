@@ -25,6 +25,7 @@ namespace AnimeStudio.CLI.UnityProject
             public int Skipped;
             public int Unresolved;
             public int FailedFiles;
+            public int ConvertedColliders;
             public readonly List<string> Problems = new();
         }
 
@@ -43,6 +44,8 @@ namespace AnimeStudio.CLI.UnityProject
         private readonly string _projectRoot;
         private readonly string _assetsFolder;
         private readonly Dictionary<SerializedFile, Hierarchy> _hierarchies = new();
+        // Objects this writer adds to a prefab or scene (MultiCollider replacements), referenced by local fileID.
+        private readonly HashSet<long> _synthetic = new();
         public Summary Result { get; } = new();
 
         /// <param name="projectRoot">The Unity project folder (holding Assets, Packages and ProjectSettings).</param>
@@ -57,6 +60,7 @@ namespace AnimeStudio.CLI.UnityProject
         {
             public readonly Dictionary<long, long> ComponentOwner = new();
             public readonly Dictionary<long, long> RootOf = new();
+            public readonly Dictionary<long, long> TransformOf = new();
             public bool IsScene;
         }
 
@@ -103,6 +107,8 @@ namespace AnimeStudio.CLI.UnityProject
                 }
                 hierarchy.RootOf[gameObject] = root;
             }
+            foreach (var (gameObject, transform) in transformOf)
+                hierarchy.TransformOf[gameObject] = transform;
             _hierarchies[file] = hierarchy;
             return hierarchy;
         }
@@ -140,6 +146,8 @@ namespace AnimeStudio.CLI.UnityProject
             var pathId = pptr.Children[1].AsInt64();
             if (pathId == 0)
                 return UnityReference.None;
+            if (fileId == 0 && _synthetic.Contains(pathId))
+                return new UnityReference(pathId);
             if (fileId > 0 && fileId <= from.m_Externals.Count)
             {
                 var external = from.m_Externals[fileId - 1].fileName ?? "";
@@ -243,20 +251,72 @@ namespace AnimeStudio.CLI.UnityProject
             text.NewLine = "\n";
             text.Write(UnityYamlWriter.Header);
             var writer = new UnityYamlWriter(text, pptr => Resolve(pptr, file, key));
+            var trees = objects.Select(obj => (Object: obj, Tree: ReadTree(obj))).Where(t => t.Tree != null).ToList();
+            var replaced = ConvertMultiColliders(trees!, file, key, out var replacementYaml);
             var written = 0;
-            foreach (var obj in objects)
+            foreach (var (obj, tree) in trees)
             {
-                var tree = ReadTree(obj);
-                if (tree == null)
+                if (replaced.Contains(obj.m_PathID))
                     continue;
-                writer.WriteDocument((int)obj.type, obj.m_PathID, tree);
+                writer.WriteDocument((int)obj.type, obj.m_PathID, tree!);
                 written++;
                 Result.Objects++;
             }
             if (written == 0)
                 return false;
+            text.Write(replacementYaml);
             WriteText(path, text.ToString());
             return true;
+        }
+
+        /// <summary>
+        /// Replaces each MultiCollider of a prefab or scene with child GameObjects carrying stock colliders: drops it from its
+        /// owner's component list and adds the children to the owner's Transform. Returns the replaced path IDs.
+        /// </summary>
+        private HashSet<long> ConvertMultiColliders(List<(AnimeStudio.Object Object, TypeTreeValue Tree)> trees, SerializedFile file, string key, out string yaml)
+        {
+            var replaced = new HashSet<long>();
+            var output = new StringBuilder();
+            var byId = trees.ToDictionary(t => t.Object.m_PathID, t => t.Tree);
+            var hierarchy = HierarchyOf(file);
+            var newChildren = new Dictionary<long, List<long>>();
+            foreach (var (obj, tree) in trees)
+            {
+                if ((int)obj.type != UnityMultiCollider.ClassId || tree["m_GameObject"] is not { IsPPtr: true } ownerRef)
+                    continue;
+                var owner = ownerRef.Children[1].AsInt64();
+                if (!hierarchy.TransformOf.TryGetValue(owner, out var ownerTransform) || !byId.ContainsKey(ownerTransform) || !byId.TryGetValue(owner, out var ownerTree))
+                    continue;
+                var layer = ownerTree["m_Layer"]?.AsInt64() ?? 0;
+                var replacement = UnityMultiCollider.Convert(tree, obj.m_PathID, owner, ownerTransform, layer, pptr => Resolve(pptr, file, key));
+                foreach (var note in replacement.Skipped.Take(Math.Max(0, 200 - Result.Problems.Count)))
+                    Result.Problems.Add($"{file.fileName} MultiCollider {obj.m_PathID}: {note} not converted");
+                replaced.Add(obj.m_PathID);
+                output.Append(replacement.Yaml);
+                Result.ConvertedColliders += replacement.Colliders;
+                if (!newChildren.TryGetValue(ownerTransform, out var list))
+                    newChildren[ownerTransform] = list = new List<long>();
+                list.AddRange(replacement.ChildTransforms);
+                // The owner no longer lists the MultiCollider.
+                if (ownerTree["m_Component"] is { Kind: TypeTreeValueKind.Array } components)
+                    components.Children.RemoveAll(pair => pair["component"] is { IsPPtr: true } c && c.Children[1].AsInt64() == obj.m_PathID);
+            }
+            foreach (var (transform, children) in newChildren)
+            {
+                if (byId[transform]["m_Children"] is not { Kind: TypeTreeValueKind.Array } list)
+                    continue;
+                foreach (var child in children)
+                {
+                    _synthetic.Add(child);
+                    list.Children.Add(new TypeTreeValue("data", "PPtr<Transform>", 1, TypeTreeValueKind.Class, null, new List<TypeTreeValue>
+                    {
+                        new("m_FileID", "int", 1, TypeTreeValueKind.Scalar, 0, null),
+                        new("m_PathID", "SInt64", 1, TypeTreeValueKind.Scalar, child, null),
+                    }));
+                }
+            }
+            yaml = output.ToString();
+            return replaced;
         }
 
         private TypeTreeValue? ReadTree(AnimeStudio.Object obj)

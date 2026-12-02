@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using AnimeStudio;
 using AnimeStudio.CLI.UnityProject;
@@ -14,6 +15,7 @@ internal static class UnityProjectTests
         TestYaml();
         TestShaderStub();
         TestSkeletonFilters();
+        TestMultiCollider();
         Console.WriteLine("Unity project fixtures passed");
     }
 
@@ -83,6 +85,28 @@ internal static class UnityProjectTests
             throw new InvalidDataException("Properties block not matched across braces in strings");
     }
 
+    private static TypeTreeValue Vec(string name, params (string Axis, float Value)[] parts) =>
+        Class(name, "Vector3f", 1, parts.Select(p => Scalar(p.Axis, "float", p.Value)).ToArray());
+
+    private static void TestMultiCollider()
+    {
+        var mesh = Class("mesh", "PPtr<Mesh>", 1, Scalar("m_FileID", "int", 1), Scalar("m_PathID", "SInt64", 42L));
+        var meshEntry = Class("data", "MeshColliderData", 1, mesh, Vec("position", ("x", 1f), ("y", 2f), ("z", 3f)),
+            Class("rotation", "Quaternionf", 1, Scalar("x", "float", 0f), Scalar("y", "float", 0f), Scalar("z", "float", 0f), Scalar("w", "float", 1f)),
+            Vec("scale", ("x", 2f), ("y", 2f), ("z", 2f)), Scalar("isTrigger", "bool", false));
+        var sphereEntry = Class("data", "SphereColliderData", 1, Scalar("radius", "float", 0.5f), Vec("center", ("x", 0f), ("y", 1f), ("z", 0f)));
+        var boxEntry = Class("data", "BoxColliderData", 1, Scalar("unknownShape", "int", 3));
+        var collider = Class("Base", "MultiCollider", 2,
+            Scalar("m_IsTrigger", "bool", false), Scalar("m_Enabled", "UInt8", (byte)1),
+            Seq("m_MeshColliders", meshEntry), Seq("m_BoxColliders", boxEntry), Seq("m_SphereColliders", sphereEntry));
+        var result = UnityMultiCollider.Convert(collider, 77, 100, 200, 6, p => p.Children[1].AsInt64() == 42 ? new UnityReference(4300000, "meshguid", 2) : UnityReference.None);
+        Equal(2, result.Colliders, "mesh and sphere converted");
+        Equal(1, result.Skipped.Count, "the unrecognised box entry is reported");
+        Equal(true, result.Yaml.Contains("m_Mesh: {fileID: 4300000, guid: meshguid, type: 2}") && result.Yaml.Contains("SphereCollider:") &&
+            result.Yaml.Contains("m_Radius: 0.5") && result.Yaml.Contains("m_Father: {fileID: 200}") && result.Yaml.Contains("m_LocalPosition: {x: 1, y: 2, z: 3}") &&
+            result.Yaml.Contains("m_Layer: 6"), "collider documents");
+        Equal(UnityMultiCollider.Id(77, 1, 1), UnityMultiCollider.Id(77, 1, 1), "stable fileIDs");
+    }
     private static void TestSkeletonFilters()
     {
         Equal(true, UnityProjectSkeleton.IsEditorProvided("UnityEngine.CoreModule.dll"), "engine module");

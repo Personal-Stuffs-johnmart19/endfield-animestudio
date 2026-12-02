@@ -651,7 +651,7 @@ namespace AnimeStudio.CLI
             {
                 var summary = unityProject.Result;
                 Logger.Info($"[UnityProject] {summary.Files} asset files, {summary.Prefabs} prefabs, {summary.Scenes} scenes, {summary.Objects} objects; " +
-                    $"{summary.Partial} written up to an unreadable field, {summary.Skipped} skipped, {summary.Unresolved} unresolved references");
+                    $"{summary.Partial} written up to an unreadable field, {summary.Skipped} skipped, {summary.Unresolved} unresolved references; {summary.ConvertedColliders} MultiCollider shapes converted to stock colliders");
                 foreach (var problem in summary.Problems)
                     Logger.Warning("[UnityProject] " + problem);
                 if (summary.FailedFiles > 0)
