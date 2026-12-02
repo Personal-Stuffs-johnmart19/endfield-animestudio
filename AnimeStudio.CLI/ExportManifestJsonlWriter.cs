@@ -150,6 +150,8 @@ namespace AnimeStudio.CLI
                     outputCount,
                     excludedCount,
                     exactOnly = ExactOnlyGate.Enabled,
+                    // Set when --memory_cap_mb stopped the export early: the asset index a new process continues from.
+                    resumeAt = Studio.ResumeAt >= 0 ? (int?)Studio.ResumeAt : null,
                 }, Formatting.None));
                 writer.Flush();
                 writer.Dispose();

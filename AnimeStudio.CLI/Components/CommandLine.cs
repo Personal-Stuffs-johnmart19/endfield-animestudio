@@ -28,6 +28,10 @@ namespace AnimeStudio.CLI
             rootCommand.Options.Add(optionsBinder.Silent);
             rootCommand.Options.Add(optionsBinder.StrictExport);
             rootCommand.Options.Add(optionsBinder.LoadDependenciesOnDemand);
+            rootCommand.Options.Add(optionsBinder.ExportSlice);
+            rootCommand.Options.Add(optionsBinder.ExportFrom);
+            rootCommand.Options.Add(optionsBinder.MemoryCapMb);
+            rootCommand.Options.Add(optionsBinder.BlockOffsets);
             rootCommand.Options.Add(optionsBinder.LoggerFlags);
             rootCommand.Options.Add(optionsBinder.TypeFilter);
             rootCommand.Options.Add(optionsBinder.NameFilter);
@@ -84,6 +88,10 @@ namespace AnimeStudio.CLI
         public bool Silent { get; set; }
         public bool StrictExport { get; set; }
         public bool LoadDependenciesOnDemand { get; set; }
+        public (int Index, int Count) ExportSlice { get; set; } = (0, 1);
+        public int ExportFrom { get; set; }
+        public int MemoryCapMb { get; set; }
+        public FileInfo BlockOffsets { get; set; }
         public LoggerEvent[] LoggerFlags { get; set; }
         public string[] TypeFilter { get; set; }
         public Regex[] NameFilter { get; set; }
@@ -130,6 +138,10 @@ namespace AnimeStudio.CLI
         public readonly Option<bool> Silent;
         public readonly Option<bool> StrictExport;
         public readonly Option<bool> LoadDependenciesOnDemand;
+        public readonly Option<string> ExportSlice;
+        public readonly Option<int> ExportFrom;
+        public readonly Option<int> MemoryCapMb;
+        public readonly Option<FileInfo> BlockOffsets;
         public readonly Option<LoggerEvent[]> LoggerFlags;
         public readonly Option<string[]> TypeFilter;
         public readonly Option<Regex[]> NameFilter;
@@ -179,6 +191,37 @@ namespace AnimeStudio.CLI
             LoadDependenciesOnDemand = new Option<bool>("--load_dependencies_on_demand")
             {
                 Description = "With --map_op Load: load each dependency bundle when an asset first references it, instead of the whole dependency closure up front (much less memory)."
+            };
+            ExportSlice = new Option<string>("--export_slice")
+            {
+                Description = "Export only the i-th of n contiguous ranges (\"i/n\", 0-based) of the selected assets, so n processes can convert one input side by side."
+            };
+            ExportSlice.Validators.Add(result =>
+            {
+                if (!TryParseSlice(result.GetValueOrDefault<string>(), out _))
+                    result.AddError("--export_slice must be \"i/n\" with 0 <= i < n.");
+            });
+            ExportFrom = new Option<int>("--export_from")
+            {
+                Description = "Start at this index of the selected assets (continuing a range that --memory_cap_mb stopped)."
+            };
+            ExportFrom.Validators.Add(result =>
+            {
+                if (result.GetValueOrDefault<int>() < 0)
+                    result.AddError("--export_from must not be negative.");
+            });
+            MemoryCapMb = new Option<int>("--memory_cap_mb")
+            {
+                Description = "Stop exporting once the process holds more than this many MB; the export manifest summary records where to continue (resumeAt)."
+            };
+            MemoryCapMb.Validators.Add(result =>
+            {
+                if (result.GetValueOrDefault<int>() < 0)
+                    result.AddError("--memory_cap_mb must not be negative.");
+            });
+            BlockOffsets = new Option<FileInfo>("--block_offsets")
+            {
+                Description = "A text file with every bundle offset of the input block file, one per line, so --export_slice loads only its share of the bundles."
             };
             StrictExport = new Option<bool>("--strict_export")
             {
@@ -521,12 +564,29 @@ namespace AnimeStudio.CLI
             }
         }
 
+        /// <summary>Parses "i/n" (0 &lt;= i &lt; n); an absent value is the whole list (0/1).</summary>
+        internal static bool TryParseSlice(string value, out (int Index, int Count) slice)
+        {
+            slice = (0, 1);
+            if (value == null)
+                return true;
+            var parts = value.Split('/');
+            if (parts.Length != 2 || !int.TryParse(parts[0], out var index) || !int.TryParse(parts[1], out var count) || count < 1 || index < 0 || index >= count)
+                return false;
+            slice = (index, count);
+            return true;
+        }
+
         public Options GetOptions(ParseResult parseResult) =>
         new()
         {
             Silent = parseResult.GetValue(Silent),
             StrictExport = parseResult.GetValue(StrictExport),
             LoadDependenciesOnDemand = parseResult.GetValue(LoadDependenciesOnDemand),
+            ExportSlice = TryParseSlice(parseResult.GetValue(ExportSlice), out var slice) ? slice : (0, 1),
+            ExportFrom = parseResult.GetValue(ExportFrom),
+            MemoryCapMb = parseResult.GetValue(MemoryCapMb),
+            BlockOffsets = parseResult.GetValue(BlockOffsets),
             LoggerFlags = parseResult.GetValue(LoggerFlags),
             TypeFilter = parseResult.GetValue(TypeFilter),
             NameFilter = parseResult.GetValue(NameFilter),

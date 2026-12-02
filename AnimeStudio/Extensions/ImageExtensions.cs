@@ -16,6 +16,8 @@ namespace AnimeStudio
             return bitmap;
         }
 
+        private static readonly SKPngEncoderOptions PngOptions = new(SKPngEncoderFilterFlags.AllFilters, 3);
+
         public static void WriteToStream(this SKBitmap image, Stream stream, ImageFormat imageFormat)
         {
             switch (imageFormat)
@@ -24,7 +26,11 @@ namespace AnimeStudio
                     image.EncodeToStream(stream, SKEncodedImageFormat.Jpeg, 90);
                     break;
                 case ImageFormat.Png:
-                    image.EncodeToStream(stream, SKEncodedImageFormat.Png, 100);
+                    // Lossless either way; Skia's default (zlib level 6) made PNG compression most of a chunk's
+                    // conversion time, level 3 encodes several times faster for slightly larger files.
+                    using (var pixmap = image.PeekPixels())
+                    using (var data = pixmap.Encode(PngOptions))
+                        data.SaveTo(stream);
                     break;
                 case ImageFormat.Bmp:
                     image.WriteBmpToStream(stream);

@@ -1,7 +1,9 @@
 ﻿#nullable enable
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -66,8 +68,8 @@ namespace AnimeStudio.CLI
                   --il2cpp-outputs <LIST>  Add C# and/or ISIL to the managed dump (cs,isil or all).
                   --metadata <FILE>    Metadata from the same game build, if supplied separately.
                   --max-chunks <N>     Export at most N more bundle chunks in this run (for sampling).
-                  --jobs <N>           Bundle chunks converted at the same time (default: hardware threads minus
-                                       two, at most one per 3 GB of available memory).
+                  --jobs <N>           Converters run at the same time (default: from this machine's hardware threads
+                                       and free memory; each converter is capped to its share of memory).
                   --verify-assets      Convert every bundle object as the assets step does, but keep only each
                                        chunk's export manifest (per-asset results); the converted files are deleted.
                   --verify-md5         Explicitly request the default MD5 verification.
@@ -260,10 +262,9 @@ namespace AnimeStudio.CLI
                 steps.Remove("flatbuffers");
                 Console.WriteLine("Resource-only input. The managed dump and binary JSON decoding require the matching game package.");
             }
-            // Each bundle chunk converts in its own single-threaded process (about 2 GB): one per hardware thread, leaving two for the
-            // system, bounded by memory.
-            var availableGb = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024L * 1024 * 1024);
-            var jobs = jobsOption ?? (int)Math.Max(1, Math.Min(Math.Max(1, Environment.ProcessorCount - 2), availableGb / 3));
+            // Bundle chunks convert in single-threaded processes: as many as this machine's threads and free memory allow, each
+            // capped to its share of memory (see PlanConverters).
+            var (jobs, converterCap) = PlanConverters(AvailablePhysicalMemory(), TotalPhysicalMemory(), Environment.ProcessorCount, jobsOption);
             var identity = InputIdentity(game, roots, catalog, inputs, looseFiles, verify);
             Directory.CreateDirectory(output);
             var stateDir = Path.Combine(output, "_decompile");
@@ -659,56 +660,64 @@ namespace AnimeStudio.CLI
                             continue;
                         work.Add((entry, chunk, chunkPath));
                     }
-                    var parallel = Math.Max(1, Math.Min(jobs, work.Count));
-                    Console.WriteLine($"[assets] {reused} chunks reused, {work.Count} to convert with {parallel} parallel converters.");
+                    // A chunk is converted by several processes, each exporting one contiguous range of its assets
+                    // (--export_slice). A process that reaches its memory cap stops after the current asset and the rest of its
+                    // range is queued again for a fresh process (--export_from), so no converter grows past its share of memory.
+                    var queue = new LinkedList<(int Chunk, int Slice, int Slices, int From)>();
+                    var outstanding = new int[work.Count];
+                    foreach (var w in Enumerable.Range(0, work.Count).OrderByDescending(w => work[w].Chunk.Length).ThenBy(w => w))
+                    {
+                        var slices = SlicesFor(work[w].Chunk.Length, jobs, (jobs + work.Count - 1) / work.Count);
+                        outstanding[w] = slices;
+                        for (var s = 0; s < slices; s++)
+                            queue.AddLast((w, s, slices, 0));
+                    }
+                    var chunkFailed = new bool[work.Count];
+                    var parallel = Math.Max(1, Math.Min(jobs, queue.Count));
+                    var capMb = (int)(converterCap / (1024 * 1024));
+                    Console.WriteLine($"[assets] {reused} chunks reused, {work.Count} to convert as {queue.Count} ranges with {parallel} parallel converters of up to {converterCap / (double)GiB:F1} GB each.");
                     var attempts = 0;
                     var running = 0;
-                    ulong claimed = 0;
-                    // What converters may claim together: the memory free when the step starts, less 10 GB for the system.
-                    var startAvailable = AvailablePhysicalMemory();
-                    var budget = startAvailable > 20 * GiB ? startAvailable - 10 * GiB : startAvailable / 2;
-                    Console.WriteLine($"[assets] memory budget {budget / GiB} GB of {startAvailable / GiB} GB free; each converter claims about 6x its chunk (at least 3 GB).");
+                    var restarts = 0;
                     Progress("assets", reused, chunks.Count);
-                    // Each chunk converts in its own process (a few GB each), so independent chunks run side by side;
-                    // the largest go first so the run does not end on one long chunk.
-                    Parallel.ForEach(work.OrderByDescending(w => w.Chunk.Length), new ParallelOptions { MaxDegreeOfParallelism = parallel }, item =>
+                    foreach (var (entry, chunk, _) in work)
                     {
-                        var (entry, chunk, chunkPath) = item;
+                        var stem = Path.GetFileNameWithoutExtension(chunk.FileName);
+                        DeleteChunkStaging(stateDir, Path.Combine(stateDir, "chunk-staging-" + stem));
+                    }
+
+                    void Convert((int Chunk, int Slice, int Slices, int From) unit)
+                    {
+                        var (entry, chunk, chunkPath) = work[unit.Chunk];
                         var key = entry.HashDirectory + "/" + chunk.FileName;
                         var target = ChunkTarget(assetsDir, entry, chunk);
                         var stem = Path.GetFileNameWithoutExtension(chunk.FileName);
                         var staging = Path.Combine(stateDir, "chunk-staging-" + stem);
                         var retired = Path.Combine(stateDir, "chunk-retired-" + stem);
+                        var rangeDir = Path.Combine(staging, ".slices", $"{unit.Slice:D3}-{unit.From:D7}");
                         int number;
                         lock (sync)
                             number = ++attempts;
-                        // A converter grows to about 6x its compressed chunk (up to ~11 GB on the largest): each running converter
-                        // claims that estimate, and a new one starts only while the claims fit in the memory free at the start and some
-                        // memory is actually free (or when none is running), so parallel converters never push the system into paging.
-                        var claim = ConverterMemoryEstimate(chunk.Length);
-                        while (true)
-                        {
-                            lock (sync)
-                            {
-                                if (running == 0 || (claimed + claim <= budget && AvailablePhysicalMemory() >= ConverterMemoryFloor))
-                                {
-                                    running++;
-                                    claimed += claim;
-                                    break;
-                                }
-                            }
-                            Thread.Sleep(2000);
-                        }
+                        var finished = false;
+                        int? resumeAt = null;
                         try
                         {
-                            if (new FileInfo(chunkPath).Length != chunk.Length)
+                            lock (sync)
+                                if (chunkFailed[unit.Chunk])
+                                    return;
+                            if (unit.Slice == 0 && unit.From == 0 && new FileInfo(chunkPath).Length != chunk.Length)
                                 throw new InvalidDataException($"Chunk length differs from metadata: {chunkPath}");
-                            if (verify)
+                            if (unit.Slice == 0 && unit.From == 0 && verify)
                                 loader.VerifyChunkContentMd5AtPath(chunkPath, chunk);
-                            DeleteChunkStaging(stateDir, staging);
-                            Directory.CreateDirectory(staging);
-                            var manifest = Path.Combine(staging, "_export-manifest.jsonl");
-                            var childArgs = new List<string> { chunkPath, staging, "--game", "ArknightsEndfield", "--export_type", "Convert", "--strict_export", "--silent", "--export_manifest_jsonl", manifest, "--load_dependencies_on_demand" };
+                            Directory.CreateDirectory(rangeDir);
+                            var manifest = Path.Combine(rangeDir, "_export-manifest.jsonl");
+                            // Every bundle offset of the chunk (from its VFS metadata), so each converter loads only its range.
+                            var offsetsFile = Path.Combine(staging, ".bundle-offsets.txt");
+                            lock (sync)
+                                if (!File.Exists(offsetsFile))
+                                    File.WriteAllLines(offsetsFile, chunk.Files.Select(f => f.Offset).Distinct().OrderBy(o => o).Select(o => o.ToString(CultureInfo.InvariantCulture)));
+                            var childArgs = new List<string> { chunkPath, rangeDir, "--game", "ArknightsEndfield", "--export_type", "Convert", "--strict_export", "--silent", "--export_manifest_jsonl", manifest, "--load_dependencies_on_demand",
+                                "--export_slice", $"{unit.Slice}/{unit.Slices}", "--export_from", unit.From.ToString(CultureInfo.InvariantCulture), "--memory_cap_mb", capMb.ToString(CultureInfo.InvariantCulture), "--block_offsets", offsetsFile };
                             var dummyDlls = Path.Combine(il2cppDir, "DummyDll");
                             if (state.Done.ContainsKey("il2cpp") && Directory.Exists(dummyDlls))
                                 childArgs.AddRange(new[] { "--dummy_dlls", dummyDlls });
@@ -727,25 +736,33 @@ namespace AnimeStudio.CLI
                                     childArgs.AddRange(maps.Skip(1));
                                 }
                             }
-                            var child = RunChild(childArgs, $"[assets] {entry.CanonicalInfo!.BlockType} {chunk.FileName} ({number}/{work.Count})");
+                            var rangeLabel = unit.Slices > 1 || unit.From > 0 ? $" range {unit.Slice + 1}/{unit.Slices}{(unit.From > 0 ? $" from {unit.From}" : "")}" : "";
+                            var child = RunChild(childArgs, $"[assets] {entry.CanonicalInfo!.BlockType} {chunk.FileName}{rangeLabel} (#{number})");
                             var exportIssue = child.Complete ? ReadBundleExportIssue(manifest) : child.Diagnostic;
                             if (exportIssue != null)
-                            {
-                                lock (sync)
-                                {
-                                    Fail("assets", key, $"Bundle export did not complete. {exportIssue}");
-                                    Save();
-                                }
-                                return;
-                            }
+                                throw new InvalidDataException($"Bundle export did not complete. {exportIssue}");
+                            resumeAt = ReadResumeAt(manifest);
                             if (verifyAssets)
+                                DeleteExceptManifest(rangeDir, manifest);
+                            lock (sync)
                             {
-                                foreach (var file in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories).Where(f => !string.Equals(f, manifest, StringComparison.OrdinalIgnoreCase)).ToList())
-                                    File.Delete(file);
-                                foreach (var directory in Directory.EnumerateDirectories(staging).ToList())
-                                    Directory.Delete(directory, recursive: true);
-                                File.WriteAllText(Path.Combine(staging, VerifyOnlyMarker), "Every object was converted; only the export manifest is kept.");
+                                if (resumeAt is { } next)
+                                {
+                                    // The rest of this range goes first, so chunks in progress finish before new ones start.
+                                    outstanding[unit.Chunk]++;
+                                    restarts++;
+                                    queue.AddFirst((unit.Chunk, unit.Slice, unit.Slices, next));
+                                    Monitor.PulseAll(sync);
+                                }
+                                finished = --outstanding[unit.Chunk] == 0 && !chunkFailed[unit.Chunk];
                             }
+                            if (!finished)
+                                return;
+                            // The last range of the chunk to finish merges the ranges into one chunk output.
+                            File.Delete(Path.Combine(staging, ".bundle-offsets.txt"));
+                            MergeSlices(staging);
+                            if (verifyAssets)
+                                File.WriteAllText(Path.Combine(staging, VerifyOnlyMarker), "Every object was converted; only the export manifest is kept.");
                             var files = Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories)
                                 .Select(f => new ChunkOutput(Path.GetRelativePath(staging, f), new FileInfo(f).Length)).ToArray();
                             File.WriteAllText(Path.Combine(staging, ".done"), JsonConvert.SerializeObject(files));
@@ -757,6 +774,7 @@ namespace AnimeStudio.CLI
                                 Directory.Move(target, retired);
                             }
                             Directory.Move(staging, target);
+                            DeleteChunkStaging(stateDir, retired);
                             lock (sync)
                             {
                                 state.Failures.RemoveAll(f => f.Step == "assets" && f.Item == key);
@@ -768,23 +786,73 @@ namespace AnimeStudio.CLI
                         {
                             lock (sync)
                             {
-                                Fail("assets", key, e.Message);
-                                Save();
+                                // One failed range fails the chunk; its queued ranges are skipped and the chunk is converted again on resume.
+                                if (!chunkFailed[unit.Chunk])
+                                {
+                                    chunkFailed[unit.Chunk] = true;
+                                    Fail("assets", key, e.Message);
+                                    Save();
+                                }
                             }
                         }
                         finally
                         {
+                            bool cleanUp;
                             lock (sync)
                             {
-                                running--;
-                                claimed -= claim;
-                            }
-                            DeleteChunkStaging(stateDir, staging);
-                            DeleteChunkStaging(stateDir, retired);
-                            lock (sync)
+                                cleanUp = chunkFailed[unit.Chunk] && queue.All(q => q.Chunk != unit.Chunk) && RunningFor(unit.Chunk) == 1;
                                 Progress("assets", done, chunks.Count);
+                            }
+                            if (cleanUp)
+                                DeleteChunkStaging(stateDir, staging);
                         }
-                    });
+                    }
+
+                    // Which chunk each worker is converting, so a failed chunk's staging is removed by the last worker on it.
+                    var current = new int[parallel];
+                    Array.Fill(current, -1);
+                    int RunningFor(int chunk) => current.Count(c => c == chunk);
+
+                    var workers = Enumerable.Range(0, parallel).Select(worker => new Thread(() =>
+                    {
+                        while (true)
+                        {
+                            (int Chunk, int Slice, int Slices, int From) unit;
+                            lock (sync)
+                            {
+                                while (true)
+                                {
+                                    // Start another converter only while some memory is really free (or none is running).
+                                    if (queue.Count > 0 && (running == 0 || AvailablePhysicalMemory() >= ConverterMemoryFloor))
+                                        break;
+                                    if (queue.Count == 0 && running == 0)
+                                        return;
+                                    Monitor.Wait(sync, 1000);
+                                }
+                                unit = queue.First!.Value;
+                                queue.RemoveFirst();
+                                running++;
+                                current[worker] = unit.Chunk;
+                            }
+                            try
+                            {
+                                Convert(unit);
+                            }
+                            finally
+                            {
+                                lock (sync)
+                                {
+                                    running--;
+                                    current[worker] = -1;
+                                    Monitor.PulseAll(sync);
+                                }
+                            }
+                        }
+                    }) { IsBackground = true, Name = $"assets converter {worker}" }).ToList();
+                    workers.ForEach(t => t.Start());
+                    workers.ForEach(t => t.Join());
+                    if (restarts > 0)
+                        Console.WriteLine($"[assets] {restarts} ranges continued in a fresh process after reaching the memory cap.");
                     if (done < chunks.Count)
                     {
                         Console.WriteLine($"[assets] {done} of {chunks.Count} chunks exported; re-run to resume.");
@@ -1056,11 +1124,107 @@ namespace AnimeStudio.CLI
         private const ulong GiB = 1024UL * 1024 * 1024;
 
         /// <summary>Physical memory that must be free before another converter starts.</summary>
-        private const ulong ConverterMemoryFloor = 4 * GiB;
+        private const ulong ConverterMemoryFloor = 2 * GiB;
 
-        /// <summary>The memory a chunk converter is expected to reach: about 6x the compressed chunk, at least 3 GB.</summary>
-        internal static ulong ConverterMemoryEstimate(long chunkLength) => Math.Max(3 * GiB, (ulong)Math.Max(0, chunkLength) * 6);
+        /// <summary>
+        /// How many converters run at once and how much memory each may hold, from this machine: the system keeps an eighth of
+        /// RAM (at least 2 GB), each converter gets 3-8 GB of the rest, and there is at most one per hardware thread. A 16 GB PC
+        /// runs 2 converters of about 3.5 GB; a 128 GB, 16-thread PC runs 16 of about 5 GB.
+        /// </summary>
+        internal static (int Jobs, ulong Cap) PlanConverters(ulong available, ulong total, int threads, int? jobsOption)
+        {
+            var reserve = Math.Max(2 * GiB, total / 8);
+            var usable = available > reserve + 3 * GiB ? available - reserve : 3 * GiB;
+            var jobs = jobsOption ?? (int)Math.Clamp((long)(usable / (3 * GiB)), 1, Math.Max(1, threads));
+            var cap = Math.Clamp(usable / (ulong)Math.Max(1, jobs), 3 * GiB, 8 * GiB);
+            return (jobs, cap);
+        }
 
+        /// <summary>About this much compressed chunk per converter range: a 1 GB chunk is split 8 ways.</summary>
+        private const long SliceTargetBytes = 128L * 1024 * 1024;
+
+        /// <summary>
+        /// How many ranges one chunk is split into: one per ~128 MB, and at least <paramref name="minimum"/> (so a few chunks
+        /// still keep every converter busy), at most the job count (16 at most).
+        /// </summary>
+        internal static int SlicesFor(long chunkLength, int jobs, int minimum = 1)
+        {
+            var wanted = (int)Math.Min(int.MaxValue, (Math.Max(0, chunkLength) + SliceTargetBytes - 1) / SliceTargetBytes);
+            return Math.Clamp(Math.Max(wanted, minimum), 1, Math.Max(1, Math.Min(16, jobs)));
+        }
+
+        /// <summary>The asset index a capped converter left for the next process, from its manifest summary.</summary>
+        internal static int? ReadResumeAt(string manifest)
+        {
+            var summary = JObject.Parse(File.ReadLines(manifest).Last());
+            return summary["resumeAt"] is { Type: JTokenType.Integer } next ? (int)next : null;
+        }
+
+        private static void DeleteExceptManifest(string directory, string manifest)
+        {
+            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).Where(f => !string.Equals(f, manifest, StringComparison.OrdinalIgnoreCase)).ToList())
+                File.Delete(file);
+            foreach (var sub in Directory.EnumerateDirectories(directory).ToList())
+                Directory.Delete(sub, recursive: true);
+        }
+
+        /// <summary>
+        /// Moves the outputs of each converted range (staging/.slices/*) into the chunk staging folder and joins their manifests
+        /// into one with a combined summary. A file two ranges both wrote (a texture shared by two models) is kept once.
+        /// </summary>
+        internal static void MergeSlices(string staging)
+        {
+            var root = Path.Combine(staging, ".slices");
+            var rows = new List<string>();
+            long outputs = 0, excluded = 0;
+            JObject? first = null;
+            var ranges = Directory.GetDirectories(root).OrderBy(d => Path.GetFileName(d), StringComparer.Ordinal).ToList();
+            foreach (var rangeDir in ranges)
+            {
+                var manifest = Path.Combine(rangeDir, "_export-manifest.jsonl");
+                var lines = File.ReadAllLines(manifest);
+                var summary = JObject.Parse(lines[^1]);
+                if ((string?)summary["kind"] != "summary" || (bool?)summary["complete"] != true)
+                    throw new InvalidDataException($"Range {Path.GetFileName(rangeDir)} of {staging} has no completion summary.");
+                first ??= summary;
+                outputs += (long?)summary["outputCount"] ?? 0;
+                excluded += (long?)summary["excludedCount"] ?? 0;
+                rows.AddRange(lines.Take(lines.Length - 1));
+                File.Delete(manifest);
+                foreach (var file in Directory.EnumerateFiles(rangeDir, "*", SearchOption.AllDirectories).ToList())
+                {
+                    var destination = Path.Combine(staging, Path.GetRelativePath(rangeDir, file));
+                    if (File.Exists(destination))
+                    {
+                        File.Delete(file);
+                        continue;
+                    }
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                    File.Move(file, destination);
+                }
+            }
+            if (first == null)
+                throw new InvalidDataException($"No converted ranges in {staging}.");
+            first["outputRoot"] = Path.GetFullPath(staging);
+            first["outputCount"] = outputs;
+            first["excludedCount"] = excluded;
+            first["ranges"] = ranges.Count;
+            first.Remove("resumeAt");
+            rows.Add(first.ToString(Formatting.None));
+            File.WriteAllLines(Path.Combine(staging, "_export-manifest.jsonl"), rows, new UTF8Encoding(false));
+            Directory.Delete(root, recursive: true);
+        }
+
+        private static ulong TotalPhysicalMemory()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                var status = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+                if (GlobalMemoryStatusEx(ref status))
+                    return status.TotalPhys;
+            }
+            return (ulong)Math.Max(0, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes);
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct MemoryStatusEx
@@ -1348,6 +1512,15 @@ namespace AnimeStudio.CLI
             foreach (var a in args)
                 info.ArgumentList.Add(a);
             using var process = Process.Start(info) ?? throw new InvalidOperationException($"Could not start {exe}.");
+            try
+            {
+                // Converters use every core; below-normal priority keeps the desktop responsive meanwhile.
+                process.PriorityClass = ProcessPriorityClass.BelowNormal;
+            }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                // The child already exited; its result is read below.
+            }
             string? issue = null;
             process.OutputDataReceived += (_, e) =>
             {

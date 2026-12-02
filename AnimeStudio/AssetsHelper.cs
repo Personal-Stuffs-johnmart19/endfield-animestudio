@@ -167,6 +167,19 @@ namespace AnimeStudio
             return CABsByPath;
         }
 
+        /// <summary>The bundle offsets the loaded CAB maps list in one file.</summary>
+        public static HashSet<long> MappedOffsets(string path)
+        {
+            var offsets = new HashSet<long>();
+            if (string.IsNullOrEmpty(BaseFolder))
+                return offsets;
+            var relativePath = Path.GetRelativePath(BaseFolder, path);
+            foreach (var entry in CABMap.Values)
+                if (string.Equals(entry.Path, relativePath, StringComparison.OrdinalIgnoreCase))
+                    offsets.Add(entry.Offset);
+            return offsets;
+        }
+
         public static bool FindCAB(string path, out HashSet<string> cabs)
         {
             var relativePath = Path.GetRelativePath(BaseFolder, path);

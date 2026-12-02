@@ -274,6 +274,15 @@ $maps = Join-Path $work 'maps'
     --fallback_cab_map (Join-Path $maps 'endfield-init.bin') (Join-Path $maps 'endfield-persistent.bin') --cab_map_dir $maps
 ```
 
+Conversion is single-threaded within one process, because objects of a file share one reader. `decompile-game` therefore runs several converter processes at once, sized from the machine:
+
+- **How many, and how big.** The system keeps an eighth of RAM (at least 2 GB). Each converter gets 3–8 GB of the rest, and there is at most one per hardware thread. A 16 GB PC runs 2 converters of about 3.5 GB; a 128 GB, 16-thread PC runs 16 of about 5 GB. `--jobs` overrides the count. Converters run at below-normal priority.
+- **Splitting a chunk.** An Endfield chunk holds about 100,000 bundles. Loading all of them takes about a minute and 10 GB, whatever is exported. `--export_slice i/n` with `--block_offsets <file>` (every bundle offset, from the VFS metadata) makes a converter load only the `i`-th of `n` contiguous ranges of bundles. Bundles outside the range still load on demand when referenced. Bundles no CAB map lists are loaded by every range, as dependencies only. A chunk is split into one range per 128 MB, and into more when there are fewer chunks than converters.
+- **Memory cap.** With `--memory_cap_mb`, a converter that holds more than its cap (or 1.5x its size after loading) stops after the current asset. It records `resumeAt` in its manifest summary, and the scheduler queues the rest of the range for a fresh process (`--export_from`). On-demand dependencies accumulate as models are converted, so recycling the process keeps memory bounded.
+- **Merging.** The last range of a chunk to finish merges the range folders and manifests into the chunk's output. A texture two ranges both wrote is kept once.
+
+On 1.7.2 chunk `EFC022A17644998F93606243228FF88E.chk` (94,561 bundles), 16 converters took 282 s at about 5 GB each, against roughly 45 minutes in one process. Its only failure is an existing one: the renderers of CAB-93bd77b0… and CAB-ecfb7570… use meshes in CAB-2d38d33f93593d128c29fe478186998a, which no PC or Android map lists.
+
 On the 1.7.2 chunk `2161B6058FA915AD1065B205CEF1C03F.chk`, Animator export omitted 982 model parts without maps, 7 with the Bundle map and 0 with the InitBundle fallback added.
 
 A chunk can still contain bundles that a Persistent update replaced, and the Persistent folder can hold staged chunks the block metadata does not list. Their CAB names shadow the live bundles, so a map built from the whole folder points renderers at stale meshes. `decompile-game` therefore builds each map with `--filter_data` set to the `{Source, Offset}` bundle slots the current metadata lists in that root, and only opens chunks that hold a listed slot. It also passes `Resources\unity default resources` and `unity_builtin_extra` with `--dependency_files`, because renderers can use the player's built-in meshes. On the 1.7.2 Persistent chunk `73179F507C164EA6325853B8A2645E8A.chk` this took the omitted model parts from 840 to 0.

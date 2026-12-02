@@ -106,6 +106,13 @@ namespace AnimeStudio.CLI
                     ? null : new HashSet<ClassIDType>(typeFilterPlan.AssetSelectionTypes);
 
                 assetsManager.Silent = o.Silent;
+                (Studio.ExportSliceIndex, Studio.ExportSliceCount) = o.ExportSlice;
+                Studio.ExportFrom = o.ExportFrom;
+                assetsManager.BlockSlice = o.ExportSlice;
+                if (o.BlockOffsets != null)
+                    assetsManager.BlockOffsets = (o.Input.FullName, File.ReadLines(o.BlockOffsets.FullName)
+                        .Where(line => line.Length > 0).Select(line => long.Parse(line, System.Globalization.CultureInfo.InvariantCulture)).ToArray());
+                Studio.MemoryCapBytes = (long)o.MemoryCapMb * 1024 * 1024;
                 assetsManager.Game = game;
                 assetsManager.SpecifyUnityVersion = o.UnityVersion;
                 assetsManager.DependencyFiles = (o.DependencyFiles ?? Array.Empty<FileInfo>()).Select(file => Path.GetFullPath(file.FullName)).ToArray();
@@ -535,7 +542,10 @@ namespace AnimeStudio.CLI
         private static List<SerializedFile> SelectPrimaryFiles(List<SerializedFile> loaded, string file)
         {
             var primary = Path.GetFullPath(file);
+            // A bundle of the same input loaded on demand (outside this process' --export_slice share) is a dependency here.
+            var onDemand = assetsManager.OnDemandFiles;
             return loaded
+                .Where(x => !onDemand.Contains(x))
                 .Where(x => string.Equals(Path.GetFullPath(string.IsNullOrEmpty(x.originalPath) ? x.fullName : x.originalPath), primary, StringComparison.OrdinalIgnoreCase))
                 .ToList();
         }
@@ -598,6 +608,9 @@ namespace AnimeStudio.CLI
                         assetsManager.Clear();
                         continue;
                     }
+                    // An input split by bundles (--export_slice on a block file) exports everything this process loaded
+                    // for its share; otherwise the export list itself is sliced.
+                    (Studio.ExportSliceIndex, Studio.ExportSliceCount) = assetsManager.BlockSliceApplied ? (0, 1) : o.ExportSlice;
                     ObjectIndexJsonlWriter.Current?.WriteLoadedMonoScripts(sourceFiles);
                     RendererIndexJsonlWriter.Current?.WriteLoadedRenderers(sourceFiles);
                     using (LoadTiming.Measure(LoadTiming.Id.BuildAssetData))

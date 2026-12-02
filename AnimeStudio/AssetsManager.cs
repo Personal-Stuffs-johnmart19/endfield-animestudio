@@ -28,6 +28,17 @@ namespace AnimeStudio
         private bool loadingOnDemand;
         /// <summary>Dependency bundles (CAB names) loaded on demand since the last <see cref="Clear"/>.</summary>
         public int OnDemandDependencyCount { get; private set; }
+        /// <summary>The serialized files that were loaded on demand: dependencies, never export selections.</summary>
+        public HashSet<SerializedFile> OnDemandFiles { get; } = new();
+        /// <summary>
+        /// Load only the i-th of n contiguous ranges of the bundles in a selected block file (an Endfield chunk holds ~100k),
+        /// so n processes can convert one chunk side by side, each loading only its share; bundles outside the range still
+        /// load on demand when referenced. <see cref="BlockSliceApplied"/> tells whether an input was split this way.
+        /// </summary>
+        public (int Index, int Count) BlockSlice { get; set; } = (0, 1);
+        /// <summary>Every bundle offset of one block file (for example from the Endfield VFS metadata), which <see cref="BlockSlice"/> splits.</summary>
+        public (string Path, long[] Offsets) BlockOffsets { get; set; }
+        public bool BlockSliceApplied { get; private set; }
         // Explicit serialized dependency files (e.g. the selected player's
         // built-in Unity resources). They are parsed with each input batch,
         // independently of filter_data, but do not select export outputs.
@@ -715,6 +726,33 @@ namespace AnimeStudio
                         ? manualOffsets
                         : stream.GetOffsets(reader.FullPath);
 
+                    // --export_slice on a block file: only this process' contiguous share of its bundles.
+                    // The bundle offsets must be known up front (from the loaded CAB map); a scanned file finds each bundle
+                    // only by reading the one before it, so it is not split and the export list is sliced instead.
+                    var known = BlockOffsets.Offsets != null && string.Equals(Path.GetFullPath(BlockOffsets.Path), Path.GetFullPath(reader.FullPath), StringComparison.OrdinalIgnoreCase)
+                        ? BlockOffsets.Offsets
+                        : AssetsHelper.TryGet(reader.FullPath, out var mapped) ? mapped : null;
+                    var sliced = BlockSlice.Count > 1 && !isManualOffsets && !loadingOnDemand && stream is OffsetStream && known != null;
+                    var dependencyFrom = int.MaxValue;
+                    if (sliced)
+                    {
+                        var all = known!.Distinct().OrderBy(o => o).ToList();
+                        var first = (int)((long)all.Count * BlockSlice.Index / BlockSlice.Count);
+                        var end = (int)((long)all.Count * (BlockSlice.Index + 1) / BlockSlice.Count);
+                        var share = all.GetRange(first, end - first);
+                        // Bundles no CAB map lists (ones the current metadata no longer names) can't be loaded on demand,
+                        // yet a whole-file load would have them: every share loads them too, as dependencies only.
+                        var mappedOffsets = AssetsHelper.MappedOffsets(reader.FullPath);
+                        var unmapped = mappedOffsets.Count == 0 ? new List<long>()
+                            : all.Where((o, i) => (i < first || i >= end) && !mappedOffsets.Contains(o)).ToList();
+                        dependencyFrom = share.Count;
+                        offsetsEnumerable = share.Concat(unmapped).ToList();
+                        manualOffsets = null;
+                        BlockSliceApplied = true;
+                        Logger.Info($"Loading bundles {first}-{end} of {all.Count} in {reader.FileName}, and {unmapped.Count} unmapped bundles as dependencies");
+                    }
+                    var dependencyFileStart = -1;
+
                     int idx = 0;
                     int? manualTotal = (manualOffsets != null && manualOffsets.Count > 0) ? manualOffsets.Count : (int?)null;
                     using var blockLoopScope = LoadTiming.Measure(LoadTiming.Id.BlockOffsetLoop);
@@ -722,6 +760,11 @@ namespace AnimeStudio
                     {
                         var name = offset.ToString("X8");
                         Logger.Verbose($"Loading Block {name}");
+                        // Listed up front, so each bundle's offset is applied here rather than by the enumerator.
+                        if (sliced)
+                            ((OffsetStream)stream).Offset = offset;
+                        if (idx == dependencyFrom)
+                            dependencyFileStart = assetsFileList.Count;
 
                         var dummyPath = Path.Combine(Path.GetDirectoryName(reader.FullPath), name);
                         FileReader subReader;
@@ -739,6 +782,9 @@ namespace AnimeStudio
                             Progress.Report((int)offset, (int)total);
                         idx++;
                     }
+                    if (dependencyFileStart >= 0)
+                        for (var i = dependencyFileStart; i < assetsFileList.Count; i++)
+                            OnDemandFiles.Add(assetsFileList[i]);
                 }
                 
             }
@@ -1051,6 +1097,8 @@ namespace AnimeStudio
                 if (assetsFileList.Count == firstFile)
                     return false;
                 OnDemandDependencyCount++;
+                for (var i = firstFile; i < assetsFileList.Count; i++)
+                    OnDemandFiles.Add(assetsFileList[i]);
                 if (!SkipProcess)
                 {
                     ReadAssets(firstFile);
@@ -1077,6 +1125,8 @@ namespace AnimeStudio
             OffsetData.Clear();
             onDemandTried.Clear();
             OnDemandDependencyCount = 0;
+            OnDemandFiles.Clear();
+            BlockSliceApplied = false;
             assetsFileListHash.Clear();
 
             tokenSource.Dispose();

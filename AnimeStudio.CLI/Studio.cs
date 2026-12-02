@@ -546,18 +546,75 @@ namespace AnimeStudio.CLI
 
         private static readonly Dictionary<string, (double Seconds, int Count)> typeTimes = new(StringComparer.Ordinal);
 
+        /// <summary>
+        /// With --export_slice i/n: this process exports only the i-th of n contiguous ranges of the selected assets, so n
+        /// processes convert one input side by side. Neighbouring assets share dependency bundles, so a contiguous range
+        /// loads far fewer of them than an interleaved one.
+        /// </summary>
+        public static int ExportSliceIndex { get; set; }
+        public static int ExportSliceCount { get; set; } = 1;
+
+        /// <summary>With --export_from k: start at index k of the selected assets (continuing a range a capped process left).</summary>
+        public static int ExportFrom { get; set; }
+
+        /// <summary>
+        /// With --memory_cap_mb: once the process holds more than this (or 1.5x what it held when export began, if more),
+        /// it stops after the current asset and records where to continue (<see cref="ResumeAt"/>), so a fresh process takes
+        /// over instead of one process growing with every dependency bundle it loads.
+        /// </summary>
+        public static long MemoryCapBytes { get; set; }
+
+        /// <summary>After <see cref="ExportAssets"/>: the index to continue from, or -1 when the range is done.</summary>
+        public static int ResumeAt { get; private set; } = -1;
+
+        /// <summary>The bounds of contiguous range <paramref name="index"/> of <paramref name="count"/> over <paramref name="total"/> items.</summary>
+        internal static (int Start, int End) SliceRange(int total, int index, int count) =>
+            ((int)((long)total * index / count), (int)((long)total * (index + 1) / count));
+
+        private sealed class MemoryGuard
+        {
+            private readonly long limit;
+            private readonly System.Diagnostics.Stopwatch sinceCheck = System.Diagnostics.Stopwatch.StartNew();
+
+            public MemoryGuard(long cap)
+            {
+                limit = Math.Max(cap, PrivateBytes() * 3 / 2);
+            }
+
+            private static long PrivateBytes()
+            {
+                using var process = System.Diagnostics.Process.GetCurrentProcess();
+                return process.PrivateMemorySize64;
+            }
+
+            /// <summary>Checks at most twice a second.</summary>
+            public bool Exceeded()
+            {
+                if (sinceCheck.ElapsedMilliseconds < 500)
+                    return false;
+                sinceCheck.Restart();
+                return PrivateBytes() > limit;
+            }
+        }
+
         public static ExportAssetsResult ExportAssets(string savePath, List<AssetItem> toExportAssets, AssetGroupOption assetGroupOption, ExportType exportType)
         {
             var excludedAtStart = ExactOnlyGate.ExcludedCount;
-            var uniqueExportAssets = DeduplicateExportAssets(WithoutSkippedSources(toExportAssets));
+            var allExportAssets = DeduplicateExportAssets(WithoutSkippedSources(toExportAssets));
+            var (sliceStart, sliceEnd) = SliceRange(allExportAssets.Count, ExportSliceIndex, ExportSliceCount);
+            var rangeStart = Math.Min(sliceEnd, Math.Max(sliceStart, ExportFrom));
+            var uniqueExportAssets = allExportAssets.GetRange(rangeStart, sliceEnd - rangeStart);
+            ResumeAt = -1;
+            var memoryGuard = MemoryCapBytes > 0 ? new MemoryGuard(MemoryCapBytes) : null;
             int toExportCount = uniqueExportAssets.Count;
             int exportedCount = 0;
             int errorCount = 0;
             // --document_store routes JSON/Raw documents and Convert metadata
             // directly into SQLite. Converted media uses its normal output path.
             using var documentRoute = DocumentOutput.Route(exportType == ExportType.JSON || exportType == ExportType.Convert || exportType == ExportType.Raw);
-            foreach (var asset in uniqueExportAssets)
+            for (var position = 0; position < uniqueExportAssets.Count; position++)
             {
+                var asset = uniqueExportAssets[position];
                 string exportPath;
                 switch (assetGroupOption)
                 {
@@ -635,6 +692,14 @@ namespace AnimeStudio.CLI
                 {
                     var (seconds, count) = typeTimes.TryGetValue(asset.TypeString, out var spent) ? spent : (0.0, 0);
                     typeTimes[asset.TypeString] = (seconds + typeTimer.Elapsed.TotalSeconds, count + 1);
+                }
+                if (memoryGuard != null && position + 1 < uniqueExportAssets.Count && memoryGuard.Exceeded())
+                {
+                    // The rest of the range continues in a fresh process; what was not started is not "skipped".
+                    ResumeAt = rangeStart + position + 1;
+                    toExportCount = position + 1;
+                    Logger.Info($"Memory cap reached; continue from asset {ResumeAt}.");
+                    break;
                 }
             }
             if (typeTimes.Count > 0)

@@ -33,10 +33,81 @@ static class Program
             throw new InvalidDataException("Expected UTF-8 and malformed GBK payloads to retain the raw export");
     }
 
+    /// <summary>
+    /// Ranges cover every asset exactly once, the converter plan follows the machine's memory and threads, and converted
+    /// ranges (including one continued after the memory cap) merge into one manifest.
+    /// </summary>
+    private static void TestExportSlices()
+    {
+        foreach (var (total, count) in new[] { (1000, 1), (1000, 3), (7, 8), (0, 4), (52887, 14) })
+        {
+            var next = 0;
+            for (var i = 0; i < count; i++)
+            {
+                var (start, end) = AnimeStudio.CLI.Studio.SliceRange(total, i, count);
+                if (start != next || end < start)
+                    throw new InvalidDataException($"Range {i}/{count} of {total} is [{start},{end}), expected to start at {next}.");
+                next = end;
+            }
+            if (next != total)
+                throw new InvalidDataException($"Ranges of {count} cover {next} of {total} assets.");
+        }
+        if (EndfieldDecompileGame.SlicesFor(50L << 20, 14) != 1 || EndfieldDecompileGame.SlicesFor(1200L << 20, 14) != 10 || EndfieldDecompileGame.SlicesFor(1200L << 20, 3) != 3
+            || EndfieldDecompileGame.SlicesFor(50L << 20, 16, 16) != 16 || EndfieldDecompileGame.SlicesFor(50L << 20, 16, 2) != 2)
+            throw new InvalidDataException("Unexpected range counts.");
+
+        const ulong GiB = 1UL << 30;
+        var big = EndfieldDecompileGame.PlanConverters(100 * GiB, 128 * GiB, 16, null);
+        var small = EndfieldDecompileGame.PlanConverters(9 * GiB, 16 * GiB, 8, null);
+        var tiny = EndfieldDecompileGame.PlanConverters(2 * GiB, 8 * GiB, 4, null);
+        var forced = EndfieldDecompileGame.PlanConverters(100 * GiB, 128 * GiB, 16, 4);
+        if (big.Jobs != 16 || big.Cap < 5 * GiB || big.Cap > 6 * GiB
+            || small.Jobs != 2 || small.Cap < 3 * GiB || small.Cap > 4 * GiB
+            || tiny.Jobs != 1 || tiny.Cap != 3 * GiB
+            || forced.Jobs != 4 || forced.Cap != 8 * GiB)
+            throw new InvalidDataException($"Unexpected converter plans: {big}, {small}, {tiny}, {forced}.");
+
+        var staging = Path.Combine(Path.GetTempPath(), "animestudio-slices-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // Range 0 stopped at its memory cap (resumeAt 5) and was continued from 5; range 1 ran whole.
+            foreach (var (name, own, resumeAt) in new[] { ("000-0000000", "a", "5"), ("000-0000005", "b", "null"), ("001-0000000", "c", "null") })
+            {
+                var dir = Path.Combine(staging, ".slices", name);
+                Directory.CreateDirectory(Path.Combine(dir, "Texture2D"));
+                File.WriteAllText(Path.Combine(dir, "Texture2D", $"{own}.png"), "x");
+                File.WriteAllText(Path.Combine(dir, "Texture2D", "shared.png"), "x");
+                var manifest = Path.Combine(dir, "_export-manifest.jsonl");
+                File.WriteAllLines(manifest, new[]
+                {
+                    $"{{\"kind\":\"output\",\"output\":\"Texture2D/{own}.png\"}}",
+                    $"{{\"kind\":\"summary\",\"schemaVersion\":1,\"complete\":true,\"outputRoot\":\"x\",\"outputCount\":1,\"excludedCount\":0,\"exactOnly\":false,\"resumeAt\":{resumeAt}}}",
+                });
+                if (EndfieldDecompileGame.ReadResumeAt(manifest) != (resumeAt == "null" ? null : 5))
+                    throw new InvalidDataException("resumeAt was not read back from the manifest summary.");
+            }
+            EndfieldDecompileGame.MergeSlices(staging);
+            var files = Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(staging, f).Replace('\\', '/')).OrderBy(f => f, StringComparer.Ordinal).ToArray();
+            if (!files.SequenceEqual(new[] { "Texture2D/a.png", "Texture2D/b.png", "Texture2D/c.png", "Texture2D/shared.png", "_export-manifest.jsonl" }))
+                throw new InvalidDataException("Merged ranges: " + string.Join(", ", files));
+            var merged = Path.Combine(staging, "_export-manifest.jsonl");
+            var summary = JsonDocument.Parse(File.ReadLines(merged).Last()).RootElement;
+            if (File.ReadAllLines(merged).Length != 4 || EndfieldDecompileGame.ReadBundleExportIssue(merged) != null
+                || summary.GetProperty("outputCount").GetInt64() != 3 || summary.TryGetProperty("resumeAt", out _))
+                throw new InvalidDataException("The merged manifest does not combine the range summaries.");
+        }
+        finally
+        {
+            if (Directory.Exists(staging))
+                Directory.Delete(staging, recursive: true);
+        }
+    }
+
     private static int Main(string[] args)
     {
         if (args.Length == 1 && args[0] == "decompile-resume")
         {
+            TestExportSlices();
             TestEndfieldFullDecompileResume();
             TestEndfieldUsmStreamingExport();
             TestEndfieldFacBoneTrs();

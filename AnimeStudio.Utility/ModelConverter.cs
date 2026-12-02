@@ -826,23 +826,22 @@ namespace AnimeStudio
             }
 
             // Models share materials, so the same texture was decoded and encoded again for every model using it (most of
-            // an Endfield bundle chunk's export time); the encoded image is kept per texture and format.
-            var cache = encodedTextures.GetOrCreateValue(m_Texture2D);
-            byte[] encoded;
-            lock (cache)
+            // an Endfield bundle chunk's export time); recently encoded images are kept, up to a fixed memory size.
+            var key = (m_Texture2D, options.imageFormat);
+            var encoded = EncodedTextures.Get(key);
+            if (encoded == null)
             {
-                if (!cache.TryGetValue(options.imageFormat, out encoded))
-                {
-                    using var stream = m_Texture2D.ConvertToStream(options.imageFormat, true);
-                    encoded = stream?.ToArray();
-                    cache[options.imageFormat] = encoded;
-                }
+                using var stream = m_Texture2D.ConvertToStream(options.imageFormat, true);
+                encoded = stream?.ToArray();
+                if (encoded != null)
+                    EncodedTextures.Add(key, encoded);
             }
             if (encoded != null)
                 TextureList.Add(new ImportedTexture(encoded, name));
         }
 
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Texture2D, Dictionary<ImageFormat, byte[]>> encodedTextures = new();
+        /// <summary>Encoded model textures, least recently used dropped first beyond 512 MB (a process-wide table kept every one).</summary>
+        internal static readonly ByteSizedLruCache<(Texture2D, ImageFormat)> EncodedTextures = new(512L * 1024 * 1024);
 
         private void ConvertAnimations()
         {
