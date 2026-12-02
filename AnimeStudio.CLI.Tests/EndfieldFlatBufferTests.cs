@@ -76,6 +76,26 @@ internal static class EndfieldFlatBufferTests
         AssertThrows(() => EndfieldTerrainTexture.Read(wrong), "a TRET length that disagrees with the data");
         if (EndfieldTerrainTexture.Read(Encoding.ASCII.GetBytes("plain text, not a texture")) != null)
             throw new InvalidDataException("Text was taken for a TRET texture.");
+
+        // Android terrain: GraphicsFormat 130 (RGBA_ASTC4X4_UNorm), 8x8, one mip of four void-extent (solid colour) blocks.
+        var block = new byte[] { 0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0xFF, 0xFF };
+        var astc = new byte[EndfieldTerrainTexture.HeaderLength + 64];
+        "TRET"u8.CopyTo(astc);
+        BinaryPrimitives.WriteInt32LittleEndian(astc.AsSpan(4), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(astc.AsSpan(8), 8);
+        BinaryPrimitives.WriteUInt16LittleEndian(astc.AsSpan(10), 8);
+        BinaryPrimitives.WriteUInt16LittleEndian(astc.AsSpan(12), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(astc.AsSpan(14), 130);
+        BinaryPrimitives.WriteUInt32LittleEndian(astc.AsSpan(16), 64);
+        for (var i = 0; i < 4; i++)
+            block.CopyTo(astc, EndfieldTerrainTexture.HeaderLength + i * 16);
+        var astcTexture = EndfieldTerrainTexture.Read(astc) ?? throw new InvalidDataException("The ASTC TRET tile was not read.");
+        if (astcTexture.FormatName != "RGBA_ASTC4X4_UNorm")
+            throw new InvalidDataException("GraphicsFormat 130 is not ASTC 4x4: " + astcTexture.FormatName);
+        using var red = SkiaSharp.SKBitmap.Decode(EndfieldTerrainTexture.ToPng(astcTexture) ?? throw new InvalidDataException("No ASTC PNG."));
+        var pixel = red.GetPixel(3, 3);
+        if (red.Width != 8 || pixel.Red != 255 || pixel.Green != 0 || pixel.Blue != 0 || pixel.Alpha != 255)
+            throw new InvalidDataException($"The ASTC tile decoded to {pixel} instead of opaque red.");
     }
 
     private static void AssertThrows(Action action, string what)

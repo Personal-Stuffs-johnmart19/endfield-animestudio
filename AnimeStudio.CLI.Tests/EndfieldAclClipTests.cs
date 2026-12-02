@@ -14,6 +14,7 @@ static class EndfieldAclClipTests
     {
         TestSyntheticLayout();
         TestConstantsFromValueArray();
+        TestConstantsFromAclTracks();
         TestFramesClampShorterBlob();
         TestFailsClosed();
         TestStandaloneTracksHeaderValidation();
@@ -93,6 +94,17 @@ static class EndfieldAclClipTests
         Expect(bindings.FindBinding(17).typeID == ClassIDType.Animator, "curve index resolves to binding");
     }
 
+    // Android 1.7.2 clips mark bindings constant but store neither constant values nor value-array endpoints;
+    // the compressed ACL track at the binding's sub-track holds the value.
+    private static void TestConstantsFromAclTracks()
+    {
+        var (buffer, bindings) = SyntheticClip();
+        buffer.m_ConstantValues = [];
+        var clip = new EndfieldACLClip(buffer, bindings, null);
+        var values = clip.BuildFrames(TransformSamples(2), 2, [0, 1, 2, 3], 2, 60, out _);
+        Expect(values.AsSpan((int)clip.CurveCount, 6).SequenceEqual([1004f, 1005f, 1006f, 1104f, 1105f, 1106f]), "constant position read from its ACL track");
+    }
+
     private static void TestFramesClampShorterBlob()
     {
         var (buffer, bindings) = SyntheticClip();
@@ -107,7 +119,9 @@ static class EndfieldAclClipTests
     {
         var (buffer, bindings) = SyntheticClip();
         buffer.m_ConstantValues = [];
+        // A complete value array (one entry per curve, as in PC clips) is authoritative for constants.
         var delta = new List<ValueDelta> { new(7, 7), new(8, 8), new(9, 9) };
+        delta.AddRange(Enumerable.Repeat(new ValueDelta(0, 0), 16));
         var clip = new EndfieldACLClip(buffer, bindings, delta);
         var values = clip.BuildFrames(TransformSamples(2), 2, [0, 1, 2, 3], 2, 60, out _);
         Expect(values.AsSpan(0, 6).SequenceEqual([7f, 8f, 9f, 104f, 105f, 106f]), "constant position before animated position");
@@ -115,8 +129,6 @@ static class EndfieldAclClipTests
 
         delta[1] = new(8, 9);
         ExpectInvalid(() => clip.BuildFrames(TransformSamples(1), 1, [0, 1], 1, 60, out _), "unequal constant endpoints");
-        delta.RemoveAt(2);
-        ExpectInvalid(() => clip.BuildFrames(TransformSamples(1), 1, [0, 1], 1, 60, out _), "missing constant endpoint");
     }
 
     private static void TestFailsClosed()

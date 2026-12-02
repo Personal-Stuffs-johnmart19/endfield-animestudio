@@ -189,10 +189,21 @@ namespace AnimeStudio
 
                 if (constants.Contains(bindingIndex))
                 {
-                    if (constantValues.Length == 0)
+                    // Some clips (seen in Android 1.7.2 bundles) store neither constant values nor value-array endpoints for
+                    // their constant bindings (the value array does not cover the curves): the compressed ACL tracks carry them,
+                    // at the sub-track the masks already count. A complete value array stays authoritative.
+                    if (constantValues.Length == 0 && (m_ValueArrayDelta == null || m_ValueArrayDelta.Count < m_CurveCount) &&
+                        (isTransform ? plane is >= 0 and < 3 && subTrackOrdinal < subTracks[plane].Count : floatOrdinal < floatTrackCount))
+                    {
+                        plan.Add(isTransform
+                            ? new PlanEntry(offset, dimension, ValueSource.Transform, subTracks[plane][subTrackOrdinal] * TransformStride + (plane switch { 0 => 4, 1 => 0, _ => 7 }))
+                            : new PlanEntry(offset, dimension, ValueSource.Float, floatOrdinal));
+                    }
+                    else if (constantValues.Length == 0)
                     {
                         if (m_ValueArrayDelta == null || offset + dimension > m_ValueArrayDelta.Count)
-                            throw new InvalidDataException($"Endfield ACL constant binding {bindingIndex} has no value-array endpoints.");
+                            throw new InvalidDataException($"Endfield ACL constant binding {bindingIndex} (offset {offset}, dimension {dimension}, type {binding.typeID}, attribute {binding.attribute}) has no value-array endpoints: " +
+                                $"{m_ValueArrayDelta?.Count ?? 0} endpoints, {m_CurveCount} curves, {bindings.Count} bindings, {constants.Count} constant and {defaults.Count} default bindings, {transformTrackCount} transform and {floatTrackCount} float tracks.");
                         for (var component = 0; component < dimension; component++)
                         {
                             var delta = m_ValueArrayDelta[offset + component];
