@@ -140,6 +140,7 @@ static class Program
         TestEndfieldJsonLipBlocks();
         TestEndfieldAudioAuditConditionalMissing();
         IFixPatchDecoderTests.Run();
+        EndfieldIrradianceVolumeTests.Run();
         StreamExtensionsTests.Run();
         BundleFileTests.Run();
         VFSDirectoryInfoTests.Run();
