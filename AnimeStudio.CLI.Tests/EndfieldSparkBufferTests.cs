@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
+using AnimeStudio.CLI;
 using AnimeStudio.Endfield;
 
 internal static class EndfieldSparkBufferTests
@@ -15,6 +17,36 @@ internal static class EndfieldSparkBufferTests
         TestUnsupportedRootAndArrayKindsRejected();
         TestUnterminatedStringRejected();
         TestInvalidUtf8Rejected();
+        TestDeclaredSchema();
+    }
+
+    /// <summary>The declared schema (root, beans, fields) and the corpus-style field paths of a table.</summary>
+    private static void TestDeclaredSchema()
+    {
+        var fixture = BuildRootMapFixture();
+        var schema = EndfieldSparkBuffer.ReadSchema(fixture);
+        var root = schema["root"]!;
+        if ((string?)root["type"] != "map" || (string?)root["key"] != "string" || (string?)root["value"] != "B" || (string?)root["name"] != "Root")
+            throw new InvalidOperationException("SparkBuffer root definition read incorrectly: " + root);
+        var bean = schema["beans"]![0]!;
+        if ((string?)bean["name"] != "B" || (string?)bean["hash"] != "0x0000007B" || (string?)bean["fields"]![0]!["type"] != "int")
+            throw new InvalidOperationException("SparkBuffer bean definition read incorrectly: " + bean);
+        var table = EndfieldTableSchemas.Read("Table/Root.bytes", fixture);
+        if (table.Name != "Root" || table.Rows != 1 || table.Error != null)
+            throw new InvalidOperationException($"Table read incorrectly: {table.Name} {table.Rows} {table.Error}");
+
+        // Nested beans, arrays and maps: a row's fields, name[] for elements, name{} for map values, to depth 3.
+        var nested = Newtonsoft.Json.Linq.JObject.Parse("""
+            {"root": {"type": "map", "key": "string", "value": "Row"},
+             "beans": [
+               {"name": "Row", "fields": [{"name": "id", "type": "string"}, {"name": "levels", "type": "map<int,Level>"}, {"name": "tags", "type": "array<string>"}]},
+               {"name": "Level", "fields": [{"name": "cost", "type": "array<Cost>"}]},
+               {"name": "Cost", "fields": [{"name": "count", "type": "long"}]}]}
+            """);
+        var paths = string.Join(";", EndfieldTableSchemas.FieldPaths(nested).Select(p => p.Path + "=" + p.Type));
+        const string Expected = "id=string;levels=map<int,Level>;levels{}=Level;levels{}.cost=array<Cost>;tags=array<string>;tags[]=string";
+        if (paths != Expected)
+            throw new InvalidOperationException($"Field paths: expected {Expected}, got {paths}");
     }
 
     private static void TestMinimalRootMap()

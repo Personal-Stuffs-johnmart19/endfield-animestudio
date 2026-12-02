@@ -39,6 +39,70 @@ namespace AnimeStudio.Endfield
             return Parse(reader);
         }
 
+        /// <summary>
+        /// The schema a SparkBuffer file declares, without reading its data: the root (name and type; for a map its key
+        /// and value types) and every bean (fields in declared order, with types) and enum (items with values), in
+        /// definition order. Types are written as bool, byte, int, long, float, double, string, enum names, bean names,
+        /// array&lt;T&gt; and map&lt;K,V&gt;.
+        /// </summary>
+        public static JObject ReadSchema(byte[] data)
+        {
+            using var stream = new MemoryStream(data, false);
+            using var reader = new SparkReader(stream);
+            var typeDefOffset = reader.ReadInt32LittleEndian();
+            var rootDefOffset = reader.ReadInt32LittleEndian();
+            reader.ReadInt32LittleEndian();
+            reader.ValidateOffset(typeDefOffset, "type definition offset");
+            reader.ValidateOffset(rootDefOffset, "root definition offset");
+            reader.SeekAbsolute(typeDefOffset);
+            var registry = new TypeRegistry();
+            ParseTypeDefinitions(reader, registry);
+            reader.SeekAbsolute(rootDefOffset);
+            var root = ParseRootDef(reader);
+
+            string Name(SparkType type, int? hash) => type switch
+            {
+                SparkType.Enum => registry.GetEnum(hash ?? throw new EndfieldSparkBufferException("enum type missing type hash")).Name,
+                SparkType.Bean => registry.GetBean(hash ?? throw new EndfieldSparkBufferException("bean type missing type hash")).Name,
+                SparkType.Array or SparkType.Map => throw new EndfieldSparkBufferException($"nested {type} has no element type"),
+                _ => type.ToString().ToLowerInvariant(),
+            };
+            var rootJson = new JObject { ["name"] = root.Name, ["type"] = root.FieldType.ToString().ToLowerInvariant() };
+            if (root.FieldType == SparkType.Map)
+            {
+                // ParseRootDef keeps an enum/bean key's hash in TypeHash and an enum/bean value's in TypeHash2.
+                rootJson["key"] = Name(root.Type2!.Value, root.TypeHash);
+                rootJson["value"] = Name(root.Type3!.Value, root.TypeHash2);
+            }
+            else
+                rootJson["value"] = Name(root.FieldType, root.TypeHash);
+            return new JObject
+            {
+                ["root"] = rootJson,
+                ["beans"] = new JArray(registry.Beans.Select(bean => new JObject
+                {
+                    ["name"] = bean.Name,
+                    ["hash"] = $"0x{bean.TypeHash:X8}",
+                    ["fields"] = new JArray(bean.Fields.Select(field => new JObject
+                    {
+                        ["name"] = field.Name,
+                        ["type"] = field.FieldType switch
+                        {
+                            SparkType.Array => $"array<{Name(field.Type2!.Value, field.TypeHash)}>",
+                            SparkType.Map => $"map<{Name(field.Type2!.Value, field.Type2.Value.IsEnumOrBean() ? field.TypeHash : null)},{Name(field.Type3!.Value, field.TypeHash2)}>",
+                            _ => Name(field.FieldType, field.TypeHash),
+                        },
+                    })),
+                })),
+                ["enums"] = new JArray(registry.Enums.Select(item => new JObject
+                {
+                    ["name"] = item.Name,
+                    ["hash"] = $"0x{item.TypeHash:X8}",
+                    ["items"] = new JArray(item.Items.Select(i => new JObject { ["name"] = i.Name, ["value"] = i.Value })),
+                })),
+            };
+        }
+
         private static EndfieldSparkBufferParseResult Parse(SparkReader reader)
         {
             var typeDefOffset = reader.ReadInt32LittleEndian();
@@ -545,9 +609,24 @@ namespace AnimeStudio.Endfield
                     ? enumType
                     : throw new EndfieldSparkBufferException($"unknown enum type hash: 0x{hash:X8}");
 
-            public void InsertBean(BeanType bean) => beanTypes[bean.TypeHash] = bean;
+            private readonly List<BeanType> beans = new();
+            private readonly List<EnumType> enums = new();
 
-            public void InsertEnum(EnumType enumType) => enumTypes[enumType.TypeHash] = enumType;
+            /// <summary>Beans and enums in definition order (a redefined hash keeps its first position, last definition).</summary>
+            public IEnumerable<BeanType> Beans => beans.Select(b => beanTypes[b.TypeHash]).Distinct();
+            public IEnumerable<EnumType> Enums => enums.Select(e => enumTypes[e.TypeHash]).Distinct();
+
+            public void InsertBean(BeanType bean)
+            {
+                beanTypes[bean.TypeHash] = bean;
+                beans.Add(bean);
+            }
+
+            public void InsertEnum(EnumType enumType)
+            {
+                enumTypes[enumType.TypeHash] = enumType;
+                enums.Add(enumType);
+            }
         }
 
         private sealed class SparkReader : IDisposable
