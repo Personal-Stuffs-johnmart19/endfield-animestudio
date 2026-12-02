@@ -7,6 +7,7 @@ using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading.Tasks;
 using AnimeStudio.Endfield;
 using AnimeStudio.Il2Cpp;
 using Newtonsoft.Json;
@@ -63,6 +64,8 @@ namespace AnimeStudio.CLI
                   --il2cpp-outputs <LIST>  Add C# and/or ISIL to the managed dump (cs,isil or all).
                   --metadata <FILE>    Metadata from the same game build, if supplied separately.
                   --max-chunks <N>     Export at most N more bundle chunks in this run (for sampling).
+                  --jobs <N>           Bundle chunks converted at the same time (default: hardware threads minus
+                                       two, at most one per 3 GB of available memory).
                   --verify-assets      Convert every bundle object as the assets step does, but keep only each
                                        chunk's export manifest (per-asset results); the converted files are deleted.
                   --verify-md5         Explicitly request the default MD5 verification.
@@ -131,6 +134,7 @@ namespace AnimeStudio.CLI
             int? maxChunks = null;
             var verify = true;
             var verifyAssets = false;
+            int? jobsOption = null;
             var online = new MissingFilesOptions();
             for (var i = 1; i < args.Length; i++)
             {
@@ -176,6 +180,11 @@ namespace AnimeStudio.CLI
                         break;
                     case "--resources-label":
                         resourcesLabel = Next(args, ref i);
+                        break;
+                    case "--jobs":
+                        if (!int.TryParse(Next(args, ref i), out var parsedJobs) || parsedJobs < 1)
+                            throw new ArgumentException("--jobs must be a positive integer.");
+                        jobsOption = parsedJobs;
                         break;
                     case "--verify-assets":
                         verifyAssets = true;
@@ -249,6 +258,10 @@ namespace AnimeStudio.CLI
                 steps.Remove("flatbuffers");
                 Console.WriteLine("Resource-only input. The managed dump and binary JSON decoding require the matching game package.");
             }
+            // Each bundle chunk converts in its own single-threaded process (about 2 GB): one per hardware thread, leaving two for the
+            // system, bounded by memory.
+            var availableGb = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024L * 1024 * 1024);
+            var jobs = jobsOption ?? (int)Math.Max(1, Math.Min(Math.Max(1, Environment.ProcessorCount - 2), availableGb / 3));
             var identity = InputIdentity(game, roots, catalog, inputs, looseFiles, verify);
             Directory.CreateDirectory(output);
             var stateDir = Path.Combine(output, "_decompile");
@@ -309,6 +322,7 @@ namespace AnimeStudio.CLI
                 MaxChunks = maxChunks,
                 RequireFullyDecoded = requireFullyDecoded,
                 VerifyAssets = verifyAssets,
+                Jobs = jobsOption,
                 ResourcesRepository = resourcesRepo == null ? null : Path.GetFullPath(resourcesRepo),
                 ResourcesPlatform = resourcesRepo == null ? null : resourcesPlatform,
                 ResourcesLabel = resourcesLabel,
@@ -616,20 +630,21 @@ namespace AnimeStudio.CLI
                     var maps = mapPaths.Where(File.Exists).ToList();
                     var builtinResources = BuiltinResources();
                     var chunks = bundleBlocks.SelectMany(e => e.CanonicalInfo!.Chunks.Select(c => (Entry: e, Chunk: c))).ToList();
-                    var attempts = 0;
-                    var done = 0;
                     var reused = 0;
-                    Progress("assets", 0, chunks.Count);
+                    var done = 0;
+                    var sync = new object();
+                    // Pre-pass: reuse finished chunks, report missing ones and pick the chunks this run converts.
+                    var work = new List<(EndfieldVfsCatalogEntry Entry, EndfieldVfsChunkInfo Chunk, string Path)>();
                     foreach (var (entry, chunk, chunkPath, missing) in ResolveBundleChunks(loader, chunks))
                     {
                         var key = entry.HashDirectory + "/" + chunk.FileName;
-                        var target = ChunkTarget(assetsDir, entry, chunk);
+                        var finished = ChunkTarget(assetsDir, entry, chunk);
                         // A chunk checked with --verify-assets kept only its manifest; a full export converts it again.
-                        if (ChunkComplete(target) && (verifyAssets || !File.Exists(Path.Combine(target, VerifyOnlyMarker))))
+                        if (ChunkComplete(finished) && (verifyAssets || !File.Exists(Path.Combine(finished, VerifyOnlyMarker))))
                         {
                             state.Failures.RemoveAll(f => f.Step == "assets" && f.Item == key);
                             done++;
-                            Progress("assets", attempts + ++reused, chunks.Count);
+                            reused++;
                             continue;
                         }
                         // A chunk absent from a partial input is reported but does not use up the --max-chunks sample.
@@ -638,10 +653,27 @@ namespace AnimeStudio.CLI
                             Fail("assets", key, missing!);
                             continue;
                         }
-                        if (maxChunks.HasValue && attempts >= maxChunks.Value)
+                        if (maxChunks.HasValue && work.Count >= maxChunks.Value)
                             continue;
-                        attempts++;
-                        var staging = Path.Combine(stateDir, "chunk-staging");
+                        work.Add((entry, chunk, chunkPath));
+                    }
+                    var parallel = Math.Max(1, Math.Min(jobs, work.Count));
+                    Console.WriteLine($"[assets] {reused} chunks reused, {work.Count} to convert with {parallel} parallel converters.");
+                    var attempts = 0;
+                    Progress("assets", reused, chunks.Count);
+                    // Each chunk converts in its own process (a few GB each), so independent chunks run side by side;
+                    // the largest go first so the run does not end on one long chunk.
+                    Parallel.ForEach(work.OrderByDescending(w => w.Chunk.Length), new ParallelOptions { MaxDegreeOfParallelism = parallel }, item =>
+                    {
+                        var (entry, chunk, chunkPath) = item;
+                        var key = entry.HashDirectory + "/" + chunk.FileName;
+                        var target = ChunkTarget(assetsDir, entry, chunk);
+                        var stem = Path.GetFileNameWithoutExtension(chunk.FileName);
+                        var staging = Path.Combine(stateDir, "chunk-staging-" + stem);
+                        var retired = Path.Combine(stateDir, "chunk-retired-" + stem);
+                        int number;
+                        lock (sync)
+                            number = ++attempts;
                         try
                         {
                             if (new FileInfo(chunkPath).Length != chunk.Length)
@@ -670,13 +702,16 @@ namespace AnimeStudio.CLI
                                     childArgs.AddRange(maps.Skip(1));
                                 }
                             }
-                            var child = RunChild(childArgs, $"[assets] {entry.CanonicalInfo!.BlockType} {chunk.FileName} ({done + 1}/{chunks.Count})");
+                            var child = RunChild(childArgs, $"[assets] {entry.CanonicalInfo!.BlockType} {chunk.FileName} ({number}/{work.Count})");
                             var exportIssue = child.Complete ? ReadBundleExportIssue(manifest) : child.Diagnostic;
                             if (exportIssue != null)
                             {
-                                Fail("assets", key, $"Bundle export did not complete. {exportIssue}");
-                                Save();
-                                continue;
+                                lock (sync)
+                                {
+                                    Fail("assets", key, $"Bundle export did not complete. {exportIssue}");
+                                    Save();
+                                }
+                                return;
                             }
                             if (verifyAssets)
                             {
@@ -693,27 +728,33 @@ namespace AnimeStudio.CLI
                             if (Directory.Exists(target))
                             {
                                 // Keep the previous, incomplete afterimage until the clean replacement is ready.
-                                var retired = Path.Combine(stateDir, "chunk-retired");
                                 DeleteChunkStaging(stateDir, retired);
                                 Directory.Move(target, retired);
                             }
                             Directory.Move(staging, target);
-                            state.Failures.RemoveAll(f => f.Step == "assets" && f.Item == key);
-                            Save();
-                            done++;
+                            lock (sync)
+                            {
+                                state.Failures.RemoveAll(f => f.Step == "assets" && f.Item == key);
+                                Save();
+                                done++;
+                            }
                         }
                         catch (Exception e) when (IsStepFailure(e))
                         {
-                            Fail("assets", key, e.Message);
-                            Save();
+                            lock (sync)
+                            {
+                                Fail("assets", key, e.Message);
+                                Save();
+                            }
                         }
                         finally
                         {
                             DeleteChunkStaging(stateDir, staging);
-                            DeleteChunkStaging(stateDir, Path.Combine(stateDir, "chunk-retired"));
-                            Progress("assets", attempts + reused, chunks.Count);
+                            DeleteChunkStaging(stateDir, retired);
+                            lock (sync)
+                                Progress("assets", done, chunks.Count);
                         }
-                    }
+                    });
                     if (done < chunks.Count)
                     {
                         Console.WriteLine($"[assets] {done} of {chunks.Count} chunks exported; re-run to resume.");

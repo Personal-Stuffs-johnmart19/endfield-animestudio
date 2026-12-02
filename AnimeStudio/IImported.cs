@@ -233,6 +233,13 @@ namespace AnimeStudio
             Name = name;
             Data = stream.ToArray();
         }
+
+        /// <summary>An already encoded image (shared, not copied: callers only read it).</summary>
+        public ImportedTexture(byte[] data, string name)
+        {
+            Name = name;
+            Data = data;
+        }
     }
 
     public class ImportedKeyframedAnimation
@@ -243,8 +250,37 @@ namespace AnimeStudio
         /// <summary>Humanoid (Mecanim) curves by attribute: motion, root, IK goals, muscles and fingers, in clip order.</summary>
         public Dictionary<uint, List<ImportedKeyframe<float>>> HumanCurves { get; } = new();
 
+        // The first track for each path, for the per-keyframe lookups without a blend-shape channel (a linear scan
+        // there made converting a clip quadratic in its track count). Rebuilt when TrackList is replaced or grows
+        // outside FindTrack.
+        private Dictionary<string, ImportedAnimationKeyframedTrack> firstTrackByPath;
+        private List<ImportedAnimationKeyframedTrack> indexedList;
+        private int indexedCount;
+
         public ImportedAnimationKeyframedTrack FindTrack(string path, string attribute = null)
         {
+            if (attribute == null)
+            {
+                if (!ReferenceEquals(indexedList, TrackList) || indexedCount != TrackList.Count)
+                {
+                    firstTrackByPath = new Dictionary<string, ImportedAnimationKeyframedTrack>(StringComparer.Ordinal);
+                    foreach (var existing in TrackList)
+                        if (existing.Path != null)
+                            firstTrackByPath.TryAdd(existing.Path, existing);
+                    indexedList = TrackList;
+                    indexedCount = TrackList.Count;
+                }
+                if (path != null && firstTrackByPath.TryGetValue(path, out var found))
+                    return found;
+                if (path == null && TrackList.Find(t => t.Path == null) is { } unnamed)
+                    return unnamed;
+                var created = new ImportedAnimationKeyframedTrack { Path = path };
+                TrackList.Add(created);
+                if (path != null)
+                    firstTrackByPath.TryAdd(path, created);
+                indexedCount = TrackList.Count;
+                return created;
+            }
             var track = TrackList.Find(t => {
                 if (attribute == null)
                 {

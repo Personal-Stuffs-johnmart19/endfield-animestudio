@@ -544,6 +544,8 @@ namespace AnimeStudio.CLI
             return kept;
         }
 
+        private static readonly Dictionary<string, (double Seconds, int Count)> typeTimes = new(StringComparer.Ordinal);
+
         public static ExportAssetsResult ExportAssets(string savePath, List<AssetItem> toExportAssets, AssetGroupOption assetGroupOption, ExportType exportType)
         {
             var excludedAtStart = ExactOnlyGate.ExcludedCount;
@@ -588,6 +590,7 @@ namespace AnimeStudio.CLI
                 }
                 exportPath += Path.DirectorySeparatorChar;
                 Logger.Info($"[{exportedCount}/{toExportCount}] Exporting {asset.TypeString}: {asset.Text}");
+                var typeTimer = LoadTiming.Enabled ? System.Diagnostics.Stopwatch.StartNew() : null;
                 try
                 {
                     switch (exportType)
@@ -628,6 +631,18 @@ namespace AnimeStudio.CLI
                         $"{ex.Message}\r\n{ex.StackTrace}"
                     );
                 }
+                if (typeTimer != null)
+                {
+                    var (seconds, count) = typeTimes.TryGetValue(asset.TypeString, out var spent) ? spent : (0.0, 0);
+                    typeTimes[asset.TypeString] = (seconds + typeTimer.Elapsed.TotalSeconds, count + 1);
+                }
+            }
+            if (typeTimes.Count > 0)
+            {
+                // With ANIMESTUDIO_LOAD_TIMING=1: where conversion time goes, per asset type.
+                foreach (var (type, (seconds, count)) in typeTimes.OrderByDescending(t => t.Value.Seconds))
+                    Console.Error.WriteLine($"[export-timing]   {type,-20} {seconds,9:F2}s  assets={count,8:N0}  {seconds * 1000 / count,9:F3} ms/asset");
+                typeTimes.Clear();
             }
 
             var statusText = exportedCount == 0 ? "Nothing exported." : $"Finished exporting {exportedCount} assets.";

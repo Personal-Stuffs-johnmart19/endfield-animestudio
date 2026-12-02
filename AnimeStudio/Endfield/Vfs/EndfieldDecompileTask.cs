@@ -19,6 +19,8 @@ namespace AnimeStudio.Endfield
         public bool RequireFullyDecoded { get; set; }
         /// <summary>Convert every bundle object but keep only each chunk's export manifest (decompile-game --verify-assets).</summary>
         public bool VerifyAssets { get; set; }
+        /// <summary>Bundle chunks converted at the same time (decompile-game --jobs); null for the default.</summary>
+        public int? Jobs { get; set; }
         public string? ResourcesRepository { get; set; }
         public string? ResourcesPlatform { get; set; }
         public string? ResourcesLabel { get; set; }
@@ -57,6 +59,7 @@ namespace AnimeStudio.Endfield
             Add("--metadata", Metadata);
             Add("--il2cpp-outputs", ManagedOutputs);
             Add("--max-chunks", MaxChunks?.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Add("--jobs", Jobs?.ToString(System.Globalization.CultureInfo.InvariantCulture));
             Add("--resources-repo", ResourcesRepository);
             Add("--resources-platform", ResourcesPlatform);
             Add("--resources-label", ResourcesLabel);

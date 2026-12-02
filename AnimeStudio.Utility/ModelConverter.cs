@@ -85,10 +85,12 @@ namespace AnimeStudio
         {
             this.options = options;
 
-            InitWithAnimator(m_Animator);
+            using (LoadTiming.Measure(LoadTiming.Id.ModelInit))
+                InitWithAnimator(m_Animator);
             if (animationList == null && this.options.collectAnimations)
             {
-                CollectAnimationClip(m_Animator);
+                using (LoadTiming.Measure(LoadTiming.Id.CollectAnimations))
+                    CollectAnimationClip(m_Animator);
             }
             else
             {
@@ -100,7 +102,8 @@ namespace AnimeStudio
                 }
             }
             }
-            ConvertAnimations();
+            using (LoadTiming.Measure(LoadTiming.Id.ConvertAnimations))
+                ConvertAnimations();
         }
 
         private void InitWithAnimator(Animator m_Animator)
@@ -125,6 +128,7 @@ namespace AnimeStudio
             }
 
             var m_Transform = m_GameObject.m_Transform;
+            var transformsScope = LoadTiming.Measure(LoadTiming.Id.ModelTransforms);
             if (!hasTransformHierarchy)
             {
                 ConvertTransforms(m_Transform, null);
@@ -154,11 +158,16 @@ namespace AnimeStudio
                 {
                     ConvertTransforms(m_Transform, null);
                 }
-
-                CreateBonePathHash(m_Transform);
+            }
+            transformsScope.Dispose();
+            if (hasTransformHierarchy)
+            {
+                using (LoadTiming.Measure(LoadTiming.Id.ModelBonePaths))
+                    CreateBonePathHash(m_Transform);
             }
 
-            ConvertMeshRenderer(m_Transform);
+            using (LoadTiming.Measure(LoadTiming.Id.ModelRenderers))
+                ConvertMeshRenderer(m_Transform);
         }
 
         private void ConvertMeshRenderer(Transform m_Transform)
@@ -651,6 +660,17 @@ namespace AnimeStudio
             return FixBonePath(path);
         }
 
+        // The resolved hierarchy path of a binding hash, computed once per converter: it is looked up for every curve of
+        // every keyframe, and resolving it searches the frame tree.
+        private readonly Dictionary<uint, string> fixedPathByHash = new();
+
+        private string FixedPathFromHash(uint hash)
+        {
+            if (!fixedPathByHash.TryGetValue(hash, out var path))
+                fixedPathByHash[hash] = path = FixBonePath(GetPathFromHash(hash));
+            return path;
+        }
+
         private string FixBonePath(string path)
         {
             var frame = RootFrame.FindFrameByPath(path);
@@ -805,16 +825,24 @@ namespace AnimeStudio
                 return;
             }
 
-            var stream = m_Texture2D.ConvertToStream(options.imageFormat, true);
-            if (stream != null)
+            // Models share materials, so the same texture was decoded and encoded again for every model using it (most of
+            // an Endfield bundle chunk's export time); the encoded image is kept per texture and format.
+            var cache = encodedTextures.GetOrCreateValue(m_Texture2D);
+            byte[] encoded;
+            lock (cache)
             {
-                using (stream)
+                if (!cache.TryGetValue(options.imageFormat, out encoded))
                 {
-                    iTex = new ImportedTexture(stream, name);
-                    TextureList.Add(iTex);
+                    using var stream = m_Texture2D.ConvertToStream(options.imageFormat, true);
+                    encoded = stream?.ToArray();
+                    cache[options.imageFormat] = encoded;
                 }
             }
+            if (encoded != null)
+                TextureList.Add(new ImportedTexture(encoded, name));
         }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Texture2D, Dictionary<ImageFormat, byte[]>> encodedTextures = new();
 
         private void ConvertAnimations()
         {
@@ -936,7 +964,9 @@ namespace AnimeStudio
                     var aclCount = m_ACLClip.CurveCount;
                     if (m_ACLClip.IsSet && !options.game.Type.IsSRGroup())
                     {
-                        m_ACLClip.Process(options.game, out var values, out var times);
+                        float[] values, times;
+                        using (LoadTiming.Measure(LoadTiming.Id.AclDecompress))
+                            m_ACLClip.Process(options.game, out values, out times);
                         for (int frameIndex = 0; frameIndex < times.Length; frameIndex++)
                         {
                             var time = times[frameIndex];
@@ -977,7 +1007,9 @@ namespace AnimeStudio
                     }
                     if (m_ACLClip.IsSet && options.game.Type.IsSRGroup())
                     {
-                        m_ACLClip.Process(options.game, out var values, out var times);
+                        float[] values, times;
+                        using (LoadTiming.Measure(LoadTiming.Id.AclDecompress))
+                            m_ACLClip.Process(options.game, out values, out times);
                         for (int frameIndex = 0; frameIndex < times.Length; frameIndex++)
                         {
                             var time = times[frameIndex];
@@ -1029,7 +1061,7 @@ namespace AnimeStudio
                 var path = GetPathByChannelName(channelName);
                 if (string.IsNullOrEmpty(path))
                 {
-                    path = FixBonePath(GetPathFromHash(binding.path));
+                    path = FixedPathFromHash(binding.path);
                 }
                 var track = iAnim.FindTrack(path, channelName);
                 if (track.BlendShape == null)
@@ -1048,7 +1080,7 @@ namespace AnimeStudio
             }
             else if (binding.typeID == ClassIDType.Transform)
             {
-                var path = FixBonePath(GetPathFromHash(binding.path));
+                var path = FixedPathFromHash(binding.path);
                 var track = iAnim.FindTrack(path);
 
                 switch (binding.attribute)

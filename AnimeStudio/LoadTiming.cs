@@ -43,6 +43,14 @@ namespace AnimeStudio
             BuildAssetData,
             ExportAssets,
             ManagerClear,
+            ModelInit,
+            CollectAnimations,
+            ConvertAnimations,
+            AclDecompress,
+            FbxWrite,
+            ModelTransforms,
+            ModelBonePaths,
+            ModelRenderers,
             Count,
         }
 

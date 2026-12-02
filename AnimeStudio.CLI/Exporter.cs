@@ -22250,7 +22250,8 @@ namespace AnimeStudio.CLI
                     ExportJSONFile(matItem, materialExportPath);
                 }
             }
-            ExportFbx(convert, fbxExportPath);
+            using (LoadTiming.Measure(LoadTiming.Id.FbxWrite))
+                ExportFbx(convert, fbxExportPath);
             return true;
         }
 

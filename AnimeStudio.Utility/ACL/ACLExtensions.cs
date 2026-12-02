@@ -1,10 +1,14 @@
 ﻿using System;
+using System.Runtime.CompilerServices;
 using ACLLibs;
 
 namespace AnimeStudio
 {
     public static class ACLExtensions
     {
+        // Decompressed Endfield clips, kept as long as the clip object: every Animator that uses a clip (and the clip's
+        // own export) converts it again, and decompression dominated those conversions. Callers only read the arrays.
+        private static readonly ConditionalWeakTable<ACLClip, Tuple<float[], float[]>> endfieldFrames = new();
         public static void Process(this ACLClip m_ACLClip, Game game, out float[] values, out float[] times) 
         {
             if (game.Type.IsSRGroup())
@@ -16,6 +20,10 @@ namespace AnimeStudio
             {
                 switch (m_ACLClip)
                 {
+                    case EndfieldACLClip endfieldClip when endfieldFrames.TryGetValue(endfieldClip, out var cached):
+                        values = cached.Item1;
+                        times = cached.Item2;
+                        break;
                     case EndfieldACLClip endfieldClip:
                         DBACL.DecompressStandaloneTracks(endfieldClip.TransformTracks, true, out var transformValues, out var transformSamples);
                         DBACL.DecompressStandaloneTracks(endfieldClip.FloatTracks, false, out var floatValues, out var floatSamples);
@@ -23,6 +31,7 @@ namespace AnimeStudio
                         if (sampleRate == 0f)
                             sampleRate = EndfieldACLClip.ReadSampleRate(endfieldClip.FloatTracks);
                         values = endfieldClip.BuildFrames(transformValues, transformSamples, floatValues, floatSamples, sampleRate, out times);
+                        endfieldFrames.AddOrUpdate(endfieldClip, Tuple.Create(values, times));
                         break;
                     case GIACLClip giaclClip:
                         DBACL.DecompressTracks(giaclClip.m_ClipData, giaclClip.m_DatabaseData, out values, out times);
