@@ -1,8 +1,10 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
+using Newtonsoft.Json;
 
 namespace AnimeStudio.GUI
 {
@@ -28,8 +30,134 @@ namespace AnimeStudio.GUI
             menu.DropDownItems.Add(new ToolStripMenuItem("Code browser", null, (_, _) => ShowCodeBrowser()));
             menu.DropDownItems.Add(new ToolStripSeparator());
             menu.DropDownItems.Add(new ToolStripMenuItem("Command-line tools...", null, (_, _) => new ToolRunnerForm().Show(this)));
+            menu.DropDownItems.Add(new ToolStripSeparator());
+            menu.DropDownItems.Add(new ToolStripMenuItem("Model viewer...", null, (_, _) => OpenInViewer(null)));
+            contextMenuStrip1.Items.Add(new ToolStripMenuItem("Open in model viewer", null, (_, _) => OpenInViewer(GetSelectedAssets().FirstOrDefault())));
             menuStrip1.Items.Insert(Math.Max(0, menuStrip1.Items.IndexOf(miscToolStripMenuItem)), menu);
             Il2CppSession.RestoreLast();
+        }
+
+        private Viewer.ModelViewerForm? _viewer;
+
+        /// <summary>Opens the standalone 2D/3D viewer over the loaded assets, optionally showing one of them.</summary>
+        private void OpenInViewer(AssetItem? item)
+        {
+            if (_viewer == null || _viewer.IsDisposed)
+            {
+                _viewer = new Viewer.ModelViewerForm(Studio.exportableAssets, LoadForViewer, ClassifyForViewer);
+                _viewer.Show(this);
+            }
+            else
+                _viewer.Activate();
+            if (item != null)
+                _viewer.ShowAsset(item);
+        }
+
+        /// <summary>The object type of a model: a rigged Animator (with an Avatar) counts as a character unless its name says otherwise.</summary>
+        internal static Viewer.ViewerKind ClassifyForViewer(AssetItem item)
+        {
+            var animator = item.Asset as Animator ?? (item.Asset is GameObject g ? g.m_Animator : null);
+            var rigged = animator != null && !animator.m_Avatar.IsNull;
+            return Viewer.ViewerCatalog.Classify(item.Text, item.Container, rigged);
+        }
+
+        /// <summary>
+        /// The animation clips of a character: those its Animator's controller uses (an override controller's clips and its
+        /// base controller's), then loaded clips whose names contain the character's name token.
+        /// </summary>
+        private static List<AnimationClip> CharacterClips(Animator animator, string name)
+        {
+            var clips = new List<AnimationClip>();
+            void AddController(RuntimeAnimatorController? controller, int depth)
+            {
+                switch (controller)
+                {
+                    case AnimatorController animatorController:
+                        foreach (var pointer in animatorController.m_AnimationClips)
+                            if (pointer.TryGet(out var clip))
+                                clips.Add(clip);
+                        break;
+                    case AnimatorOverrideController overrideController when depth < 4:
+                        foreach (var pair in overrideController.m_Clips)
+                            if (pair.m_OverrideClip.TryGet(out var clip))
+                                clips.Add(clip);
+                        if (overrideController.m_Controller.TryGet(out var baseController))
+                            AddController(baseController, depth + 1);
+                        break;
+                }
+            }
+            if (animator.m_Controller.TryGet(out var controller))
+                AddController(controller, 0);
+            if (Viewer.ViewerCatalog.CharacterKey(name) is { } key)
+                clips.AddRange(Studio.exportableAssets.Where(a => a.Type == ClassIDType.AnimationClip && a.Text.Contains(key, StringComparison.OrdinalIgnoreCase))
+                    .Select(a => a.Asset).OfType<AnimationClip>());
+            return clips.Distinct().OrderBy(c => c.m_Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        /// <summary>A model (with hierarchy transforms and diffuse textures), mesh, texture or sprite for the viewer.</summary>
+        internal static Viewer.ViewerContent? LoadForViewer(AssetItem item)
+        {
+            ModelConverter.Options Options() => new()
+            {
+                imageFormat = ImageFormat.Png,
+                game = Studio.Game,
+                collectAnimations = false,
+                exportMaterials = true,
+                convertTextures = true,
+                materials = new HashSet<Material>(),
+                uvs = JsonConvert.DeserializeObject<Dictionary<string, (bool, int)>>(Properties.Settings.Default.uvs),
+                texs = Viewer.ViewerScene.DiffuseTextureSlots(),
+            };
+            Viewer.ViewerScene WithNotes(Viewer.ViewerScene scene, Transform? root)
+            {
+                var particles = 0;
+                var pending = new Stack<Transform>();
+                if (root != null)
+                    pending.Push(root);
+                while (pending.Count > 0)
+                {
+                    var transform = pending.Pop();
+                    if (transform.m_GameObject.TryGet(out var gameObject))
+                        particles += gameObject.m_Components.Count(c => c.TryGet(out var component) && component.type == ClassIDType.ParticleSystem);
+                    foreach (var child in transform.m_Children)
+                        if (child.TryGet(out var next))
+                            pending.Push(next);
+                }
+                if (particles > 0)
+                    scene.Notes.Add($"{particles} particle systems (effects) are listed in the prefab but not simulated in the viewer");
+                return scene;
+            }
+            var kind = ClassifyForViewer(item);
+            Viewer.ViewerContent Character(Animator animator, Transform? root)
+            {
+                var clips = CharacterClips(animator, item.Text);
+                return new(WithNotes(Viewer.ViewerScene.FromImported(item.Text, new ModelConverter(animator, Options(), Array.Empty<AnimationClip>())), root), null)
+                {
+                    Kind = kind,
+                    Animations = clips.Select(c => c.m_Name).ToList(),
+                    LoadAnimation = index => new ModelConverter(animator, Options(), new[] { clips[index] }),
+                };
+            }
+            switch (item.Asset)
+            {
+                case GameObject gameObject when gameObject.m_Animator != null:
+                    return Character(gameObject.m_Animator, gameObject.m_Transform);
+                case GameObject gameObject:
+                    return new(WithNotes(Viewer.ViewerScene.FromImported(item.Text, new ModelConverter(gameObject, Options(), Array.Empty<AnimationClip>())), gameObject.m_Transform), null) { Kind = kind };
+                case Animator animator:
+                    animator.m_GameObject.TryGet(out var owner);
+                    return Character(animator, owner?.m_Transform);
+                case Mesh mesh:
+                    return new(Viewer.ViewerScene.FromMesh(mesh), null);
+                case Texture2D texture:
+                    using (var image = texture.ConvertToImage(true))
+                        return image == null ? null : new(null, Viewer.ViewerScene.FromBitmap(item.Text, image));
+                case Sprite sprite:
+                    using (var image = sprite.GetImage())
+                        return image == null ? null : new(null, Viewer.ViewerScene.FromBitmap(item.Text, image));
+                default:
+                    return null;
+            }
         }
 
         private void ShowExistingExtraction()

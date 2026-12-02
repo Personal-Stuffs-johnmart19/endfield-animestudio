@@ -209,6 +209,15 @@ Resume state in `_decompile/` is tied to the game binaries, VFS metadata, ffmpeg
 & $cli decompile-game --resume '<OUTPUT_FOLDER>'
 ```
 
+### Model viewer
+
+**Endfield > Model viewer** (or **Open in model viewer** on a selected asset) opens a standalone 2D/3D viewer over the loaded assets.
+
+- The list shows models, meshes, textures and sprites. A model is recognised as a character, building, prop, effect, weapon or environment piece from its container path and name (for example `chr_`, `P_wpn_`, `P_prop_`, `fx`), and a rigged Animator (with an Avatar) counts as a character. The Kind filter narrows the list to one type.
+- 3D: the model is drawn with its hierarchy transforms, so multi-part buildings and characters assemble as in the game, with their diffuse textures (`_MainTex`, `_BaseMap`, `_BaseColorMap` ...), two-sided lighting and alpha cutout. Drag with the left button to rotate, with the right button to pan, use the wheel to zoom and press F to fit. Wireframe, textures, lighting and the ground grid can be switched off, and **Save image** writes the view as PNG.
+- Characters: **Animation** lists the clips the character's animator controller uses (and an override controller's base controller), plus loaded clips named after the character (`chr_0028_wulfa_postmodel` collects the `wulfa` clips). Choosing one converts it and plays it on the skinned meshes; the timeline scrubs it. Load the bundles that hold the clips together with the model's bundle. Characters that dialog Timelines bind to are placeholders without meshes; the viewer says so.
+- 2D: textures, sprites and image files with wheel zoom around the cursor, pan, fit or 1:1, R/G/B/A channel toggles (one channel shows as grayscale) over a checkerboard, and the pixel value under the cursor. **Open file** also opens decoded terrain tiles and OBJ meshes from disk.
+- Particle systems in effect prefabs are listed but not simulated; their meshes and textures are drawn.
 ### Unity project
 
 ```powershell

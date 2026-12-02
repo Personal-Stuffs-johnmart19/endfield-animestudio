@@ -1,0 +1,320 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using OpenTK.Mathematics;
+using SkiaSharp;
+
+namespace AnimeStudio.GUI.Viewer
+{
+    using Vector2 = OpenTK.Mathematics.Vector2;
+    using Vector3 = OpenTK.Mathematics.Vector3;
+
+    /// <summary>An RGBA image, rows top-down.</summary>
+    internal sealed record ViewerTexture(string Name, int Width, int Height, byte[] Rgba);
+
+    /// <summary>One draw range of a mesh with its diffuse texture (index into <see cref="ViewerScene.Textures"/>, or -1).</summary>
+    internal sealed record ViewerPart(int Start, int Count, int Texture);
+
+    /// <summary>
+    /// A mesh placed in the scene: interleaved vertices (position 3, normal 3, uv 2, colour 4) and triangle indices, drawn
+    /// with <see cref="World"/>.
+    /// </summary>
+    internal sealed class ViewerMesh
+    {
+        public const int Stride = 12;
+        public required string Name { get; init; }
+        public required float[] Vertices { get; init; }
+        public required int[] Indices { get; init; }
+        public required List<ViewerPart> Parts { get; init; }
+        public Matrix4 World { get; set; } = Matrix4.Identity;
+        /// <summary>The converted mesh and frame this was built from (for animation), when it came from a model.</summary>
+        public ImportedMesh? Source { get; init; }
+        public ImportedFrame? Frame { get; init; }
+        public int VertexCount => Vertices.Length / Stride;
+    }
+
+    /// <summary>What the viewer draws: meshes with their world transforms and the textures they use. Holds no GL state.</summary>
+    internal sealed class ViewerScene
+    {
+        public string Name { get; init; } = "";
+        public List<ViewerMesh> Meshes { get; } = new();
+        public List<ViewerTexture> Textures { get; } = new();
+        /// <summary>Notes about content that is not drawn (for example particle systems).</summary>
+        public List<string> Notes { get; } = new();
+
+        public int TriangleCount => Meshes.Sum(m => m.Indices.Length / 3);
+        public int VertexCount => Meshes.Sum(m => m.VertexCount);
+
+        /// <summary>The world-space bounds of every vertex, or null for an empty scene.</summary>
+        public (Vector3 Min, Vector3 Max)? Bounds()
+        {
+            var min = new Vector3(float.MaxValue);
+            var max = new Vector3(float.MinValue);
+            var any = false;
+            foreach (var mesh in Meshes)
+                for (var i = 0; i < mesh.Vertices.Length; i += ViewerMesh.Stride)
+                {
+                    var p = Vector3.TransformPosition(new Vector3(mesh.Vertices[i], mesh.Vertices[i + 1], mesh.Vertices[i + 2]), mesh.World);
+                    min = Vector3.ComponentMin(min, p);
+                    max = Vector3.ComponentMax(max, p);
+                    any = true;
+                }
+            return any ? (min, max) : null;
+        }
+
+        /// <summary>Material texture properties taken as the diffuse (base colour) map.</summary>
+        internal static readonly string[] DiffuseProperties =
+            { "_MainTex", "_BaseMap", "_BaseColorMap", "_BaseTex", "_AlbedoMap", "_Albedo", "_DiffuseMap", "_ColorMap", "_MainTexture" };
+
+        /// <summary>The texture slot mapping that makes ModelConverter put the diffuse map in slot 0.</summary>
+        internal static Dictionary<string, int> DiffuseTextureSlots() => DiffuseProperties.ToDictionary(p => p, _ => 0);
+
+        /// <summary>A scene of a converted model: every mesh at its frame's world transform, with its diffuse textures.</summary>
+        public static ViewerScene FromImported(string name, IImported model)
+        {
+            var scene = new ViewerScene { Name = name };
+            var textureIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+            int TextureOf(string? materialName)
+            {
+                var material = materialName == null ? null : ImportedHelpers.FindMaterial(materialName, model.MaterialList);
+                var slot = material?.Textures?.FirstOrDefault(t => t.Dest == 0) ?? material?.Textures?.FirstOrDefault(t => !LooksLikeDataMap(t.Name));
+                if (slot?.Name == null)
+                    return -1;
+                if (textureIndex.TryGetValue(slot.Name, out var index))
+                    return index;
+                var imported = ImportedHelpers.FindTexture(slot.Name, model.TextureList);
+                var texture = imported == null ? null : Decode(slot.Name, imported.Data);
+                textureIndex[slot.Name] = index = texture == null ? -1 : scene.Textures.Count;
+                if (texture != null)
+                    scene.Textures.Add(texture);
+                return index;
+            }
+
+            foreach (var mesh in model.MeshList)
+            {
+                var frame = mesh.Frame ?? (model.RootFrame == null ? null : model.RootFrame.FindFrameByPath(mesh.Path));
+                var vertices = new float[mesh.VertexList.Count * ViewerMesh.Stride];
+                for (var v = 0; v < mesh.VertexList.Count; v++)
+                {
+                    var vertex = mesh.VertexList[v];
+                    var o = v * ViewerMesh.Stride;
+                    vertices[o] = vertex.Vertex.X;
+                    vertices[o + 1] = vertex.Vertex.Y;
+                    vertices[o + 2] = vertex.Vertex.Z;
+                    vertices[o + 3] = vertex.Normal.X;
+                    vertices[o + 4] = vertex.Normal.Y;
+                    vertices[o + 5] = vertex.Normal.Z;
+                    if (vertex.UV is { Length: > 0 } uv && uv[0] is { Length: >= 2 } uv0)
+                    {
+                        vertices[o + 6] = uv0[0];
+                        vertices[o + 7] = uv0[1];
+                    }
+                    var color = mesh.hasColor ? vertex.Color : new Color(1, 1, 1, 1);
+                    vertices[o + 8] = color.R;
+                    vertices[o + 9] = color.G;
+                    vertices[o + 10] = color.B;
+                    vertices[o + 11] = color.A;
+                }
+                var indices = new List<int>();
+                var parts = new List<ViewerPart>();
+                foreach (var submesh in mesh.SubmeshList)
+                {
+                    var start = indices.Count;
+                    foreach (var face in submesh.FaceList)
+                        foreach (var index in face.VertexIndices)
+                            indices.Add(submesh.BaseVertex + index);
+                    parts.Add(new ViewerPart(start, indices.Count - start, TextureOf(submesh.Material)));
+                }
+                scene.Meshes.Add(new ViewerMesh
+                {
+                    Name = mesh.Path ?? "Mesh",
+                    Vertices = vertices,
+                    Indices = indices.ToArray(),
+                    Parts = parts,
+                    World = frame == null ? Matrix4.Identity : WorldOf(frame),
+                    Source = mesh,
+                    Frame = frame,
+                });
+            }
+            if (scene.Meshes.All(m => m.Vertices.Length == 0 || NormalsMissing(m)))
+                foreach (var mesh in scene.Meshes)
+                    ComputeNormals(mesh);
+            return scene;
+        }
+
+        /// <summary>The world matrix of a frame (row-vector convention: scale, rotation, translation, then the parent's).</summary>
+        internal static Matrix4 WorldOf(ImportedFrame frame)
+        {
+            var world = Matrix4.Identity;
+            for (var f = frame; f != null; f = f.Parent)
+            {
+                var local = Matrix4.CreateScale(f.LocalScale.X, f.LocalScale.Y, f.LocalScale.Z)
+                    * Matrix4.CreateFromQuaternion(new OpenTK.Mathematics.Quaternion(f.LocalRotation.X, f.LocalRotation.Y, f.LocalRotation.Z, f.LocalRotation.W))
+                    * Matrix4.CreateTranslation(f.LocalPosition.X, f.LocalPosition.Y, f.LocalPosition.Z);
+                world *= local;
+            }
+            return world;
+        }
+
+        /// <summary>A scene of a single Mesh asset in its own space (no materials).</summary>
+        public static ViewerScene FromMesh(Mesh mesh)
+        {
+            var scene = new ViewerScene { Name = mesh.m_Name ?? "Mesh" };
+            var count = mesh.m_VertexCount;
+            if (count <= 0 || mesh.m_Vertices == null || mesh.m_Vertices.Length < count * 3)
+                return scene;
+            int Dim(float[]? data) => data == null || data.Length == 0 || data.Length % count != 0 ? 0 : data.Length / count;
+            var pd = Dim(mesh.m_Vertices);
+            var nd = Dim(mesh.m_Normals);
+            var ud = Dim(mesh.m_UV0);
+            var cd = Dim(mesh.m_Colors);
+            var vertices = new float[count * ViewerMesh.Stride];
+            for (var v = 0; v < count; v++)
+            {
+                var o = v * ViewerMesh.Stride;
+                for (var c = 0; c < 3; c++)
+                    vertices[o + c] = mesh.m_Vertices[v * pd + c];
+                if (nd >= 3)
+                    for (var c = 0; c < 3; c++)
+                        vertices[o + 3 + c] = mesh.m_Normals![v * nd + c];
+                if (ud >= 2)
+                {
+                    vertices[o + 6] = mesh.m_UV0![v * ud];
+                    vertices[o + 7] = mesh.m_UV0[v * ud + 1];
+                }
+                for (var c = 0; c < 4; c++)
+                    vertices[o + 8 + c] = cd >= 4 ? mesh.m_Colors![v * cd + c] : cd == 3 && c < 3 ? mesh.m_Colors![v * 3 + c] : 1f;
+            }
+            var viewerMesh = new ViewerMesh
+            {
+                Name = scene.Name,
+                Vertices = vertices,
+                Indices = mesh.m_Indices.Select(i => (int)i).Where(i => i < count).ToArray(),
+                Parts = new List<ViewerPart>(),
+            };
+            viewerMesh.Parts.Add(new ViewerPart(0, viewerMesh.Indices.Length - viewerMesh.Indices.Length % 3, -1));
+            if (nd < 3)
+                ComputeNormals(viewerMesh);
+            scene.Meshes.Add(viewerMesh);
+            return scene;
+        }
+
+        /// <summary>A scene of a Wavefront OBJ file (positions, texture coordinates, normals; polygons are fanned into triangles).</summary>
+        public static ViewerScene FromObj(string path)
+        {
+            var positions = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var normals = new List<Vector3>();
+            var vertices = new List<float>();
+            var indices = new List<int>();
+            var lookup = new Dictionary<(int, int, int), int>();
+            var hasNormals = false;
+            static float F(string s) => float.Parse(s, NumberStyles.Float, CultureInfo.InvariantCulture);
+            static int Index(string s, int count) => string.IsNullOrEmpty(s) ? -1 : int.Parse(s, CultureInfo.InvariantCulture) is var i && i < 0 ? count + i : i - 1;
+            foreach (var raw in File.ReadLines(path))
+            {
+                var line = raw.Trim();
+                if (line.Length == 0 || line[0] == '#')
+                    continue;
+                var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                switch (parts[0])
+                {
+                    case "v" when parts.Length >= 4:
+                        positions.Add(new Vector3(F(parts[1]), F(parts[2]), F(parts[3])));
+                        break;
+                    case "vt" when parts.Length >= 3:
+                        uvs.Add(new Vector2(F(parts[1]), F(parts[2])));
+                        break;
+                    case "vn" when parts.Length >= 4:
+                        normals.Add(new Vector3(F(parts[1]), F(parts[2]), F(parts[3])));
+                        break;
+                    case "f" when parts.Length >= 4:
+                        var face = new List<int>();
+                        foreach (var corner in parts.Skip(1))
+                        {
+                            var ids = corner.Split('/');
+                            var key = (Index(ids[0], positions.Count), ids.Length > 1 ? Index(ids[1], uvs.Count) : -1, ids.Length > 2 ? Index(ids[2], normals.Count) : -1);
+                            if (key.Item1 < 0 || key.Item1 >= positions.Count)
+                                throw new InvalidDataException($"OBJ face refers to missing vertex in: {line}");
+                            if (!lookup.TryGetValue(key, out var vertex))
+                            {
+                                vertex = vertices.Count / ViewerMesh.Stride;
+                                lookup[key] = vertex;
+                                var p = positions[key.Item1];
+                                var n = key.Item3 >= 0 && key.Item3 < normals.Count ? normals[key.Item3] : Vector3.Zero;
+                                var t = key.Item2 >= 0 && key.Item2 < uvs.Count ? uvs[key.Item2] : Vector2.Zero;
+                                hasNormals |= key.Item3 >= 0;
+                                vertices.AddRange(new[] { p.X, p.Y, p.Z, n.X, n.Y, n.Z, t.X, t.Y, 1f, 1f, 1f, 1f });
+                            }
+                            face.Add(vertex);
+                        }
+                        for (var i = 1; i + 1 < face.Count; i++)
+                            indices.AddRange(new[] { face[0], face[i], face[i + 1] });
+                        break;
+                }
+            }
+            var scene = new ViewerScene { Name = Path.GetFileName(path) };
+            var mesh = new ViewerMesh { Name = scene.Name, Vertices = vertices.ToArray(), Indices = indices.ToArray(), Parts = new List<ViewerPart> { new(0, indices.Count, -1) } };
+            if (!hasNormals)
+                ComputeNormals(mesh);
+            scene.Meshes.Add(mesh);
+            return scene;
+        }
+
+        private static bool NormalsMissing(ViewerMesh mesh)
+        {
+            for (var i = 3; i < mesh.Vertices.Length; i += ViewerMesh.Stride)
+                if (mesh.Vertices[i] != 0 || mesh.Vertices[i + 1] != 0 || mesh.Vertices[i + 2] != 0)
+                    return false;
+            return true;
+        }
+
+        /// <summary>Smooth normals from the triangles, for meshes without stored normals.</summary>
+        internal static void ComputeNormals(ViewerMesh mesh)
+        {
+            var count = mesh.VertexCount;
+            var sums = new Vector3[count];
+            Vector3 P(int i) => new(mesh.Vertices[i * ViewerMesh.Stride], mesh.Vertices[i * ViewerMesh.Stride + 1], mesh.Vertices[i * ViewerMesh.Stride + 2]);
+            for (var i = 0; i + 2 < mesh.Indices.Length; i += 3)
+            {
+                int a = mesh.Indices[i], b = mesh.Indices[i + 1], c = mesh.Indices[i + 2];
+                if (a >= count || b >= count || c >= count)
+                    continue;
+                var normal = Vector3.Cross(P(b) - P(a), P(c) - P(a));
+                sums[a] += normal;
+                sums[b] += normal;
+                sums[c] += normal;
+            }
+            for (var v = 0; v < count; v++)
+            {
+                var n = sums[v].LengthSquared > 0 ? sums[v].Normalized() : Vector3.UnitY;
+                mesh.Vertices[v * ViewerMesh.Stride + 3] = n.X;
+                mesh.Vertices[v * ViewerMesh.Stride + 4] = n.Y;
+                mesh.Vertices[v * ViewerMesh.Stride + 5] = n.Z;
+            }
+        }
+
+        private static bool LooksLikeDataMap(string? name) =>
+            name != null && System.Text.RegularExpressions.Regex.IsMatch(name, @"(?i)(normal|_n\b|_nrm|_nm\b|mask|_m\b|_mra|_orm|rough|metal|_ao\b|emiss|_e\b)");
+
+        /// <summary>Decodes an image file (PNG, JPEG, ...) into a top-down RGBA texture, or null when it does not decode.</summary>
+        internal static ViewerTexture? Decode(string name, byte[] data)
+        {
+            using var bitmap = SKBitmap.Decode(data);
+            return bitmap == null ? null : FromBitmap(name, bitmap);
+        }
+
+        internal static ViewerTexture FromBitmap(string name, SKBitmap bitmap)
+        {
+            using var rgba = bitmap.ColorType == SKColorType.Rgba8888 ? null : bitmap.Copy(SKColorType.Rgba8888);
+            var source = rgba ?? bitmap;
+            var bytes = new byte[source.Width * source.Height * 4];
+            for (var y = 0; y < source.Height; y++)
+                System.Runtime.InteropServices.Marshal.Copy(source.GetPixels() + y * source.RowBytes, bytes, y * source.Width * 4, source.Width * 4);
+            return new ViewerTexture(name, source.Width, source.Height, bytes);
+        }
+    }
+}

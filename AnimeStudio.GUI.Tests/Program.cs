@@ -50,6 +50,7 @@ internal static class Program
 
     private static int RunTests(string[] args, string? decompileOutput, string? game)
     {
+        ViewerTests.Run();
         Expect(DecompileGameForm.FindCli() != null, "the GUI finds AnimeStudio.CLI.exe beside it");
 
         using (var main = new MainForm())
@@ -146,6 +147,84 @@ internal static class Program
             Close(decompile);
         }
 
+        // Real data: load a bundle chunk, show a rigged character, play one of its animations and render it.
+        if (Option(args, "--viewer-chunk") is { } chunk && Option(args, "--cab-map-dir") is { } mapDir)
+        {
+            Studio.Game = AnimeStudio.GameManager.GetGame(AnimeStudio.GameType.ArknightsEndfield);
+            Studio.assetsManager.Game = Studio.Game;
+            AnimeStudio.AssetsHelper.MapName = mapDir;
+            var maps = Directory.GetFiles(mapDir, "*.bin").OrderBy(m => m, StringComparer.Ordinal).ToArray();
+            Expect(AnimeStudio.AssetsHelper.LoadCABMapInternal(Path.GetFileNameWithoutExtension(maps[0])), "the CAB map loads");
+            foreach (var fallback in maps.Skip(1))
+                AnimeStudio.AssetsHelper.LoadCABMapFallback(fallback);
+            Studio.assetsManager.ResolveDependencies = true;
+            Studio.assetsManager.LoadFiles(chunk);
+            Studio.BuildAssetData();
+            using var realViewer = new AnimeStudio.GUI.Viewer.ModelViewerForm(Studio.exportableAssets, MainForm.LoadForViewer, MainForm.ClassifyForViewer);
+            Show(realViewer, "model-viewer-real", 400);
+            var characters = Studio.exportableAssets.Where(a => a.Type == AnimeStudio.ClassIDType.Animator && MainForm.ClassifyForViewer(a) == AnimeStudio.GUI.Viewer.ViewerKind.Character).ToList();
+            Expect(characters.Count > 0, "the chunk has rigged characters");
+            if (Option(args, "--viewer-diagnose") != null)
+                foreach (var c in characters.Take(15))
+                {
+                    var d = MainForm.LoadForViewer(c);
+                    var anim = c.Asset as AnimeStudio.Animator;
+                    Console.WriteLine($"diag {c.Text}: meshes={d?.Scene?.Meshes.Count} animations={d?.Animations.Count} hasGO={anim?.m_GameObject.TryGet(out var go)} avatar={!anim?.m_Avatar.IsNull} controller={!anim?.m_Controller.IsNull}");
+                }
+            AnimeStudio.GUI.Viewer.ViewerContent? content = null;
+            AssetItem? character = null;
+            foreach (var candidate in characters)
+                if (candidate.Asset is AnimeStudio.Animator { m_Avatar.IsNull: false } && MainForm.LoadForViewer(candidate) is { Animations.Count: > 0, Scene.Meshes.Count: > 0 } found)
+                {
+                    (content, character) = (found, candidate);
+                    break;
+                }
+            Expect(content != null, $"a character with meshes has animations ({characters.Count} rigged characters in the chunk)");
+            if (content != null && character != null)
+            {
+                realViewer.Display(content);
+                Application.DoEvents();
+                var rest = realViewer.CaptureView();
+                SaveView(rest, "viewer-character-rest");
+                if (Option(args, "--viewer-diagnose") != null && content.LoadAnimation?.Invoke(0) is { } diagModel)
+                {
+                    // Skinning with no tracks must reproduce the bind pose drawn from the frames.
+                    var still = AnimeStudio.GUI.Viewer.ViewerScene.FromImported("still", diagModel);
+                    var skinned = AnimeStudio.GUI.Viewer.ViewerScene.FromImported("skinned", diagModel);
+                    var empty = new AnimeStudio.ImportedKeyframedAnimation { Name = "empty", TrackList = new List<AnimeStudio.ImportedAnimationKeyframedTrack>() };
+                    new AnimeStudio.GUI.Viewer.ViewerAnimator(diagModel, skinned, empty).Apply(0);
+                    var worst = 0f;
+                    for (var m = 0; m < still.Meshes.Count; m++)
+                        for (var i = 0; i < still.Meshes[m].Vertices.Length; i += AnimeStudio.GUI.Viewer.ViewerMesh.Stride)
+                        {
+                            var a = OpenTK.Mathematics.Vector3.TransformPosition(new OpenTK.Mathematics.Vector3(still.Meshes[m].Vertices[i], still.Meshes[m].Vertices[i + 1], still.Meshes[m].Vertices[i + 2]), still.Meshes[m].World);
+                            var b = OpenTK.Mathematics.Vector3.TransformPosition(new OpenTK.Mathematics.Vector3(skinned.Meshes[m].Vertices[i], skinned.Meshes[m].Vertices[i + 1], skinned.Meshes[m].Vertices[i + 2]), skinned.Meshes[m].World);
+                            worst = Math.Max(worst, (a - b).Length);
+                        }
+                    Console.WriteLine($"diag rest skinning error {worst}");
+                }                // Some clips (dialog poses) drive bones of other actors; play the first that moves this rig.
+                var played = 0;
+                for (var i = 0; i < Math.Min(content.Animations.Count, 8); i++)
+                {
+                    realViewer.PlayAnimation(i);
+                    if (realViewer.Animator is { AnimatedFrames: > 0, Duration: > 0.1f })
+                    {
+                        played = i;
+                        break;
+                    }
+                }
+                var animator = realViewer.Animator;
+                Expect(animator != null && animator.Duration > 0 && animator.AnimatedFrames > 0,
+                    $"{character.Text} plays {content.Animations[played]} ({animator?.AnimatedFrames} bones, {animator?.Duration:0.00} s, {animator?.SkinnedMeshes} skinned meshes)");
+                realViewer.Pose((animator?.Duration ?? 0) * 0.5f);
+                var moving = realViewer.CaptureView();
+                SaveView(moving, "viewer-character-animated");
+                Expect(rest != null && moving != null && CountDifferent(rest, moving) > 500, "the animated pose renders differently from the bind pose");
+                Console.WriteLine($"Viewer real-data check: {character.Text} with {content.Scene!.Meshes.Count} meshes and {content.Animations.Count} animations; played {content.Animations[played]} ({animator?.AnimatedFrames} bones, {animator?.SkinnedMeshes} skinned meshes, {animator?.Duration:0.00} s).");
+            }
+            Close(realViewer);
+        }
+
         if (Option(args, "--browse-test-extraction") is { } existing)
         {
             using var browser = new EndfieldExtractionBrowserForm(existing);
@@ -202,6 +281,36 @@ internal static class Program
                 Capture(resources, "export-resources-done");
             }
             Close(resources);
+        }
+
+        using (var viewer = new AnimeStudio.GUI.Viewer.ModelViewerForm(Array.Empty<AssetItem>(), _ => null))
+        {
+            Show(viewer, "model-viewer", 600);
+            // A red-textured quad facing the camera fills the middle of the 3D view.
+            var scene = new AnimeStudio.GUI.Viewer.ViewerScene { Name = "quad" };
+            scene.Textures.Add(new AnimeStudio.GUI.Viewer.ViewerTexture("red", 2, 2, Enumerable.Repeat(new byte[] { 230, 20, 20, 255 }, 4).SelectMany(p => p).ToArray()));
+            float[] V(float x, float y, float u, float v) => new[] { x, y, 0f, 0f, 0f, 1f, u, v, 1f, 1f, 1f, 1f };
+            scene.Meshes.Add(new AnimeStudio.GUI.Viewer.ViewerMesh
+            {
+                Name = "quad",
+                Vertices = V(-1, -1, 0, 0).Concat(V(1, -1, 1, 0)).Concat(V(1, 1, 1, 1)).Concat(V(-1, 1, 0, 1)).ToArray(),
+                Indices = new[] { 0, 1, 2, 0, 2, 3 },
+                Parts = new List<AnimeStudio.GUI.Viewer.ViewerPart> { new(0, 6, 0) },
+            });
+            viewer.Display(new AnimeStudio.GUI.Viewer.ViewerContent(scene, null));
+            Application.DoEvents();
+            var view = viewer.CaptureView();
+            Expect(view != null && view.Width > 100, "the 3D view renders");
+            if (view != null)
+            {
+                var center = (view.Height / 2 * view.Width + view.Width / 2) * 4;
+                Expect(view.Rgba[center] > 120 && view.Rgba[center + 1] < 90 && view.Rgba[center + 2] < 90,
+                    $"the textured mesh is drawn at the centre (got {view.Rgba[center]},{view.Rgba[center + 1]},{view.Rgba[center + 2]})");
+            }
+            Capture(viewer, "model-viewer-3d");
+            viewer.Display(new AnimeStudio.GUI.Viewer.ViewerContent(null, scene.Textures[0]));
+            Expect(Field<AnimeStudio.GUI.Viewer.ImageView>(viewer, "_image").Visible && viewer.CaptureView()?.Name == "red", "2D images switch to the image view");
+            Close(viewer);
         }
 
         using (var videos = new VideoExportForm(decompileOutput))
@@ -482,6 +591,27 @@ internal static class Program
         var until = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (!condition() && DateTime.UtcNow < until)
             Pump(100);
+    }
+
+    private static void SaveView(AnimeStudio.GUI.Viewer.ViewerTexture? view, string name)
+    {
+        if (view == null)
+            return;
+        using var bitmap = new SkiaSharp.SKBitmap(new SkiaSharp.SKImageInfo(view.Width, view.Height, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Unpremul));
+        System.Runtime.InteropServices.Marshal.Copy(view.Rgba, 0, bitmap.GetPixels(), view.Rgba.Length);
+        using var data = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        File.WriteAllBytes(Path.Combine(_shots, name + ".png"), data.ToArray());
+    }
+
+    private static int CountDifferent(AnimeStudio.GUI.Viewer.ViewerTexture a, AnimeStudio.GUI.Viewer.ViewerTexture b)
+    {
+        if (a.Width != b.Width || a.Height != b.Height)
+            return int.MaxValue;
+        var different = 0;
+        for (var i = 0; i < a.Rgba.Length; i += 4)
+            if (Math.Abs(a.Rgba[i] - b.Rgba[i]) + Math.Abs(a.Rgba[i + 1] - b.Rgba[i + 1]) + Math.Abs(a.Rgba[i + 2] - b.Rgba[i + 2]) > 30)
+                different++;
+        return different;
     }
 
     private static void Expect(bool condition, string message)
