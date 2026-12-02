@@ -41,8 +41,14 @@ namespace AnimeStudio.Il2Cpp
         /// <summary>Every field default value in the metadata (const fields, enum members) in constants.jsonl.</summary>
         Constants = 64,
 
-        Default = DummyDll | AddressMap | MemoryPackSchema | Protocol | Constants,
-        All = DummyDll | Isil | DiffableCs | AddressMap | MemoryPackSchema | Protocol | Constants,
+        /// <summary>
+        /// code-index.sqlite: types, methods, fields and constants (source-map.sqlite columns) plus each compiled body's
+        /// metadata references and direct calls, from disassembling the binary.
+        /// </summary>
+        CodeIndex = 128,
+
+        Default = DummyDll | AddressMap | MemoryPackSchema | Protocol | Constants | CodeIndex,
+        All = DummyDll | Isil | DiffableCs | AddressMap | MemoryPackSchema | Protocol | Constants | CodeIndex,
     }
 
     public sealed class ManagedDumpOptions
@@ -182,6 +188,7 @@ namespace AnimeStudio.Il2Cpp
                     result.MemoryPackMirrors = schema.Mirrors.Count;
                     schema.Save(Path.Combine(options.OutputDirectory, "memorypack-schema.json"));
                 });
+                Step(ManagedDumpOutputs.CodeIndex, "code-index.sqlite", () => CodeIndexWriter.Write(context, info, Path.Combine(options.OutputDirectory, "code-index.sqlite"), log));
                 Step(ManagedDumpOutputs.Constants, "constants.jsonl", () => ConstantsWriter.Write(context, info, options.OutputDirectory));
                 Step(ManagedDumpOutputs.Protocol, "protocol", () => ProtocolExtractor.Extract(context, log).Save(Path.Combine(options.OutputDirectory, "protocol")));
                 Step(ManagedDumpOutputs.DummyDll, "DummyDll", () => RunFormat(context, "dll_default", options.OutputDirectory, "DummyDll"));

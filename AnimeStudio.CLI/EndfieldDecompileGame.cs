@@ -1194,6 +1194,7 @@ namespace AnimeStudio.CLI
                 !File.Exists(Path.Combine(directory, "memorypack-schema.json")) ||
                 !File.Exists(Path.Combine(directory, "protocol", "registry.json")) ||
                 (outputs.HasFlag(ManagedDumpOutputs.Constants) && !File.Exists(Path.Combine(directory, "constants.jsonl"))) ||
+                (outputs.HasFlag(ManagedDumpOutputs.CodeIndex) && !File.Exists(Path.Combine(directory, "code-index.sqlite"))) ||
                 !Directory.Exists(Path.Combine(directory, "DummyDll")))
                 return false;
             if (outputs.HasFlag(ManagedDumpOutputs.DiffableCs) && !Directory.Exists(Path.Combine(directory, "cs")))

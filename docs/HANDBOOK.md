@@ -126,7 +126,7 @@ Unity objects reference other serialized files by CAB name (`PPtr` with `m_FileI
 
 | Step | Does | Output |
 | --- | --- | --- |
-| `il2cpp` | Cpp2IL dump; protocol schema, registry and `.proto`; every const and enum value | `il2cpp/` (DummyDll, il2cpp-map.json, memorypack-schema.json, protocol/, constants.jsonl) |
+| `il2cpp` | Cpp2IL dump; protocol schema, registry and `.proto`; every const and enum value | `il2cpp/` (DummyDll, il2cpp-map.json, memorypack-schema.json, protocol/, constants.jsonl, code-index.sqlite) |
 | `vfs` | Extract and decode every non-bundle VFS file | `vfs/` |
 | `index` | Index every logical file (Persistent over StreamingAssets) with MD5 status | `index/vfs-index.jsonl` |
 | `memorypack` | JsonData and JsonLip binary records to JSON | `json-decoded/` |
@@ -273,7 +273,7 @@ These rules come from the maintainer and from past incidents.
 - **IV probe payload.** The probe data inside irradiance-volume bricks isn't interpreted.
 - **Android ARM64.** The ARM64 IL2CPP binary doesn't initialize in Cpp2IL.
 - **Unity project limits.** HyperGryph native component classes and a few managed-reference MonoBehaviours can't round-trip into the Unity editor (see ENDFIELD.md).
-- **Remaining stages.** The corpus stages still outside AnimeStudio are listed in ENDFIELD.md "Remaining work", item 7: table schemas and the feature catalogue, the code database (`protocol.sqlite`, `source-map.sqlite`), a Ghidra-driving `native` step, and reports. Story graphs and the constants table are done.
+- **Remaining stages.** The corpus stages still outside AnimeStudio are listed in ENDFIELD.md "Remaining work", item 7: table schemas and the feature catalogue, the rest of `protocol.sqlite` (Lua references, pairs, server coverage), a Ghidra-driving `native` step, and reports. Story graphs, the constants table and the code index are done.
 - **Malformed game TextAsset.** PC 1.7.2 ships `data_npc_prefabtable` (CAB-4208a66d…) as invalid JSON (a missing `:` near line 37,383). Python rejects it too. The story step lists it under `unresolved_payloads` and doesn't fail.
 - **Corpus constants defect.** The corpus's `native/metadata/constants.jsonl` (made by `add-native-constants.py`) truncates large compressed values. 382 constants differ, for example `AkCallbackType.AK_Monitoring` 32 instead of 536,870,912 (0x20000000), and `Proto.RepeatedField`1.MAX_ARRAY_LENGTH` −2,139,090,944 instead of 2,146,435,071. AnimeStudio's `il2cpp/constants.jsonl` has the right values. No packet ID, field number or protocol enum value is affected.
 
@@ -333,7 +333,9 @@ What `endfield-server` and its research tools read, and where it comes from (che
 | `story/<layer>/dialogue-graphs.jsonl`, `decoded-dialogue/` | `story/` | Done. Same index fields (`asset_name`, `graph`, `graph_sha256`, `graph_bytes`, `declared_type`, `node_count`, `connection_count`), plus source identity (`chunk`, `serialized_file`, `path_id`, `source_offset`). No base64 wrapper is written: `--keep-raw` keeps the TextAsset bytes instead. 3,231 of the corpus's 3,234 graph hashes are identical; the few name differences are most likely the newer Persistent hotfix chunks (not verified). |
 | `native/metadata/constants.jsonl` | `il2cpp/constants.jsonl` | Done: 139,116 constants, with metadata offset, data index and type index matching the corpus rows. The values are correct where the corpus's are not (see Known issues). |
 | `native/metadata/native-protocol-constants.json` | `il2cpp/protocol/` (packet IDs, field numbers, enums) + `constants.jsonl` (locations) | Same facts; the corpus's combined file is not written |
-| `native/metadata/source-map.sqlite`, `databases/protocol.sqlite`, `dialogue-wire-attributes-options.json` | `il2cpp-map.json` has the types, fields with offsets and methods | To do: the SQLite code database |
+| `native/metadata/source-map.sqlite` | `il2cpp/code-index.sqlite` | Done: the same model tables (images, types, methods, fields, constants, FTS5 `search`) with the same type, method and field ids (62,019 / 482,012 / 333,657), plus what the native code does, which the corpus gets from Ghidra: `code_refs` (2.3M metadata cells read by 354,901 bodies, decoded as the runtime does: types, methods, fields, string literals) and `code_calls` (1.1M direct calls and jumps). 31 s, 776 MB (the corpus's model-only file is 559 MB). |
+| `databases/protocol.sqlite` `send_sites`, handlers | `code-index.sqlite` views `send_sites`, `handlers` | Done: all 432 CS messages the corpus finds sent, and 1,071 of its 1,135 (message, method) pairs; 865 message types in all against its 699. A request is mostly allocated through `ProtoBufFactory.Allocate<T>`, so the view reads method-reference generic arguments too. The other `protocol.sqlite` tables (Lua references, pairs, server coverage, client field use) are to do. |
+| `dialogue-wire-attributes-options.json` | none | To do |
 | Ghidra native C | none | To do: a `native` step driving Ghidra headless |
 
 What AnimeStudio reads but does not extract completely: native-schema FlatBuffers (no field names), the IV probe payload, Android ARM64 IL2CPP (Cpp2IL can't initialize it), and the one CAB no map lists (Known issues).

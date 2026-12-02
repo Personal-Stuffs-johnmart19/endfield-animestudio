@@ -32,54 +32,20 @@ namespace AnimeStudio.Il2Cpp
             Directory.CreateDirectory(directory);
             var summary = new Summary();
             var owners = new HashSet<string>(StringComparer.Ordinal);
-            var metadata = context.Metadata;
             var path = Path.Combine(directory, "constants.jsonl");
             var temporary = path + ".tmp";
             using (var stream = new StreamWriter(temporary, false, new UTF8Encoding(false)))
             {
-                foreach (var type in context.AllTypes.OrderBy(t => t.FullName, StringComparer.Ordinal))
+                foreach (var row in Rows(context))
                 {
-                    foreach (var field in type.Fields)
-                    {
-                        if (field.BackingData?.Field is not { } definition || (field.Attributes & FieldAttributes.HasDefault) == 0)
-                            continue;
-                        var entry = metadata.GetFieldDefaultValue(definition);
-                        if (entry == null || entry.dataIndex.IsNull)
-                            continue;
-                        object? value;
-                        string? error = null;
-                        try
-                        {
-                            value = entry.Value;
-                        }
-                        catch (Exception e) when (e is ArgumentException or InvalidOperationException or IndexOutOfRangeException or NotSupportedException or IOException)
-                        {
-                            value = null;
-                            error = e.Message;
-                        }
-                        var valueType = value?.GetType().Name ?? "null";
-                        if (value == null)
-                            summary.NotDecoded++;
-                        summary.ValueTypes[valueType] = summary.ValueTypes.GetValueOrDefault(valueType) + 1;
-                        summary.Constants++;
-                        owners.Add(type.FullName);
-                        var row = new SortedDictionary<string, object?>(StringComparer.Ordinal)
-                        {
-                            ["owner"] = type.FullName,
-                            ["name"] = field.Name,
-                            ["field_type"] = definition.FieldType?.ToString(),
-                            ["value_type"] = valueType,
-                            ["value"] = Portable(value),
-                            ["field_index"] = definition.FieldIndex.Value,
-                            ["default_type_index"] = entry.typeIndex.Value,
-                            ["data_index"] = entry.dataIndex.Value,
-                            ["metadata_offset"] = metadata.GetDefaultValueFromIndex(entry.dataIndex),
-                        };
-                        if (error != null)
-                            row["error"] = error;
-                        stream.Write(JsonConvert.SerializeObject(row, Formatting.None));
-                        stream.Write('\n');
-                    }
+                    var valueType = (string)row["value_type"]!;
+                    if (row["value"] == null)
+                        summary.NotDecoded++;
+                    summary.ValueTypes[valueType] = summary.ValueTypes.GetValueOrDefault(valueType) + 1;
+                    summary.Constants++;
+                    owners.Add((string)row["owner"]!);
+                    stream.Write(JsonConvert.SerializeObject(row, Formatting.None));
+                    stream.Write('\n');
                 }
             }
             File.Move(temporary, path, overwrite: true);
@@ -96,6 +62,52 @@ namespace AnimeStudio.Il2Cpp
                 source = "global-metadata.dat fieldDefaultValues and fieldAndParameterDefaultValueData, typed through the binary's Il2CppType entries",
             }, Formatting.Indented));
             return summary;
+        }
+
+        /// <summary>
+        /// One row per field the metadata gives a default value, ordered by owner: owner, name, field_type, value_type,
+        /// value (JSON-safe), field_index, default_type_index, data_index, metadata_offset and, when undecodable, error.
+        /// </summary>
+        public static IEnumerable<SortedDictionary<string, object?>> Rows(ApplicationAnalysisContext context)
+        {
+            var metadata = context.Metadata;
+            foreach (var type in context.AllTypes.OrderBy(t => t.FullName, StringComparer.Ordinal))
+            {
+                foreach (var field in type.Fields)
+                {
+                    if (field.BackingData?.Field is not { } definition || (field.Attributes & FieldAttributes.HasDefault) == 0)
+                        continue;
+                    var entry = metadata.GetFieldDefaultValue(definition);
+                    if (entry == null || entry.dataIndex.IsNull)
+                        continue;
+                    object? value;
+                    string? error = null;
+                    try
+                    {
+                        value = entry.Value;
+                    }
+                    catch (Exception e) when (e is ArgumentException or InvalidOperationException or IndexOutOfRangeException or NotSupportedException or IOException)
+                    {
+                        value = null;
+                        error = e.Message;
+                    }
+                    var row = new SortedDictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["owner"] = type.FullName,
+                        ["name"] = field.Name,
+                        ["field_type"] = definition.FieldType?.ToString(),
+                        ["value_type"] = value?.GetType().Name ?? "null",
+                        ["value"] = Portable(value),
+                        ["field_index"] = definition.FieldIndex.Value,
+                        ["default_type_index"] = entry.typeIndex.Value,
+                        ["data_index"] = entry.dataIndex.Value,
+                        ["metadata_offset"] = metadata.GetDefaultValueFromIndex(entry.dataIndex),
+                    };
+                    if (error != null)
+                        row["error"] = error;
+                    yield return row;
+                }
+            }
         }
 
         /// <summary>

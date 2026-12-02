@@ -77,6 +77,43 @@ static class Program
     /// The story step keeps only the exact DialogTree type as a graph, accepts the NaN/Infinity literals the game writes
     /// (keeping the original bytes), re-encodes GBK payloads, and indexes each range's rows once.
     /// </summary>
+    private static void TestCodeIndexViews()
+    {
+        // send_sites: top-level Proto types and ProtoBufFactory.Allocate<T> arguments, outside Proto's own methods.
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = AnimeStudio.Il2Cpp.CodeIndexWriter.Schema + AnimeStudio.Il2Cpp.CodeIndexWriter.Indexes + """
+                INSERT INTO methods(id, image, type_name, name, address, parameters) VALUES
+                    (1, 'Assembly-CSharp.dll', 'Beyond.Gameplay.MissionSystem', 'AcceptMission', 100, ''),
+                    (2, 'Assembly-CSharp.dll', 'Beyond.Network.NetBus', 'OnSync', 200, 'Proto.SC_SYNC msg'),
+                    (3, 'Proto.dll', 'Proto.CS_LOGIN', 'MergeFrom', 300, '');
+                INSERT INTO targets VALUES (0, 'MethodRef', 'T Proto.ProtoBufFactory.Allocate<Proto.CS_ACCEPT_MISSION>', NULL, NULL),
+                    (1, 'TypeInfo', 'Proto.ProtoBufFactory', NULL, NULL), (2, 'TypeInfo', 'Proto.SC_SYNC', NULL, NULL),
+                    (3, 'TypeInfo', 'Proto.CS_LOGIN', NULL, NULL), (4, 'TypeInfo', 'Proto.SC_SYNC.Types.Item', NULL, NULL),
+                    (5, 'StringLiteral', 'hello', NULL, NULL);
+                INSERT INTO code_ref_rows VALUES (100, 4, 0), (100, 9, 1), (200, 2, 2), (200, 6, 4), (200, 8, 5), (300, 1, 3);
+                """;
+            command.ExecuteNonQuery();
+        }
+        List<string> Rows(string sql)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            using var reader = command.ExecuteReader();
+            var rows = new List<string>();
+            while (reader.Read())
+                rows.Add(string.Join("|", Enumerable.Range(0, reader.FieldCount).Select(reader.GetValue)));
+            return rows;
+        }
+        AssertEqual("CS_ACCEPT_MISSION|AcceptMission;SC_SYNC|OnSync",
+            string.Join(";", Rows("SELECT message, method FROM send_sites ORDER BY message")), "send_sites");
+        AssertEqual("OnSync", string.Join(";", Rows("SELECT method FROM handlers")), "handlers");
+        AssertEqual("5|hello", string.Join(";", Rows("SELECT id, value FROM strings")), "strings view");
+        AssertEqual(6, Rows("SELECT * FROM method_refs").Count, "method_refs");
+    }
+
     private static void TestEndfieldStoryGraphs()
     {
         var graph = "{\"type\":\"Beyond.Gameplay.DialogTree\",\"nodes\":[{\"a\":\"NaN Infinity\"},{\"t\":-Infinity}],\"connections\":[{\"x\":NaN}]}"u8.ToArray();
@@ -320,6 +357,7 @@ static class Program
         VideoDialogTests.Run();
         TestEndfieldFactoryDataTextDecoding();
         TestEndfieldStoryGraphs();
+        TestCodeIndexViews();
         TestEndfieldFileTree();
         TestTexture2DNativeMipLayout();
         TestEnemySettlementBattleGraphPayload();
