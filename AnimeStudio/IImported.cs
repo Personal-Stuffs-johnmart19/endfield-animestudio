@@ -209,6 +209,10 @@ namespace AnimeStudio
         public float Shininess { get; set; }
         public float Transparency { get; set; }
         public List<ImportedMaterialTexture> Textures { get; set; }
+        /// <summary>The material's shader name (for viewers that shade by shader family).</summary>
+        public string ShaderName { get; set; }
+        /// <summary>Every colour property of the material, by property name.</summary>
+        public Dictionary<string, Color> Colors { get; set; } = new();
     }
 
     public class ImportedMaterialTexture
@@ -236,6 +240,8 @@ namespace AnimeStudio
         public string Name { get; set; }
         public float SampleRate { get; set; }
         public List<ImportedAnimationKeyframedTrack> TrackList { get; set; }
+        /// <summary>Humanoid (Mecanim) curves by attribute: motion, root, IK goals, muscles and fingers, in clip order.</summary>
+        public Dictionary<uint, List<ImportedKeyframe<float>>> HumanCurves { get; } = new();
 
         public ImportedAnimationKeyframedTrack FindTrack(string path, string attribute = null)
         {

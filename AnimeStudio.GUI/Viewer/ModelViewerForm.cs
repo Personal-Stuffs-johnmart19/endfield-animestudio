@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using OpenTK.GLControl;
 using OpenTK.Mathematics;
@@ -20,6 +22,8 @@ namespace AnimeStudio.GUI.Viewer
         public ViewerKind Kind { get; init; } = ViewerKind.Other;
         public IReadOnlyList<string> Animations { get; init; } = Array.Empty<string>();
         public Func<int, IImported?>? LoadAnimation { get; init; }
+        /// <summary>The humanoid Avatar that turns muscle curves into bone rotations, for humanoid characters.</summary>
+        public Avatar? Avatar { get; init; }
     }
 
     /// <summary>
@@ -52,7 +56,7 @@ namespace AnimeStudio.GUI.Viewer
         private readonly ToolStripComboBox _animation = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, ToolTipText = "Animation to play on the character" };
         private readonly ToolStripButton _play = new("Play") { CheckOnClick = true };
         private readonly TrackBar _timeline = new() { Dock = DockStyle.Bottom, Height = 32, Maximum = 1000, TickStyle = TickStyle.None, Visible = false };
-        private readonly System.Windows.Forms.Timer _clock = new() { Interval = 33 };
+        private readonly System.Windows.Forms.Timer _clock = new() { Interval = 16 };
         private ViewerContent? _content;
         private ViewerAnimator? _animator;
         private DateTime _started;
@@ -173,6 +177,7 @@ namespace AnimeStudio.GUI.Viewer
                 _gl.MakeCurrent();
                 _renderer = new ViewerRenderer();
                 _renderer.Initialize();
+                GpuName = $"{OpenTK.Graphics.OpenGL.GL.GetString(OpenTK.Graphics.OpenGL.StringName.Renderer)} (OpenGL {OpenTK.Graphics.OpenGL.GL.GetString(OpenTK.Graphics.OpenGL.StringName.Version)})";
                 ApplyToggles();
                 if (_scene != null)
                     _renderer.Load(_scene);
@@ -232,28 +237,14 @@ namespace AnimeStudio.GUI.Viewer
         /// <summary>Shows a loaded asset (used by the list and by "Open in viewer").</summary>
         public void ShowAsset(AssetItem item)
         {
-            ViewerContent? content;
-            try
+            _status.Text = $"Loading {item.Text}…";
+            PendingLoad = RunInBackground(() => _load(item), content =>
             {
-                Cursor = Cursors.WaitCursor;
-                content = _load(item);
-            }
-            catch (Exception e) when (e is InvalidDataException or IOException or InvalidOperationException or NotSupportedException or IndexOutOfRangeException or ArgumentException)
-            {
-                content = null;
-                _status.Text = $"{item.Text}: {e.Message}";
-                return;
-            }
-            finally
-            {
-                Cursor = Cursors.Default;
-            }
-            if (content == null)
-            {
-                _status.Text = $"{item.Text} cannot be shown.";
-                return;
-            }
-            Display(content);
+                if (content == null)
+                    _status.Text = $"{item.Text} cannot be shown.";
+                else
+                    Display(content);
+            }, error => _status.Text = $"{item.Text}: {error.Message}");
         }
 
         public void Display(ViewerContent content)
@@ -286,7 +277,7 @@ namespace AnimeStudio.GUI.Viewer
                     _scene.Notes.Insert(0, "no meshes in the loaded bundles (load the bundles that hold its meshes, or enable dependency resolution)");
                 _summary = $"{_scene.Name} ({content.Kind})    {_scene.Meshes.Count} meshes, {_scene.VertexCount:N0} vertices, {_scene.TriangleCount:N0} triangles, {_scene.Textures.Count} textures" +
                     (_scene.Notes.Count > 0 ? "    " + string.Join("; ", _scene.Notes) : "") +
-                    "    Left drag: rotate · Right drag: pan · Wheel: zoom · F: fit";
+                    "    Left drag: rotate · Right drag: pan · Wheel: zoom · F: fit" + (GpuName.Length > 0 ? "    GPU: " + GpuName : "");
                 _gl.Invalidate();
             }
             _status.Text = _summary;
@@ -313,34 +304,86 @@ namespace AnimeStudio.GUI.Viewer
                 }
                 return;
             }
-            IImported? model;
+            var content = _content;
+            var clip = content.Animations[index];
+            _status.Text = $"Loading {clip}…";
+            PendingLoad = RunInBackground<(ViewerScene scene, ViewerAnimator animator)?>(() =>
+            {
+                // Converting the clip and building its scene happen off the UI thread.
+                var model = content.LoadAnimation(index);
+                if (model?.AnimationList is not { Count: > 0 } animations)
+                    return null;
+                var scene = ViewerScene.FromImported(content.Scene?.Name ?? "model", model);
+                var humanoid = content.Avatar?.m_Avatar?.m_Human?.m_HumanBoneIndex is { Length: > 0 } ? new ViewerHumanoid(content.Avatar) : null;
+                return (scene, animator: new ViewerAnimator(model, scene, animations[0], humanoid));
+            }, result =>
+            {
+                if (!ReferenceEquals(content, _content))
+                    return;
+                if (result is not { } loaded)
+                {
+                    _status.Text = $"{clip} has no tracks for this model.";
+                    return;
+                }
+                StopAnimation();
+                _animator = loaded.animator;
+                ShowAnimated(loaded.scene);
+            }, error => _status.Text = $"{clip}: {error.Message}");
+        }
+
+        /// <summary>The background load in flight (the model or clip being converted), for tests that wait on it.</summary>
+        internal Task PendingLoad { get; private set; } = Task.CompletedTask;
+        private readonly SemaphoreSlim _loadGate = new(1, 1);
+        private int _loadGeneration;
+
+        /// <summary>
+        /// Runs asset loading off the UI thread, one load at a time (asset readers are not thread-safe), and hands the
+        /// result to the UI thread unless a newer load was started meanwhile.
+        /// </summary>
+        private async Task RunInBackground<T>(Func<T> work, Action<T> done, Action<Exception> failed)
+        {
+            var generation = ++_loadGeneration;
+            Cursor = Cursors.AppStarting;
+            T result;
             try
             {
-                Cursor = Cursors.WaitCursor;
-                model = _content.LoadAnimation(index);
+                await _loadGate.WaitAsync();
+                try
+                {
+                    if (generation != _loadGeneration)
+                        return;
+                    result = await Task.Run(work);
+                }
+                finally
+                {
+                    _loadGate.Release();
+                }
             }
-            catch (Exception e) when (e is System.IO.InvalidDataException or System.IO.IOException or InvalidOperationException or NotSupportedException or IndexOutOfRangeException or ArgumentException)
+            catch (Exception e) when (e is InvalidDataException or IOException or InvalidOperationException or NotSupportedException or IndexOutOfRangeException or ArgumentException or KeyNotFoundException)
             {
-                _status.Text = $"{_content.Animations[index]}: {e.Message}";
+                if (generation == _loadGeneration && !IsDisposed)
+                    failed(e);
                 return;
             }
             finally
             {
-                Cursor = Cursors.Default;
+                if (generation == _loadGeneration && !IsDisposed)
+                    Cursor = Cursors.Default;
             }
-            if (model?.AnimationList is not { Count: > 0 } animations)
-            {
-                _status.Text = $"{_content.Animations[index]} has no tracks for this model.";
+            if (generation == _loadGeneration && !IsDisposed)
+                done(result);
+        }
+
+        /// <summary>Shows the animated scene, poses it at the start and starts playback.</summary>
+        private void ShowAnimated(ViewerScene scene)
+        {
+            if (_animator == null)
                 return;
-            }
-            StopAnimation();
-            var scene = ViewerScene.FromImported(_content.Scene?.Name ?? "model", model);
-            _animator = new ViewerAnimator(model, scene, animations[0]);
             LoadScene(scene);
             _timeline.Visible = true;
             _play.Enabled = true;
             Pose(0);
-            _status.Text = $"{_animator.Name}: {_animator.Duration:0.00} s, {_animator.AnimatedFrames} animated bones, {_animator.SkinnedMeshes} skinned meshes    {_summary}";
+            _status.Text = $"{_animator.Name}: {_animator.Duration:0.00} s, {_animator.AnimatedFrames} animated bones, {_animator.HumanBones} humanoid bones, {_animator.SkinnedMeshes} skinned meshes    {_summary}";
             _play.Checked = true;
         }
 
@@ -380,11 +423,60 @@ namespace AnimeStudio.GUI.Viewer
             _gl.Invalidate();
         }
 
+        /// <summary>The GL renderer and version in use (the GPU drawing the view).</summary>
+        internal string GpuName { get; private set; } = "";
+
+        /// <summary>Average milliseconds to draw and present one frame, waiting for the GPU (for tests).</summary>
+        internal double MeasureDraw(int frames)
+        {
+            if (_renderer == null)
+                return 0;
+            _gl.MakeCurrent();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            for (var i = 0; i < frames; i++)
+            {
+                RenderNow();
+                OpenTK.Graphics.OpenGL.GL.Finish();
+            }
+            return clock.Elapsed.TotalMilliseconds / Math.Max(1, frames);
+        }
+
+        /// <summary>Renders a close-up of the top of the model (the head of a character), from the given yaw, for checks.</summary>
+        internal ViewerTexture? CaptureHead(float yaw)
+        {
+            if (_renderer == null || _scene?.Bounds() is not { } bounds)
+                return null;
+            var (min, max) = bounds;
+            var (target, distance, oldYaw, pitch) = (_renderer.Target, _renderer.Distance, _renderer.Yaw, _renderer.Pitch);
+            var height = max.Y - min.Y;
+            _renderer.Target = new OpenTK.Mathematics.Vector3((min.X + max.X) / 2, max.Y - height * 0.1f, (min.Z + max.Z) / 2);
+            _renderer.Distance = height * 0.22f;
+            (_renderer.Yaw, _renderer.Pitch) = (yaw, 0.05f);
+            var view = CaptureView();
+            (_renderer.Target, _renderer.Distance, _renderer.Yaw, _renderer.Pitch) = (target, distance, oldYaw, pitch);
+            return view;
+        }
+
         /// <summary>The animator playing now (for tests).</summary>
         internal ViewerAnimator? Animator => _animator;
 
         /// <summary>Chooses an animation by its index in the content's list (for tests and automation).</summary>
-        internal void PlayAnimation(int index) => _animation.SelectedIndex = index + 1;
+        internal void PlayAnimation(int index)
+        {
+            _animation.SelectedIndex = index + 1;
+            WaitForLoad();
+        }
+
+        /// <summary>Keeps the UI responsive until the background load finishes (for tests and automation).</summary>
+        internal void WaitForLoad()
+        {
+            while (!PendingLoad.IsCompleted)
+            {
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+            Application.DoEvents();
+        }
 
         private void UpdateMode(bool threeD)
         {

@@ -171,9 +171,19 @@ internal static class Program
                     var anim = c.Asset as AnimeStudio.Animator;
                     Console.WriteLine($"diag {c.Text}: meshes={d?.Scene?.Meshes.Count} animations={d?.Animations.Count} hasGO={anim?.m_GameObject.TryGet(out var go)} avatar={!anim?.m_Avatar.IsNull} controller={!anim?.m_Controller.IsNull}");
                 }
+            if (Option(args, "--viewer-materials") is { } materialFilter)
+                foreach (var m in Studio.exportableAssets.Where(a => a.Type == AnimeStudio.ClassIDType.Material && System.Text.RegularExpressions.Regex.IsMatch(a.Text, materialFilter, System.Text.RegularExpressions.RegexOptions.IgnoreCase)).Select(a => a.Asset).OfType<AnimeStudio.Material>())
+                {
+                    var shaderName = m.m_Shader.TryGet(out var sh) ? sh.m_ParsedForm?.m_Name ?? sh.m_Name : "?";
+                    Console.WriteLine($"mat {m.m_Name} shader={shaderName} keywords={string.Join(" ", m.m_ValidKeywords ?? Array.Empty<string>())}");
+                    foreach (var te in m.m_SavedProperties.m_TexEnvs) Console.WriteLine($"mat   tex {te.Key} = {(te.Value.m_Texture.TryGet(out var tx) ? tx.m_Name : "-")} scale {te.Value.m_Scale.X:0.##},{te.Value.m_Scale.Y:0.##} offset {te.Value.m_Offset.X:0.##},{te.Value.m_Offset.Y:0.##}");
+                    foreach (var c in m.m_SavedProperties.m_Colors) Console.WriteLine($"mat   color {c.Key} = {c.Value.R:0.##},{c.Value.G:0.##},{c.Value.B:0.##},{c.Value.A:0.##}");
+                    Console.WriteLine("mat   floats " + string.Join(" ", m.m_SavedProperties.m_Floats.Select(f => $"{f.Key}={f.Value:0.##}")));
+                }
             AnimeStudio.GUI.Viewer.ViewerContent? content = null;
             AssetItem? character = null;
-            foreach (var candidate in characters)
+            var preferred = Option(args, "--viewer-character");
+            foreach (var candidate in characters.OrderBy(c => preferred != null && c.Text.Contains(preferred, StringComparison.OrdinalIgnoreCase) ? 0 : 1))
                 if (candidate.Asset is AnimeStudio.Animator { m_Avatar.IsNull: false } && MainForm.LoadForViewer(candidate) is { Animations.Count: > 0, Scene.Meshes.Count: > 0 } found)
                 {
                     (content, character) = (found, candidate);
@@ -182,17 +192,28 @@ internal static class Program
             Expect(content != null, $"a character with meshes has animations ({characters.Count} rigged characters in the chunk)");
             if (content != null && character != null)
             {
+                if (Option(args, "--viewer-materials") != null && content.LoadAnimation?.Invoke(0) is { } matModel)
+                    foreach (var mm in matModel.MaterialList.Where(x => System.Text.RegularExpressions.Regex.IsMatch(x.Name, "eye|brow|face", System.Text.RegularExpressions.RegexOptions.IgnoreCase)))
+                        Console.WriteLine($"imported {mm.Name}: " + string.Join(", ", mm.Textures.Select(x => $"{x.Name}->{x.Dest} bytes={AnimeStudio.ImportedHelpers.FindTexture(x.Name, matModel.TextureList)?.Data?.Length}")));
+                if (Option(args, "--viewer-materials") != null)
+                    foreach (var tex in content.Scene!.Textures.Where(x => System.Text.RegularExpressions.Regex.IsMatch(x.Name, "eye", System.Text.RegularExpressions.RegexOptions.IgnoreCase)))
+                        SaveView(tex, "texture-" + Path.GetFileNameWithoutExtension(tex.Name));
+                if (Option(args, "--viewer-materials") != null)
+                    foreach (var tx in Studio.exportableAssets.Where(x => x.Type == AnimeStudio.ClassIDType.Texture2D && System.Text.RegularExpressions.Regex.IsMatch(x.Text, "ikut_eye|eyeshadow_01")).Select(x => (x, x.Asset as AnimeStudio.Texture2D)))
+                        Console.WriteLine($"tex2d {tx.x.Text} {tx.Item2?.m_Width}x{tx.Item2?.m_Height} {tx.Item2?.m_TextureFormat} mips={tx.Item2?.m_MipCount} file={tx.x.SourceFile?.fileName} path={tx.x.m_PathID}");
                 realViewer.Display(content);
                 Application.DoEvents();
                 var rest = realViewer.CaptureView();
                 SaveView(rest, "viewer-character-rest");
+                SaveView(realViewer.CaptureHead(0), "viewer-character-head-front");
+                SaveView(realViewer.CaptureHead(MathF.PI), "viewer-character-head-back");
                 if (Option(args, "--viewer-diagnose") != null && content.LoadAnimation?.Invoke(0) is { } diagModel)
                 {
                     // Skinning with no tracks must reproduce the bind pose drawn from the frames.
                     var still = AnimeStudio.GUI.Viewer.ViewerScene.FromImported("still", diagModel);
                     var skinned = AnimeStudio.GUI.Viewer.ViewerScene.FromImported("skinned", diagModel);
                     var empty = new AnimeStudio.ImportedKeyframedAnimation { Name = "empty", TrackList = new List<AnimeStudio.ImportedAnimationKeyframedTrack>() };
-                    new AnimeStudio.GUI.Viewer.ViewerAnimator(diagModel, skinned, empty).Apply(0);
+                    new AnimeStudio.GUI.Viewer.ViewerAnimator(diagModel, skinned, empty) { SkinOnCpu = true }.Apply(0);
                     var worst = 0f;
                     for (var m = 0; m < still.Meshes.Count; m++)
                         for (var i = 0; i < still.Meshes[m].Vertices.Length; i += AnimeStudio.GUI.Viewer.ViewerMesh.Stride)
@@ -221,10 +242,15 @@ internal static class Program
                     }
                 }                // Some clips (dialog poses) drive bones of other actors; play the first that moves this rig.
                 var played = 0;
-                for (var i = 0; i < Math.Min(content.Animations.Count, 8); i++)
+                var wantedClip = Option(args, "--viewer-clip");
+                if (Option(args, "--viewer-diagnose") != null) Console.WriteLine("diag clips " + string.Join(" ", content.Animations));
+                var wantedIndex = wantedClip == null ? -1 : content.Animations.Select((n, i) => (n, i)).Where(x => System.Text.RegularExpressions.Regex.IsMatch(x.n, wantedClip, System.Text.RegularExpressions.RegexOptions.IgnoreCase)).Select(x => x.i).DefaultIfEmpty(-1).First();
+                if (wantedIndex >= 0) { realViewer.PlayAnimation(wantedIndex); played = wantedIndex; }
+                else
+                for (var i = 0; i < Math.Min(content.Animations.Count, 40); i++)
                 {
                     realViewer.PlayAnimation(i);
-                    if (realViewer.Animator is { AnimatedFrames: > 0, Duration: > 0.1f })
+                    if (realViewer.Animator is { AnimatedFrames: > 0, Duration: > 0.1f } playing && (playing.HumanBones > 0 || Option(args, "--viewer-diagnose") == null && i == Math.Min(content.Animations.Count, 40) - 1))
                     {
                         played = i;
                         break;
@@ -234,6 +260,8 @@ internal static class Program
                 {
                     var clipAsset = Studio.exportableAssets.FirstOrDefault(a => a.Type == AnimeStudio.ClassIDType.AnimationClip && a.Text == content.Animations[played])?.Asset as AnimeStudio.AnimationClip;
                     var bindings = clipAsset?.m_MuscleClip?.m_Clip is { } muscle ? (clipAsset.m_ClipBindingConstant ?? muscle.ConvertValueArrayToGenericBinding()).genericBindings : null;
+                    if (clipAsset?.m_AclCompressedBuffer is { } acl && clipAsset.m_ClipBindingConstant is { } bc) { var cs = new HashSet<int>((acl.m_ConstantIndexs ?? Array.Empty<ushort>()).Select(i => (int)i)); var ds = new HashSet<int>((acl.m_DefaultIndexs ?? Array.Empty<ushort>()).Select(i => (int)i)); Console.WriteLine($"diag acl tracks {acl.OutputTrackCount} floats {acl.FloatCurveCount} constants {cs.Count} ({acl.m_ConstantValues?.Length} values) defaults {ds.Count} deltas {clipAsset.m_MuscleClip.m_ValueArrayDelta?.Count}"); Console.WriteLine("diag bindings " + string.Join(" ", bc.genericBindings.Select((b, i) => (b, i)).Where(x => x.b.typeID != AnimeStudio.ClassIDType.Transform).Select(x => (x.b, x.i)).Select(((AnimeStudio.GenericBinding b, int i) x) => { var (b, i) = x; return $"{i}:{(b.typeID == AnimeStudio.ClassIDType.Transform ? "T" + b.attribute : b.typeID == AnimeStudio.ClassIDType.Animator ? (b.path == 0 ? "H" : "A") + b.attribute : b.typeID.ToString())}{(cs.Contains(i) ? "c" : ds.Contains(i) ? "d" : "")}"; }).Take(200))); }
+                    if (clipAsset?.m_MuscleClip?.m_ValueArrayDelta is { } deltas && clipAsset.m_ClipBindingConstant is { } bc2) { var hOffset = bc2.genericBindings.TakeWhile(b => b.typeID == AnimeStudio.ClassIDType.Transform).Sum(b => b.attribute == 2 ? 4 : 3); Console.WriteLine($"diag deltas H from {hOffset}: " + string.Join(" ", Enumerable.Range(0, 143).Where(i => hOffset + i < deltas.Count).Select(i => $"{i}={deltas[hOffset + i].m_Start:0.00}"))); }
                     Console.WriteLine($"diag clip {content.Animations[played]}: legacy={clipAsset?.m_Legacy} humanMotion={clipAsset?.m_MuscleClip != null} bindings={bindings?.Count}");
                     foreach (var group in bindings?.GroupBy(b => (b.typeID, b.attribute)).OrderByDescending(g => g.Count()).Take(12) ?? Enumerable.Empty<IGrouping<(AnimeStudio.ClassIDType, uint), AnimeStudio.GenericBinding>>())
                         Console.WriteLine($"diag   binding {group.Key.Item1} attribute {group.Key.Item2}: {group.Count()}");
@@ -247,14 +275,34 @@ internal static class Program
                             Console.WriteLine($"diag   {t.Path}: spread {Spread(t):0.0000}, first {t.Rotations[0].value.X:0.000},{t.Rotations[0].value.Y:0.000},{t.Rotations[0].value.Z:0.000},{t.Rotations[0].value.W:0.000}");
 
                     }
-                }                var animator = realViewer.Animator;
+                }                if (Option(args, "--viewer-diagnose") != null && content.Avatar is { } diagAvatar && content.LoadAnimation?.Invoke(played) is { } humanModel)
+                {
+                    Console.WriteLine($"diag root frame {humanModel.RootFrame?.Name}, children {string.Join(",", Enumerable.Range(0, humanModel.RootFrame?.Count ?? 0).Select(i => humanModel.RootFrame![i].Name).Take(6))}");
+                    foreach (var path in new AnimeStudio.GUI.Viewer.ViewerHumanoid(diagAvatar).BonePaths.Take(6))
+                        Console.WriteLine($"diag human path '{path}' found={humanModel.RootFrame?.FindFrameByPath(path) != null}");
+                    var human = diagAvatar.m_Avatar.m_Human; var hips = human.m_HumanBoneIndex[0]; var g = OpenTK.Mathematics.Quaternion.Identity;
+                    for (var n = hips; n >= 0; n = human.m_Skeleton.m_Node[n].m_ParentId) { var q = human.m_SkeletonPose.m_X[n].q; g = new OpenTK.Mathematics.Quaternion(q.X, q.Y, q.Z, q.W) * g; Console.WriteLine($"diag chain node {n} local q {q.X:0.000},{q.Y:0.000},{q.Z:0.000},{q.W:0.000} t {human.m_SkeletonPose.m_X[n].t.X:0.000},{human.m_SkeletonPose.m_X[n].t.Y:0.000},{human.m_SkeletonPose.m_X[n].t.Z:0.000}"); }
+                    Console.WriteLine($"diag hips node {hips} rest global {g}; RootX q {human.m_RootX.q.X:0.000},{human.m_RootX.q.Y:0.000},{human.m_RootX.q.Z:0.000},{human.m_RootX.q.W:0.000} t {human.m_RootX.t.X:0.000},{human.m_RootX.t.Y:0.000},{human.m_RootX.t.Z:0.000} scale {human.m_Scale}");
+                    var hipsAxes = human.m_Skeleton.m_Node[hips].m_AxesId; Console.WriteLine($"diag hips axes {hipsAxes}");
+                    var clip = humanModel.AnimationList[0]; foreach (var k in new uint[] { 7, 8, 9, 10, 11, 12, 13 }) Console.WriteLine($"diag root curve {k}: {(clip.HumanCurves.TryGetValue(k, out var c) ? c[0].value.ToString("0.000") : "none")}");
+                    for (var bone = 0; bone < Math.Min(human.m_HumanBoneIndex.Length, 22); bone++) { var node = human.m_HumanBoneIndex[bone]; if (node < 0) continue; var ax = human.m_Skeleton.m_Node[node].m_AxesId; if (ax < 0) continue; var z = AnimeStudio.GUI.Viewer.ViewerHumanoid.AxesToQuaternion(human.m_Skeleton.m_AxesArray[ax], OpenTK.Mathematics.Vector3.Zero); var r = human.m_SkeletonPose.m_X[node].q; var dot = Math.Abs(z.X * r.X + z.Y * r.Y + z.Z * r.Z + z.W * r.W); var lim = human.m_Skeleton.m_AxesArray[ax].m_Limit; Console.WriteLine($"diag axes bone {bone} node {node}: |zero.rest| {dot:0.000} min {Fmt(lim.m_Min)} max {Fmt(lim.m_Max)} sgn {Fmt(human.m_Skeleton.m_AxesArray[ax].m_Sgn)} muscles z {(humanModel.AnimationList[0].HumanCurves.TryGetValue((uint)(42 + new[] { -1, 21, 29, 24, 32 }[Math.Min(bone, 4)]), out var mc) ? string.Join(" ", mc.Where((_, i) => i % 6 == 0).Select(k => k.value.ToString("0.00"))) : "-")} len {human.m_Skeleton.m_AxesArray[ax].m_Length}"); }
+                    Console.WriteLine("diag curves " + string.Join(" ", humanModel.AnimationList[0].HumanCurves.OrderBy(c => c.Key).Select(c => $"{c.Key}={c.Value.Average(k => k.value):0.00}")));
+                    for (var bone = 1; bone < Math.Min(human.m_HumanBoneIndex.Length, 25); bone++) { var node = human.m_HumanBoneIndex[bone]; if (node < 0) continue; var ax = human.m_Skeleton.m_Node[node].m_AxesId; if (ax < 0) continue; var r = human.m_SkeletonPose.m_X[node].q; var m = AnimeStudio.GUI.Viewer.ViewerHumanoid.QuaternionToAxes(human.m_Skeleton.m_AxesArray[ax], new OpenTK.Mathematics.Quaternion(r.X, r.Y, r.Z, r.W)); Console.WriteLine($"diag tpose bone {bone}: x {m.X:0.00} y {m.Y:0.00} z {m.Z:0.00}"); }
+                    var someFrame = humanModel.MeshList.SelectMany(m => m.BoneList).Select(b => b.Path).FirstOrDefault(x => x.Contains("Pelvis") || x.Contains("Spine"));
+                    Console.WriteLine($"diag bone path sample {someFrame}");
+                }
+                var animator = realViewer.Animator;
                 Expect(animator != null && animator.Duration > 0 && animator.AnimatedFrames > 0,
-                    $"{character.Text} plays {content.Animations[played]} ({animator?.AnimatedFrames} bones, {animator?.Duration:0.00} s, {animator?.SkinnedMeshes} skinned meshes)");
+                    $"{character.Text} plays {content.Animations[played]} ({animator?.AnimatedFrames} bones, {animator?.HumanBones} humanoid, {animator?.Duration:0.00} s, {animator?.SkinnedMeshes} skinned meshes)");
+                var poseClock = System.Diagnostics.Stopwatch.StartNew();
+                for (var f = 0; f < 60; f++) { realViewer.Pose(f / 30f); realViewer.Refresh(); }
+                Console.WriteLine($"Viewer frame time: {poseClock.Elapsed.TotalMilliseconds / 60:0.0} ms per posed and drawn frame");
+                var applyClock = System.Diagnostics.Stopwatch.StartNew(); for (var f = 0; f < 60; f++) realViewer.Animator?.Apply(f / 30f); Console.WriteLine($"Viewer pose time: {applyClock.Elapsed.TotalMilliseconds / 60:0.0} ms per pose"); Console.WriteLine($"Viewer draw time: {realViewer.MeasureDraw(60):0.0} ms per frame on {realViewer.GpuName}");
                 realViewer.Pose((animator?.Duration ?? 0) * 0.5f);
                 var moving = realViewer.CaptureView();
                 SaveView(moving, "viewer-character-animated");
                 Expect(rest != null && moving != null && CountDifferent(rest, moving) > 500, "the animated pose renders differently from the bind pose");
-                Console.WriteLine($"Viewer real-data check: {character.Text} with {content.Scene!.Meshes.Count} meshes and {content.Animations.Count} animations; played {content.Animations[played]} ({animator?.AnimatedFrames} bones, {animator?.SkinnedMeshes} skinned meshes, {animator?.Duration:0.00} s).");
+                Console.WriteLine($"Viewer real-data check: {character.Text} with {content.Scene!.Meshes.Count} meshes and {content.Animations.Count} animations; played {content.Animations[played]} ({animator?.AnimatedFrames} bones, {animator?.HumanBones} humanoid bones, {animator?.SkinnedMeshes} skinned meshes, {animator?.Duration:0.00} s).");
             }
             Close(realViewer);
         }
@@ -626,6 +674,8 @@ internal static class Program
         while (!condition() && DateTime.UtcNow < until)
             Pump(100);
     }
+
+    private static string Fmt(object v) => v switch { AnimeStudio.Vector3 a => $"{a.X:0.00},{a.Y:0.00},{a.Z:0.00}", AnimeStudio.Vector4 b => $"{b.X:0.00},{b.Y:0.00},{b.Z:0.00}", _ => v?.ToString() ?? "null" };
 
     private static void SaveView(AnimeStudio.GUI.Viewer.ViewerTexture? view, string name)
     {

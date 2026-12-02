@@ -692,8 +692,10 @@ namespace AnimeStudio
                 iMat.Reflection = new Color(0, 0, 0, 1);
                 iMat.Shininess = 20f;
                 iMat.Transparency = 0f;
+                iMat.ShaderName = mat.m_Shader.TryGet(out var shader) ? shader.m_ParsedForm?.m_Name ?? shader.m_Name : null;
                 foreach (var col in mat.m_SavedProperties.m_Colors)
                 {
+                    iMat.Colors[col.Key] = col.Value;
                     switch (col.Key)
                     {
                         case "_Color":
@@ -1036,6 +1038,13 @@ namespace AnimeStudio
                     track.BlendShape.ChannelName = channelName;
                 }
                 track.BlendShape.Keyframes.Add(new ImportedKeyframe<float>(time, data[curveIndex++ + offset]));
+            }
+            else if (binding.typeID == ClassIDType.Animator && binding.path == 0)
+            {
+                // Humanoid curves (root motion, body and finger muscles); the viewer poses them through the Avatar.
+                if (!iAnim.HumanCurves.TryGetValue(binding.attribute, out var curve))
+                    iAnim.HumanCurves[binding.attribute] = curve = new List<ImportedKeyframe<float>>();
+                curve.Add(new ImportedKeyframe<float>(time, data[curveIndex++ + offset]));
             }
             else if (binding.typeID == ClassIDType.Transform)
             {

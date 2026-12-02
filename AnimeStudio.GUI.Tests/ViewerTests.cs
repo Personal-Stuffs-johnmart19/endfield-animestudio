@@ -51,7 +51,8 @@ internal static class ViewerTests
         model.AnimationList.Add(animation);
 
         var scene = ViewerScene.FromImported("rig", model);
-        var animator = new ViewerAnimator(model, scene, animation);
+        Expect(ViewerRenderer.ShaderSources.All(s => s.All(c => c < 128)), "the viewer shaders are ASCII (the GL source length counts characters)");
+        var animator = new ViewerAnimator(model, scene, animation) { SkinOnCpu = true };
         Expect(animator.SkinnedMeshes == 1 && animator.AnimatedFrames == 1 && Math.Abs(animator.Duration - 1) < 1e-6, "the rig and its track are found");
         animator.Apply(0.5f);
         var v = scene.Meshes[0].Vertices;

@@ -136,6 +136,7 @@ namespace AnimeStudio.GUI
                     Kind = kind,
                     Animations = clips.Select(c => c.m_Name).ToList(),
                     LoadAnimation = index => new ModelConverter(animator, Options(), new[] { clips[index] }),
+                    Avatar = animator.m_Avatar.TryGet(out var avatar) ? avatar : null,
                 };
             }
             switch (item.Asset)

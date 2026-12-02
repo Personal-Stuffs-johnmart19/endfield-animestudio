@@ -20,15 +20,30 @@ namespace AnimeStudio.GUI.Viewer
         private readonly Dictionary<ImportedFrame, ImportedAnimationKeyframedTrack> _tracks = new();
         private readonly List<ViewerMesh> _skinned = new();
         private readonly List<ViewerMesh> _rigid = new();
+        private readonly ViewerHumanoid? _humanoid;
+        private readonly ImportedKeyframedAnimation _animation;
+        /// <summary>Human bones by the transform path the avatar names them with.</summary>
+        private readonly Dictionary<string, ImportedFrame> _humanFrames = new(StringComparer.Ordinal);
+        private Dictionary<ImportedFrame, (Quaternion Rotation, Vector3? Position)> _humanPose = new();
 
         public string Name { get; }
         public float Duration { get; }
         public int AnimatedFrames => _tracks.Count;
         public int SkinnedMeshes => _skinned.Count;
+        /// <summary>Human bones posed from muscle curves through the Avatar (0 for generic clips).</summary>
+        public int HumanBones => _humanFrames.Count;
 
-        public ViewerAnimator(IImported model, ViewerScene scene, ImportedKeyframedAnimation animation)
+        public ViewerAnimator(IImported model, ViewerScene scene, ImportedKeyframedAnimation animation, ViewerHumanoid? humanoid = null)
         {
             _model = model;
+            _animation = animation;
+            if (humanoid != null && humanoid.HasHumanCurves(animation) && model.RootFrame != null)
+            {
+                _humanoid = humanoid;
+                foreach (var path in humanoid.BonePaths)
+                    if ((path.Length == 0 ? model.RootFrame : model.RootFrame.FindFrameByPath(model.RootFrame.Name + "/" + path) ?? model.RootFrame.FindFrameByPath(path)) is { } frame)
+                        _humanFrames[path] = frame;
+            }
             Name = animation.Name;
             foreach (var track in animation.TrackList)
             {
@@ -38,10 +53,11 @@ namespace AnimeStudio.GUI.Viewer
                     _tracks[frame] = track;
             }
             Duration = animation.TrackList.SelectMany(t => t.Translations.Select(k => k.time).Concat(t.Rotations.Select(k => k.time)).Concat(t.Scalings.Select(k => k.time)))
+                .Concat(animation.HumanCurves.Values.SelectMany(c => c.Select(k => k.time)))
                 .DefaultIfEmpty(0).Max();
             foreach (var mesh in scene.Meshes)
             {
-                if (mesh.Skinned && mesh.Source != null)
+                if (mesh.Skinned && mesh.Source != null && mesh.BoneFrames != null)
                     _skinned.Add(mesh);
                 else if (mesh.Frame != null)
                     _rigid.Add(mesh);
@@ -54,12 +70,25 @@ namespace AnimeStudio.GUI.Viewer
             if (Duration > 0)
                 time %= Duration;
             var worlds = new Dictionary<ImportedFrame, Matrix4>();
+            PoseHumanoid(time);
             Matrix4 World(ImportedFrame frame)
             {
                 if (worlds.TryGetValue(frame, out var cached))
                     return cached;
-                var local = Local(frame, time);
-                var world = frame.Parent == null ? local : local * World(frame.Parent);
+                Matrix4 world;
+                if (_humanPose.TryGetValue(frame, out var human))
+                {
+                    // A human bone takes its world rotation from the humanoid pose; its position follows its parent
+                    // (except the hips, which take the root motion).
+                    var parent = frame.Parent == null ? Matrix4.Identity : World(frame.Parent);
+                    var position = human.Position ?? Vector3.TransformPosition(new Vector3(frame.LocalPosition.X, frame.LocalPosition.Y, frame.LocalPosition.Z), parent);
+                    world = Matrix4.CreateScale(frame.LocalScale.X, frame.LocalScale.Y, frame.LocalScale.Z) * Matrix4.CreateFromQuaternion(human.Rotation) * Matrix4.CreateTranslation(position);
+                }
+                else
+                {
+                    var local = Local(frame, time);
+                    world = frame.Parent == null ? local : local * World(frame.Parent);
+                }
                 worlds[frame] = world;
                 return world;
             }
@@ -67,8 +96,35 @@ namespace AnimeStudio.GUI.Viewer
                 mesh.World = World(mesh.Frame!);
             foreach (var mesh in _skinned)
             {
-                var fallback = mesh.Frame == null ? Matrix4.Identity : World(mesh.Frame);
-                ViewerSkinning.Apply(mesh.Source!, ViewerScene.SkinMatrices(_model.RootFrame, mesh.Source!, World), fallback, mesh.Vertices);
+                // The GPU blends the palette; the CPU copy of the skinned vertices is only refreshed on request.
+                mesh.Palette = ViewerScene.Palette(mesh.Source!, mesh.BoneFrames!, mesh.Frame, World);
+                mesh.PaletteVersion++;
+                if (SkinOnCpu)
+                    ViewerSkinning.Apply(mesh.Source!, mesh.Palette[..^1], mesh.Palette[^1], mesh.Vertices);
+            }
+        }
+
+        /// <summary>Also skins the vertices on the CPU (for checks that read them back).</summary>
+        public bool SkinOnCpu { get; set; }
+
+        /// <summary>
+        /// The humanoid pose in the converted (mirrored) space under the Animator: Unity rotations (x, y, z, w) become
+        /// (x, -y, -z, w), positions (x, y, z) become (-x, y, z), then the Animator's world transform applies.
+        /// </summary>
+        private void PoseHumanoid(float time)
+        {
+            _humanPose = new Dictionary<ImportedFrame, (Quaternion, Vector3?)>();
+            if (_humanoid == null || _model.RootFrame == null)
+                return;
+            var animatorWorld = ViewerScene.WorldOf(_model.RootFrame);
+            var animatorRotation = animatorWorld.ExtractRotation();
+            foreach (var (path, (rotation, position)) in _humanoid.Pose(_animation, time))
+            {
+                if (!_humanFrames.TryGetValue(path, out var frame))
+                    continue;
+                var mirrored = new Quaternion(rotation.X, -rotation.Y, -rotation.Z, rotation.W);
+                Vector3? world = position is { } p ? Vector3.TransformPosition(new Vector3(-p.X, p.Y, p.Z), animatorWorld) : null;
+                _humanPose[frame] = (animatorRotation * mirrored, world);
             }
         }
 

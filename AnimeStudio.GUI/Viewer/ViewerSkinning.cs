@@ -26,6 +26,43 @@ namespace AnimeStudio.GUI.Viewer
             mesh.BoneList is { Count: > 0 } && mesh.VertexList.Any(v => v.Weights is { Length: > 0 } w && w.Any(x => x > 0));
 
         /// <summary>
+        /// Four bone slots per vertex for GPU skinning, weights normalised to 1. A vertex without usable weights takes the
+        /// slot after the last bone (the palette's fallback: the mesh's own frame).
+        /// </summary>
+        internal static (int[] Indices, float[] Weights) Influences(ImportedMesh source)
+        {
+            var count = source.VertexList.Count;
+            var bones = source.BoneList.Count;
+            var indices = new int[count * 4];
+            var weights = new float[count * 4];
+            for (var v = 0; v < count; v++)
+            {
+                var vertex = source.VertexList[v];
+                var slot = 0;
+                var total = 0f;
+                if (vertex.BoneIndices != null && vertex.Weights != null)
+                    for (var i = 0; i < Math.Min(vertex.BoneIndices.Length, vertex.Weights.Length) && slot < 4; i++)
+                    {
+                        if (vertex.Weights[i] <= 0 || vertex.BoneIndices[i] < 0 || vertex.BoneIndices[i] >= bones)
+                            continue;
+                        indices[v * 4 + slot] = vertex.BoneIndices[i];
+                        weights[v * 4 + slot] = vertex.Weights[i];
+                        total += vertex.Weights[i];
+                        slot++;
+                    }
+                if (total <= 0)
+                {
+                    indices[v * 4] = bones;
+                    weights[v * 4] = 1;
+                    continue;
+                }
+                for (var i = 0; i < slot; i++)
+                    weights[v * 4 + i] /= total;
+            }
+            return (indices, weights);
+        }
+
+        /// <summary>
         /// Writes the skinned positions and normals of a mesh's vertices (in world space) into an interleaved vertex array.
         /// <paramref name="skin"/> holds bind pose × bone world per bone; <paramref name="fallback"/> is used for vertices
         /// without weights.

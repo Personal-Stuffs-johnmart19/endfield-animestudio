@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 
@@ -10,7 +11,7 @@ namespace AnimeStudio.GUI.Viewer
     using Vector4 = OpenTK.Mathematics.Vector4;
 
     /// <summary>
-    /// Draws a <see cref="ViewerScene"/> with OpenGL 3.3 core: textured, two-sided Lambert lighting with alpha cutout, an
+    /// Draws a <see cref="ViewerScene"/> with OpenGL 3.3 core: GPU (vertex shader) skinning, textured, two-sided Lambert lighting with alpha cutout, an
     /// optional wireframe, and a ground grid. Owns the GL objects of the scene it was given.
     /// </summary>
     internal sealed class ViewerRenderer : IDisposable
@@ -21,18 +22,31 @@ namespace AnimeStudio.GUI.Viewer
             layout(location = 1) in vec3 aNormal;
             layout(location = 2) in vec2 aUv;
             layout(location = 3) in vec4 aColor;
+            layout(location = 4) in ivec4 aBones;
+            layout(location = 5) in vec4 aWeights;
             uniform mat4 uModel;
+            uniform int uSkinned;
+            uniform samplerBuffer uPalette;
             uniform mat4 uView;
             uniform mat4 uProjection;
             out vec3 vNormal;
             out vec2 vUv;
             out vec4 vColor;
+            mat4 Bone(int index)
+            {
+                int texel = index * 4;
+                return mat4(texelFetch(uPalette, texel), texelFetch(uPalette, texel + 1), texelFetch(uPalette, texel + 2), texelFetch(uPalette, texel + 3));
+            }
             void main()
             {
-                vNormal = mat3(transpose(inverse(uModel))) * aNormal;
+                // Linear blend skinning on the GPU: the palette holds bind pose * bone world per bone.
+                mat4 model = uSkinned == 1
+                    ? Bone(aBones.x) * aWeights.x + Bone(aBones.y) * aWeights.y + Bone(aBones.z) * aWeights.z + Bone(aBones.w) * aWeights.w
+                    : uModel;
+                vNormal = mat3(transpose(inverse(model))) * aNormal;
                 vUv = aUv;
                 vColor = aColor;
-                gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
+                gl_Position = uProjection * uView * model * vec4(aPosition, 1.0);
             }
             """;
 
@@ -46,6 +60,8 @@ namespace AnimeStudio.GUI.Viewer
             uniform int uLighting;
             uniform vec3 uLight;
             uniform vec4 uFlat;
+            uniform int uShading;
+            uniform vec3 uTint;
             out vec4 fragColor;
             void main()
             {
@@ -55,6 +71,13 @@ namespace AnimeStudio.GUI.Viewer
                     return;
                 }
                 vec4 base = uHasTexture == 1 ? texture(uTexture, vUv) : vec4(0.78, 0.78, 0.8, 1.0);
+                if (uShading == 1)
+                {
+                    // Eye: the texture is a premultiplied iris layer; composite it, tinted, over the eye white.
+                    vec3 iris = base.a > 0.004 ? clamp(base.rgb / base.a, 0.0, 1.0) : vec3(0.0);
+                    float cover = clamp(base.a * 4.0, 0.0, 1.0);
+                    base = vec4(mix(vec3(0.97), iris * uTint, cover), 1.0);
+                }
                 base *= vColor;
                 if (base.a < 0.08)
                     discard;
@@ -70,7 +93,8 @@ namespace AnimeStudio.GUI.Viewer
 
         private sealed class GpuMesh
         {
-            public int Vao, Vbo, Ebo;
+            public int Vao, Vbo, Ebo, BoneVbo, WeightVbo, PaletteBuffer, PaletteTexture;
+            public int PaletteVersion = -1;
             public required ViewerMesh Mesh;
         }
 
@@ -105,8 +129,13 @@ namespace AnimeStudio.GUI.Viewer
             _gridVbo = GL.GenBuffer();
         }
 
+        /// <summary>The shader sources (ASCII only: the GL entry point is given the length in characters, not UTF-8 bytes).</summary>
+        internal static IEnumerable<string> ShaderSources => new[] { MeshVertex, MeshFragment };
+
         private void Attach(ShaderType type, string source)
         {
+            if (source.Any(c => c > 127))
+                throw new InvalidOperationException($"The viewer {type} source has non-ASCII characters, which the driver would truncate.");
             var shader = GL.CreateShader(type);
             GL.ShaderSource(shader, source);
             GL.CompileShader(shader);
@@ -146,7 +175,8 @@ namespace AnimeStudio.GUI.Viewer
                 var gpu = new GpuMesh { Mesh = mesh, Vao = GL.GenVertexArray(), Vbo = GL.GenBuffer(), Ebo = GL.GenBuffer() };
                 GL.BindVertexArray(gpu.Vao);
                 GL.BindBuffer(BufferTarget.ArrayBuffer, gpu.Vbo);
-                GL.BufferData(BufferTarget.ArrayBuffer, mesh.Vertices.Length * sizeof(float), mesh.Vertices, BufferUsageHint.StaticDraw);
+                var source = mesh.Skinned && mesh.BindVertices != null ? mesh.BindVertices : mesh.Vertices;
+                GL.BufferData(BufferTarget.ArrayBuffer, source.Length * sizeof(float), source, BufferUsageHint.StaticDraw);
                 GL.BindBuffer(BufferTarget.ElementArrayBuffer, gpu.Ebo);
                 GL.BufferData(BufferTarget.ElementArrayBuffer, mesh.Indices.Length * sizeof(int), mesh.Indices, BufferUsageHint.StaticDraw);
                 var stride = ViewerMesh.Stride * sizeof(float);
@@ -156,17 +186,53 @@ namespace AnimeStudio.GUI.Viewer
                 GL.VertexAttribPointer(3, 4, VertexAttribPointerType.Float, false, stride, 8 * sizeof(float));
                 for (var i = 0; i < 4; i++)
                     GL.EnableVertexAttribArray(i);
+                if (mesh.Skinned && mesh.SkinIndices != null && mesh.SkinWeights != null)
+                {
+                    gpu.BoneVbo = GL.GenBuffer();
+                    GL.BindBuffer(BufferTarget.ArrayBuffer, gpu.BoneVbo);
+                    GL.BufferData(BufferTarget.ArrayBuffer, mesh.SkinIndices.Length * sizeof(int), mesh.SkinIndices, BufferUsageHint.StaticDraw);
+                    GL.VertexAttribIPointer(4, 4, VertexAttribIntegerType.Int, 4 * sizeof(int), IntPtr.Zero);
+                    GL.EnableVertexAttribArray(4);
+                    gpu.WeightVbo = GL.GenBuffer();
+                    GL.BindBuffer(BufferTarget.ArrayBuffer, gpu.WeightVbo);
+                    GL.BufferData(BufferTarget.ArrayBuffer, mesh.SkinWeights.Length * sizeof(float), mesh.SkinWeights, BufferUsageHint.StaticDraw);
+                    GL.VertexAttribPointer(5, 4, VertexAttribPointerType.Float, false, 4 * sizeof(float), 0);
+                    GL.EnableVertexAttribArray(5);
+                    gpu.PaletteBuffer = GL.GenBuffer();
+                    gpu.PaletteTexture = GL.GenTexture();
+                }
                 _meshes.Add(gpu);
             }
             GL.BindVertexArray(0);
             Frame();
         }
 
-        /// <summary>Re-uploads the vertices of a mesh whose positions changed (skinned animation).</summary>
+        /// <summary>Uploads a skinned mesh's palette when its pose changed (16 floats per matrix, rows in memory order).</summary>
+        private static void UploadPalette(GpuMesh gpu)
+        {
+            var palette = gpu.Mesh.Palette;
+            var floats = new float[Math.Max(1, palette.Length) * 16];
+            for (var i = 0; i < palette.Length; i++)
+            {
+                var m = palette[i];
+                var o = i * 16;
+                floats[o] = m.M11; floats[o + 1] = m.M12; floats[o + 2] = m.M13; floats[o + 3] = m.M14;
+                floats[o + 4] = m.M21; floats[o + 5] = m.M22; floats[o + 6] = m.M23; floats[o + 7] = m.M24;
+                floats[o + 8] = m.M31; floats[o + 9] = m.M32; floats[o + 10] = m.M33; floats[o + 11] = m.M34;
+                floats[o + 12] = m.M41; floats[o + 13] = m.M42; floats[o + 14] = m.M43; floats[o + 15] = m.M44;
+            }
+            GL.BindBuffer(BufferTarget.TextureBuffer, gpu.PaletteBuffer);
+            GL.BufferData(BufferTarget.TextureBuffer, floats.Length * sizeof(float), floats, BufferUsageHint.StreamDraw);
+            GL.BindTexture(TextureTarget.TextureBuffer, gpu.PaletteTexture);
+            GL.TexBuffer(TextureBufferTarget.TextureBuffer, SizedInternalFormat.Rgba32f, gpu.PaletteBuffer);
+            gpu.PaletteVersion = gpu.Mesh.PaletteVersion;
+        }
+
+        /// <summary>Re-uploads the vertices of a rigid mesh whose positions changed (skinned meshes are posed by their palette).</summary>
         public void UpdateVertices(ViewerMesh mesh)
         {
             var gpu = _meshes.Find(m => ReferenceEquals(m.Mesh, mesh));
-            if (gpu == null)
+            if (gpu == null || gpu.PaletteBuffer != 0)
                 return;
             GL.BindBuffer(BufferTarget.ArrayBuffer, gpu.Vbo);
             GL.BufferSubData(BufferTarget.ArrayBuffer, IntPtr.Zero, mesh.Vertices.Length * sizeof(float), mesh.Vertices);
@@ -226,6 +292,8 @@ namespace AnimeStudio.GUI.Viewer
             var eyeDirection = (Target - (Target + Distance * new Vector3(MathF.Cos(Pitch) * MathF.Sin(Yaw), MathF.Sin(Pitch), MathF.Cos(Pitch) * MathF.Cos(Yaw)))).Normalized();
             GL.Uniform3(GL.GetUniformLocation(_program, "uLight"), -eyeDirection + new Vector3(0.3f, 0.6f, 0.2f));
             GL.Uniform1(GL.GetUniformLocation(_program, "uTexture"), 0);
+            GL.Uniform1(GL.GetUniformLocation(_program, "uPalette"), 1);
+            GL.Uniform1(GL.GetUniformLocation(_program, "uSkinned"), 0);
 
             if (Grid && _gridLines > 0)
             {
@@ -244,9 +312,23 @@ namespace AnimeStudio.GUI.Viewer
             {
                 var model = gpu.Mesh.World;
                 GL.UniformMatrix4(GL.GetUniformLocation(_program, "uModel"), false, ref model);
+                var skinned = gpu.PaletteBuffer != 0;
+                if (skinned)
+                {
+                    if (gpu.PaletteVersion != gpu.Mesh.PaletteVersion || gpu.PaletteVersion < 0)
+                        UploadPalette(gpu);
+                    GL.ActiveTexture(TextureUnit.Texture1);
+                    GL.BindTexture(TextureTarget.TextureBuffer, gpu.PaletteTexture);
+                    GL.ActiveTexture(TextureUnit.Texture0);
+                }
+                GL.Uniform1(GL.GetUniformLocation(_program, "uSkinned"), skinned ? 1 : 0);
                 GL.BindVertexArray(gpu.Vao);
                 foreach (var part in gpu.Mesh.Parts)
                 {
+                    if (part.Shading == ViewerShading.Hidden)
+                        continue;
+                    GL.Uniform1(GL.GetUniformLocation(_program, "uShading"), part.Shading == ViewerShading.Eye ? 1 : 0);
+                    GL.Uniform3(GL.GetUniformLocation(_program, "uTint"), part.Tint);
                     var textured = Textures && part.Texture >= 0 && part.Texture < _textures.Count;
                     GL.Uniform1(GL.GetUniformLocation(_program, "uHasTexture"), textured ? 1 : 0);
                     GL.BindTexture(TextureTarget.Texture2D, textured ? _textures[part.Texture] : 0);
@@ -276,6 +358,13 @@ namespace AnimeStudio.GUI.Viewer
                 GL.DeleteVertexArray(gpu.Vao);
                 GL.DeleteBuffer(gpu.Vbo);
                 GL.DeleteBuffer(gpu.Ebo);
+                if (gpu.PaletteBuffer != 0)
+                {
+                    GL.DeleteBuffer(gpu.BoneVbo);
+                    GL.DeleteBuffer(gpu.WeightVbo);
+                    GL.DeleteBuffer(gpu.PaletteBuffer);
+                    GL.DeleteTexture(gpu.PaletteTexture);
+                }
             }
             _meshes.Clear();
             foreach (var texture in _textures)

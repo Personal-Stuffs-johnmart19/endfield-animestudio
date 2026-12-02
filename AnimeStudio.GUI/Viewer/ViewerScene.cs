@@ -16,7 +16,22 @@ namespace AnimeStudio.GUI.Viewer
     internal sealed record ViewerTexture(string Name, int Width, int Height, byte[] Rgba);
 
     /// <summary>One draw range of a mesh with its diffuse texture (index into <see cref="ViewerScene.Textures"/>, or -1).</summary>
-    internal sealed record ViewerPart(int Start, int Count, int Texture);
+    internal sealed record ViewerPart(int Start, int Count, int Texture)
+    {
+        public ViewerShading Shading { get; init; } = ViewerShading.Opaque;
+        /// <summary>The iris tint of an <see cref="ViewerShading.Eye"/> part.</summary>
+        public OpenTK.Mathematics.Vector3 Tint { get; init; } = OpenTK.Mathematics.Vector3.One;
+    }
+
+    /// <summary>How a part is drawn: as its texture, as a character eye, or not at all (masks and overlays).</summary>
+    internal enum ViewerShading
+    {
+        Opaque,
+        /// <summary>Character NPR eyes: a mostly transparent iris layer (premultiplied) over the eye white, tinted.</summary>
+        Eye,
+        /// <summary>Parts whose only texture is a mask or shadow overlay; drawing the mask as colour covers the surface.</summary>
+        Hidden,
+    }
 
     /// <summary>
     /// A mesh placed in the scene: interleaved vertices (position 3, normal 3, uv 2, colour 4) and triangle indices, drawn
@@ -36,6 +51,17 @@ namespace AnimeStudio.GUI.Viewer
         /// <summary>Drawn by its bones (vertices already in world space).</summary>
         public bool Skinned { get; init; }
         public int VertexCount => Vertices.Length / Stride;
+
+        // GPU skinning: bind-space vertices, four bone slots per vertex (weights normalised; weightless vertices use the
+        // last palette slot, the mesh's own frame) and the palette of bind pose × bone world matrices for the current pose.
+        public float[]? BindVertices { get; init; }
+        public int[]? SkinIndices { get; init; }
+        public float[]? SkinWeights { get; init; }
+        /// <summary>The frames of <see cref="Source"/>'s bones (null where a bone is missing), resolved once.</summary>
+        public ImportedFrame?[]? BoneFrames { get; init; }
+        public Matrix4[] Palette { get; set; } = Array.Empty<Matrix4>();
+        /// <summary>Bumped whenever <see cref="Palette"/> changes, so the renderer re-uploads it.</summary>
+        public int PaletteVersion { get; set; }
     }
 
     /// <summary>What the viewer draws: meshes with their world transforms and the textures they use. Holds no GL state.</summary>
@@ -94,6 +120,25 @@ namespace AnimeStudio.GUI.Viewer
                     scene.Textures.Add(texture);
                 return index;
             }
+            ViewerPart PartOf(int start, int count, string? materialName)
+            {
+                var material = materialName == null ? null : ImportedHelpers.FindMaterial(materialName, model.MaterialList);
+                var texture = TextureOf(materialName);
+                var diffuse = material?.Textures?.FirstOrDefault(t => t.Dest == 0)?.Name;
+                // A mask or shadow overlay as the only texture (eye-white shadow, decals) is not colour: skip the part.
+                if (diffuse != null && LooksLikeDataMap(Path.GetFileNameWithoutExtension(diffuse)))
+                    return new ViewerPart(start, count, texture) { Shading = ViewerShading.Hidden };
+                if (material?.ShaderName is { } shader && shader.EndsWith("_Eye", StringComparison.OrdinalIgnoreCase) && material.Colors.Any(c => c.Key.StartsWith("_Eye", StringComparison.Ordinal)))
+                {
+                    // Endfield eyes (HGRP/CharacterNPR_Eye): the iris tint is the scattering colour (HDR, normalised here).
+                    var tint = material.Colors.TryGetValue("_EyeScatteringColor", out var s) ? new Vector3(s.R, s.G, s.B) : Vector3.One;
+                    if (material.Colors.TryGetValue("_EyeTintColor", out var t))
+                        tint *= new Vector3(t.R, t.G, t.B);
+                    var peak = MathF.Max(tint.X, MathF.Max(tint.Y, tint.Z));
+                    return new ViewerPart(start, count, texture) { Shading = ViewerShading.Eye, Tint = peak > 0 ? tint / peak : Vector3.One };
+                }
+                return new ViewerPart(start, count, texture);
+            }
 
             // Models carry LOD copies (…/lod0/…, …_lod1); draw only the most detailed level present.
             int Lod(ImportedMesh m) => m.Path != null && LodPattern.Match(m.Path) is { Success: true } l ? int.Parse(l.Groups[1].Value, CultureInfo.InvariantCulture) : -1;
@@ -134,14 +179,23 @@ namespace AnimeStudio.GUI.Viewer
                     foreach (var face in submesh.FaceList)
                         foreach (var index in face.VertexIndices)
                             indices.Add(submesh.BaseVertex + index);
-                    parts.Add(new ViewerPart(start, indices.Count - start, TextureOf(submesh.Material)));
+                    parts.Add(PartOf(start, indices.Count - start, submesh.Material));
                 }
                 var world = frame == null ? Matrix4.Identity : WorldOf(frame);
                 var skinned = model.RootFrame != null && ViewerSkinning.IsSkinned(mesh);
+                float[]? bind = null;
+                int[]? skinIndices = null;
+                float[]? skinWeights = null;
+                ImportedFrame?[]? boneFrames = null;
+                var palette = Array.Empty<Matrix4>();
                 if (skinned)
                 {
-                    // As Unity draws it: bind pose × the bones' current world, in world space.
-                    ViewerSkinning.Apply(mesh, SkinMatrices(model.RootFrame!, mesh, WorldOf), world, vertices);
+                    bind = (float[])vertices.Clone();
+                    boneFrames = mesh.BoneList.Select(b => b.Path == null ? null : model.RootFrame!.FindFrameByPath(b.Path)).ToArray();
+                    (skinIndices, skinWeights) = ViewerSkinning.Influences(mesh);
+                    palette = Palette(mesh, boneFrames, frame, WorldOf);
+                    // As Unity draws it: bind pose × the bones' current world, in world space (kept on the CPU for bounds).
+                    ViewerSkinning.Apply(mesh, palette[..^1], world, vertices);
                     world = Matrix4.Identity;
                 }
                 scene.Meshes.Add(new ViewerMesh
@@ -154,6 +208,11 @@ namespace AnimeStudio.GUI.Viewer
                     Source = mesh,
                     Frame = frame,
                     Skinned = skinned,
+                    BindVertices = bind,
+                    SkinIndices = skinIndices,
+                    SkinWeights = skinWeights,
+                    BoneFrames = boneFrames,
+                    Palette = palette,
                 });
             }
             if (scene.Meshes.All(m => m.Vertices.Length == 0 || NormalsMissing(m)))
@@ -174,6 +233,20 @@ namespace AnimeStudio.GUI.Viewer
                 var frame = bone.Path == null ? null : root.FindFrameByPath(bone.Path);
                 result[b] = frame == null ? (mesh.Frame == null ? Matrix4.Identity : world(mesh.Frame)) : ViewerSkinning.ToRowMatrix(bone.Matrix) * world(frame);
             }
+            return result;
+        }
+
+        /// <summary>
+        /// The skinning palette of a mesh: bind pose × bone world per bone (resolved frames), then the mesh's own frame world
+        /// as the last slot for weightless vertices.
+        /// </summary>
+        internal static Matrix4[] Palette(ImportedMesh mesh, ImportedFrame?[] boneFrames, ImportedFrame? meshFrame, Func<ImportedFrame, Matrix4> world)
+        {
+            var fallback = meshFrame == null ? Matrix4.Identity : world(meshFrame);
+            var result = new Matrix4[boneFrames.Length + 1];
+            for (var b = 0; b < boneFrames.Length; b++)
+                result[b] = boneFrames[b] is { } frame ? ViewerSkinning.ToRowMatrix(mesh.BoneList[b].Matrix) * world(frame) : fallback;
+            result[^1] = fallback;
             return result;
         }
 
