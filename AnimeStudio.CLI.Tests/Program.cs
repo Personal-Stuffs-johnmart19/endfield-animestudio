@@ -77,6 +77,42 @@ static class Program
     /// The story step keeps only the exact DialogTree type as a graph, accepts the NaN/Infinity literals the game writes
     /// (keeping the original bytes), re-encodes GBK payloads, and indexes each range's rows once.
     /// </summary>
+    private static void TestReleaseInfo()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "animestudio-release-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(root);
+            // Only the release keys of config.ini are kept (a plain-text config is read as is).
+            var config = Path.Combine(root, "config.ini");
+            File.WriteAllText(config, "[Game]
+version=1.7.2
+appcode=APP
+channel=6
+sub_channel=6
+uninstall_params=\"x\"
+");
+            var values = EndfieldReleaseInfo.ReadLauncherConfig(config)!;
+            AssertEqual("1.7.2|APP|6", $"{values["version"]}|{values["appcode"]}|{values["sub_channel"]}", "launcher config");
+            AssertEqual(null, values["uninstall_params"], "config keys outside the release are dropped");
+            // A resource index: Base64 of the JSON with each byte offset by the repeating key.
+            var key = Encoding.ASCII.GetBytes("Assets/Beyond/DynamicAssets/Gameplay/UI/Fonts/");
+            var plain = Encoding.UTF8.GetBytes("{\"isInitial\":false,\"version\":\"12286495-6\",\"rebootVersion\":\"\",\"files\":[{\"size\":5},{\"size\":7}]}");
+            var index = Path.Combine(root, "index_main.json");
+            File.WriteAllText(index, Convert.ToBase64String(plain.Select((v, i) => unchecked((byte)(v + key[i % key.Length]))).ToArray()));
+            var read = EndfieldReleaseInfo.ReadIndex(index)!;
+            AssertEqual("12286495-6|2|12", $"{read["version"]}|{read["files"]}|{read["bytes"]}", "resource index");
+            AssertEqual(null, EndfieldReleaseInfo.ReadIndex(Path.Combine(root, "missing.json")), "absent index");
+            if (!EndfieldDecompileGame.Profiles["server"].Contains("release"))
+                throw new InvalidDataException("The server profile writes the release identity.");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static void TestCodeIndexViews()
     {
         // send_sites: top-level Proto types and ProtoBufFactory.Allocate<T> arguments, outside Proto's own methods.
@@ -381,6 +417,7 @@ static class Program
         TestEndfieldFactoryDataTextDecoding();
         TestEndfieldStoryGraphs();
         TestCodeIndexViews();
+        TestReleaseInfo();
         TestEndfieldFileTree();
         TestTexture2DNativeMipLayout();
         TestEnemySettlementBattleGraphPayload();

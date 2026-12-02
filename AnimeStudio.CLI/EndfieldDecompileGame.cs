@@ -28,7 +28,7 @@ namespace AnimeStudio.CLI
     internal static class EndfieldDecompileGame
     {
         internal const string Command = "decompile-game";
-        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "memorypack", "flatbuffers", "terrain", "iv", "ifix", "story", "cabmaps", "assets", "loose", "unity", "report", "resources" };
+        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "release", "memorypack", "flatbuffers", "terrain", "iv", "ifix", "story", "cabmaps", "assets", "loose", "unity", "report", "resources" };
         internal const string UnityProjectFolder = "unity-project";
 
         /// <summary>VFS blocks whose files are FlatBuffers (plain or LZ4Inv-compressed).</summary>
@@ -42,7 +42,7 @@ namespace AnimeStudio.CLI
         /// </summary>
         internal static readonly IReadOnlyDictionary<string, string[]> Profiles = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
-            ["server"] = new[] { "il2cpp", "vfs", "index", "memorypack", "ifix", "story" },
+            ["server"] = new[] { "il2cpp", "vfs", "index", "release", "memorypack", "ifix", "story" },
             ["research"] = DefaultSteps,
             ["full"] = Steps.Where(step => step != "resources").ToArray(),
         };
@@ -57,6 +57,8 @@ namespace AnimeStudio.CLI
               with every const and enum value)                                  -> il2cpp/
               vfs         vfs-extract of every block except Bundle and InitBundle           -> vfs/
               index       VFS index of every logical file in every block (JSONL)            -> index/vfs-index.jsonl
+              release     release identity: package (launcher config), native hashes, resource
+                          releases of the local indexes, VFS block versions (release-info)  -> release/release.json
               memorypack  JsonData and JsonLip* MemoryPack binaries to JSON                  -> json-decoded/
               flatbuffers DynamicStreaming and Streaming FlatBuffers to JSON (schemas from the
                           managed dump; native-schema buffers decoded structurally)          -> flatbuffers/
@@ -64,8 +66,8 @@ namespace AnimeStudio.CLI
               iv          Irradiance volumes: index JSON, inflated bricks, region cells   -> iv/
               ifix        InjectFix hot patches (IFixPatchOut): VM methods, patched methods
                           matched to managed and native code, per-method listings  -> ifix/
-              story       dialogue graphs (TextAssets declaring Beyond.Gameplay.DialogTree) and
-                          GBK JSON TextAssets from every bundle chunk, decoded in memory      -> story/
+              story       dialogue graphs (TextAssets declaring Beyond.Gameplay.DialogTree), GBK JSON
+                          TextAssets, InitBundle boot configs and the named network mask     -> story/
               cabmaps     CAB maps for Bundle, InitBundle and the Persistent overlay         -> cabmaps/
               assets      every bundle chunk exported (Convert) with the CAB maps           -> assets/<block>/<block-hash>/<chunk>/
               loose       byte-exact standalone Unity data and resources                    -> loose/
@@ -80,8 +82,8 @@ namespace AnimeStudio.CLI
               -o, --output <OUTPUT>    Output folder (required).
                   --resume <OUTPUT>    Resume a saved task using the options from its output folder.
                   --steps <LIST>       Comma list of steps. Defaults to decoding; loose copies and the Unity project are opt-in.
-                  --profile <NAME>     A named step set instead of --steps (the last of the two wins): server (il2cpp, vfs, index, memorypack, ifix,
-                                       story: what the local server reads, no bundle asset export), research (the
+                  --profile <NAME>     A named step set instead of --steps (the last of the two wins): server (il2cpp, vfs, index, release, memorypack,
+                                       ifix, story: what the local server reads, no bundle asset export), research (the
                                        default) or full (every step, also loose copies and the Unity project).
                   --il2cpp-outputs <LIST>  Add C# and/or ISIL to the managed dump (cs,isil or all).
                   --metadata <FILE>    Metadata from the same game build, if supplied separately.
@@ -96,6 +98,8 @@ namespace AnimeStudio.CLI
                                        under story/raw/.
                   --flatbuffers-structure  Also write an inferred structure (.structure.json) for every native-schema
                                        FlatBuffer (63k files, 6 GB on PC 1.7.2); without it they are written as .fb only.
+                  --release-online     In the release step, also ask the public launcher API for this channel's CDN
+                                       package and resource roots (not saved with the task).
                   --verify-md5         Explicitly request the default MD5 verification.
                   --require-fully-decoded  Return exit code 2 unless the default workflow completed with no undecoded VFS entries.
                   --redo <LIST>        Rebuild these finished steps (for example after an AnimeStudio update fixed them).
@@ -176,6 +180,7 @@ namespace AnimeStudio.CLI
             var verify = true;
             var verifyAssets = false;
             var keepRaw = false;
+            var releaseOnline = false;
             var flatBufferStructure = false;
             int? jobsOption = null;
             var online = new MissingFilesOptions();
@@ -245,6 +250,9 @@ namespace AnimeStudio.CLI
                         break;
                     case "--keep-raw":
                         keepRaw = true;
+                        break;
+                    case "--release-online":
+                        releaseOnline = true;
                         break;
                     case "--flatbuffers-structure":
                         flatBufferStructure = true;
@@ -407,7 +415,7 @@ namespace AnimeStudio.CLI
             {
                 if (!steps.Contains(step))
                     return false;
-                if (state.Done.ContainsKey(step) && outputExists && step != "assets" && step != "report")
+                if (state.Done.ContainsKey(step) && outputExists && step != "assets" && step != "report" && step != "release")
                 {
                     var fingerprint = StepFingerprint(step);
                     var recorded = state.StepInputs.TryGetValue(step, out var saved);
@@ -520,6 +528,14 @@ namespace AnimeStudio.CLI
                         if (done % 8 == 0 || done == total)
                             Progress("index", done, total);
                     });
+                });
+            // Release identity: cheap (a few hashes and indexes), so it is rewritten on every run.
+            if (Should("release"))
+                RunStep("release", () =>
+                {
+                    var release = EndfieldReleaseInfo.Build(game, roots, catalog, releaseOnline, Console.Out);
+                    EndfieldReleaseInfo.Write(release, Path.Combine(output, EndfieldReleaseInfo.OutputFolder, EndfieldReleaseInfo.OutputFile));
+                    Console.WriteLine($"[release] package {release["package"]!["version"]}, resources {release["resources"]!["release"]!["main"]}, VFS {release["vfs"]!["version"]}.");
                 });
             var decodedDir = Path.Combine(output, "json-decoded");
             var binaryBlocks = catalog.Where(e => e.CanonicalInfo is { } info && info.Chunks.Count > 0 &&

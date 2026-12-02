@@ -18,7 +18,7 @@ namespace AnimeStudio.CLI
                 return false;
 
             var command = args[0].ToLowerInvariant();
-            if (command is not ("il2cpp-dump" or "memorypack-decode" or EndfieldDecompileGame.Command or EndfieldResourceExport.Command or EndfieldVideoExport.Command or EndfieldInspectExtraction.Command or EndfieldGameVersionCli.Command or EndfieldMissingFiles.Command or EndfieldFlatBuffersCli.Command or EndfieldTerrainCli.Command or IFixCli.Command or EndfieldIrradianceVolumeCli.Command))
+            if (command is not ("il2cpp-dump" or "memorypack-decode" or EndfieldDecompileGame.Command or EndfieldResourceExport.Command or EndfieldVideoExport.Command or EndfieldInspectExtraction.Command or EndfieldGameVersionCli.Command or EndfieldReleaseInfo.Command or EndfieldMissingFiles.Command or EndfieldFlatBuffersCli.Command or EndfieldTerrainCli.Command or IFixCli.Command or EndfieldIrradianceVolumeCli.Command))
                 return false;
 
             try
@@ -33,6 +33,7 @@ namespace AnimeStudio.CLI
                         EndfieldVideoExport.Command => EndfieldVideoExport.Help,
                         EndfieldInspectExtraction.Command => EndfieldInspectExtraction.Help,
                         EndfieldGameVersionCli.Command => EndfieldGameVersionCli.Help,
+                        EndfieldReleaseInfo.Command => EndfieldReleaseInfo.Help,
                         EndfieldMissingFiles.Command => EndfieldMissingFiles.Help,
                         EndfieldFlatBuffersCli.Command => EndfieldFlatBuffersCli.Help,
                         EndfieldTerrainCli.Command => EndfieldTerrainCli.Help,
@@ -50,6 +51,7 @@ namespace AnimeStudio.CLI
                     EndfieldVideoExport.Command => EndfieldVideoExport.Run(args),
                     EndfieldInspectExtraction.Command => EndfieldInspectExtraction.Run(args),
                     EndfieldGameVersionCli.Command => EndfieldGameVersionCli.Run(args),
+                    EndfieldReleaseInfo.Command => EndfieldReleaseInfo.Run(args),
                     EndfieldMissingFiles.Command => EndfieldMissingFiles.Run(args),
                     EndfieldFlatBuffersCli.Command => EndfieldFlatBuffersCli.Run(args),
                     EndfieldTerrainCli.Command => EndfieldTerrainCli.Run(args),

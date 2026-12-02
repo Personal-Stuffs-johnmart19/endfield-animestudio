@@ -267,6 +267,8 @@ namespace AnimeStudio.GUI
                 selected.Add("vfs");
             if (_index.Checked || _resources.Checked)
                 selected.Add("index");
+            // The release identity (release/release.json) takes seconds, so it always runs, like the report.
+            selected.Add("release");
             if (_json.Checked)
                 selected.Add("memorypack");
             if (_flatBuffers.Checked)
