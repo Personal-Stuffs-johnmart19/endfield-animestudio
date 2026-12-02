@@ -22,6 +22,7 @@ namespace AnimeStudio.GUI
         private readonly CheckBox _dummyDll = new() { Text = "Dummy assemblies (MonoBehaviour fields)", Checked = true, AutoSize = true };
         private readonly CheckBox _map = new() { Text = "Address map (code browser)", Checked = true, AutoSize = true };
         private readonly CheckBox _memoryPack = new() { Text = "MemoryPack schema (JsonData)", Checked = true, AutoSize = true };
+        private readonly CheckBox _protocol = new() { Text = "Protocol (messages, packet ids, registry)", Checked = true, AutoSize = true };
         private readonly CheckBox _cs = new() { Text = "Diffable C# (about 2 min)", AutoSize = true };
         private readonly CheckBox _isil = new() { Text = "ISIL per type (slow: tens of minutes)", AutoSize = true };
         private readonly Button _start = new() { Text = "Dump", AutoSize = true };
@@ -69,7 +70,7 @@ namespace AnimeStudio.GUI
             layout.Controls.Add(Buttons(_unityVersion, new Label { Text = "Optional: read from globalgamemanagers when empty", AutoSize = true, Padding = new Padding(0, 6, 0, 0) }), 1, 3);
 
             var outputs = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
-            outputs.Controls.AddRange(new Control[] { _dummyDll, _map, _memoryPack, _cs, _isil });
+            outputs.Controls.AddRange(new Control[] { _dummyDll, _map, _memoryPack, _protocol, _cs, _isil });
             layout.Controls.Add(new Label { Text = "Outputs", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 4);
             layout.Controls.Add(outputs, 1, 4);
             layout.SetColumnSpan(outputs, 2);
@@ -150,6 +151,7 @@ namespace AnimeStudio.GUI
             if (_dummyDll.Checked) outputs |= ManagedDumpOutputs.DummyDll;
             if (_map.Checked) outputs |= ManagedDumpOutputs.AddressMap;
             if (_memoryPack.Checked) outputs |= ManagedDumpOutputs.MemoryPackSchema;
+            if (_protocol.Checked) outputs |= ManagedDumpOutputs.Protocol;
             if (_cs.Checked) outputs |= ManagedDumpOutputs.DiffableCs;
             if (_isil.Checked) outputs |= ManagedDumpOutputs.Isil;
             return outputs;

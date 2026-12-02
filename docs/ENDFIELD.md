@@ -347,4 +347,25 @@ Ranked by the number of files or users affected. See [ENDFIELD-AUDIT.md](ENDFIEL
 3. The GUI exports audio and video for external playback.
 4. The code browser shows C# and ISIL only from a dump made with those outputs; it does not decompile single methods on demand.
 5. Android: the ARM64 `libil2cpp.so` does not initialize in Cpp2IL (see above); the wrapped metadata is supported.
-6. IFixPatchOut stays raw. The observed 1.7.2 BundleManifest layout exports asset paths and bundle dependency tables. `StringPathHash.bin` and `InitStringPathHash.bin` decode to JSON hash and path lists, and `FacBoneTRS.bin` exports factory bone matrices.
+6. IFixPatchOut stays raw (the corpus decodes it with `scripts/decode-ifix.py`; see item 7). The observed 1.7.2 BundleManifest layout exports asset paths and bundle dependency tables. `StringPathHash.bin` and `InitStringPathHash.bin` decode to JSON hash and path lists, and `FacBoneTRS.bin` exports factory bone matrices.
+7. Corpus pipeline stages still outside AnimeStudio (`endfield-decompiled` `docs/PIPELINE.md`), in the order they
+   are being moved in. Goal: one `decompile-game` run from the game folder produces the whole corpus.
+
+   | Corpus stage | Today | AnimeStudio |
+   | --- | --- | --- |
+   | 1 Tables, JSON data, Lua | AnimeStudio `dump` | `decompile-game` `vfs`, `memorypack` (done) |
+   | 5–6 C# with method bodies | patched Cpp2IL `dll_il_recovery` + `ilspycmd` | not worth porting: on this x86-64 build IL recovery leaves essentially every body `throw null;` (109,499 of them in Gameplay.Beyond alone). Method logic comes from ISIL (`--il2cpp-outputs isil`) and native C |
+   | 8 Protocol schema and message registry | Python + capstone over `GameAssembly.dll`, ILSpy C# | **done**: `il2cpp` writes `protocol/schema.json`, `registry.json`, `endfield.proto` (Cpp2IL model + Iced); identical to the corpus for 1.7.2 (2,202 messages, 230 enums, 1,179 packet ids, 1,181 registrations) in ~30 s |
+   | iFix hot patch (`Gameplay.Beyond.patch.bytes`) | `scripts/decode-ifix.py` | to do: port the decoder (patched gameplay methods) |
+   | 2 Story TextAssets | `export-current-story.py`, `decode-story-textassets.py` | to do: decode dialogue TextAssets during `assets` |
+   | 8 Table schemas, feature catalogue, code database | `build-table-schemas.py`, `build-feature-catalogue.py`, `build-code-db.py` (SQLite) | to do |
+   | 4 Native metadata map (field offsets, constants) | `build-native-map.py`, `add-field-offsets.py`, `add-native-constants.py` | partly: `il2cpp-map.json`; field offsets and constants to do |
+   | 7 Native C (Ghidra) | Ghidra headless scripts (hours) | to do: a `native` step that drives Ghidra's headless analyzer from the app (plan, parallel workers, timeouts, retries) with Cpp2IL's names and types; Ghidra itself stays an external install |
+   | 10–11 Annotation, reports, release snapshot and compare | Python | to do after the stages above |
+
+   Every step must classify its inputs first and route each file type to the decoder that owns it, skipping files with
+   no value for the selected outputs (for example art-only Streaming FlatBuffers, terrain and irradiance volumes when
+   only server data is wanted) and reporting what it skipped and why, so a run spends no time on them.
+
+   The GUI model viewer still needs the CAB maps folder when it is not opened from a decompile output; it must build
+   or load them from the selected game folder.

@@ -35,8 +35,11 @@ namespace AnimeStudio.Il2Cpp
         /// <summary>Generated MemoryPack mirror schemas in memorypack-schema.json.</summary>
         MemoryPackSchema = 16,
 
-        Default = DummyDll | AddressMap | MemoryPackSchema,
-        All = DummyDll | Isil | DiffableCs | AddressMap | MemoryPackSchema,
+        /// <summary>The protobuf protocol (messages, enums, packet ids, message id registry) in protocol/.</summary>
+        Protocol = 32,
+
+        Default = DummyDll | AddressMap | MemoryPackSchema | Protocol,
+        All = DummyDll | Isil | DiffableCs | AddressMap | MemoryPackSchema | Protocol,
     }
 
     public sealed class ManagedDumpOptions
@@ -176,6 +179,7 @@ namespace AnimeStudio.Il2Cpp
                     result.MemoryPackMirrors = schema.Mirrors.Count;
                     schema.Save(Path.Combine(options.OutputDirectory, "memorypack-schema.json"));
                 });
+                Step(ManagedDumpOutputs.Protocol, "protocol", () => ProtocolExtractor.Extract(context, log).Save(Path.Combine(options.OutputDirectory, "protocol")));
                 Step(ManagedDumpOutputs.DummyDll, "DummyDll", () => RunFormat(context, "dll_default", options.OutputDirectory, "DummyDll"));
                 Step(ManagedDumpOutputs.DiffableCs, "cs", () => RunFormat(context, "diffable-cs", options.OutputDirectory, "cs"));
                 Step(ManagedDumpOutputs.Isil, "isil", () => RunFormat(context, "isil", options.OutputDirectory, "isil"));

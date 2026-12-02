@@ -35,7 +35,8 @@ namespace AnimeStudio.CLI
                    AnimeStudio.CLI.exe decompile-game --resume <OUTPUT>
 
             Decompile a whole Arknights: Endfield install in one resumable job:
-              il2cpp      Cpp2IL dump (DummyDll, il2cpp-map.json, memorypack-schema.json)   -> il2cpp/
+              il2cpp      Cpp2IL dump (DummyDll, il2cpp-map.json, memorypack-schema.json,
+              protocol/ schema, packet ids and message id registry)            -> il2cpp/
               vfs         vfs-extract of every block except Bundle and InitBundle           -> vfs/
               index       VFS index of every logical file in every block (JSONL)            -> index/vfs-index.jsonl
               memorypack  JsonData and JsonLip* MemoryPack binaries to JSON                  -> json-decoded/
@@ -771,6 +772,7 @@ namespace AnimeStudio.CLI
             if (!File.Exists(Path.Combine(directory, "dump-manifest.json")) ||
                 !File.Exists(Path.Combine(directory, "il2cpp-map.json")) ||
                 !File.Exists(Path.Combine(directory, "memorypack-schema.json")) ||
+                !File.Exists(Path.Combine(directory, "protocol", "registry.json")) ||
                 !Directory.Exists(Path.Combine(directory, "DummyDll")))
                 return false;
             if (outputs.HasFlag(ManagedDumpOutputs.DiffableCs) && !Directory.Exists(Path.Combine(directory, "cs")))

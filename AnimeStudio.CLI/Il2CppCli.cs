@@ -74,7 +74,7 @@ namespace AnimeStudio.CLI
               -o, --output <OUTPUT>          Output folder (required).
                   --metadata <PATH>          global-metadata.dat, when it is not next to the binary.
                   --unity-version <VERSION>  e.g. 2021.3.34f1; read from globalgamemanagers when omitted.
-                  --outputs <LIST>           Comma list of dummydll, map, memorypack, cs, isil, or default / all.
+                  --outputs <LIST>           Comma list of dummydll, map, memorypack, protocol, cs, isil, or default / all.
                                              [default: dummydll,map,memorypack]
 
             Output:
@@ -155,9 +155,10 @@ namespace AnimeStudio.CLI
                     "memorypack" => ManagedDumpOutputs.MemoryPackSchema,
                     "cs" or "diffable-cs" => ManagedDumpOutputs.DiffableCs,
                     "isil" => ManagedDumpOutputs.Isil,
+                    "protocol" or "proto" => ManagedDumpOutputs.Protocol,
                     "default" => ManagedDumpOutputs.Default,
                     "all" => ManagedDumpOutputs.All,
-                    _ => throw new ArgumentException($"Unknown output '{item}'; use dummydll, map, memorypack, cs, isil, default or all."),
+                    _ => throw new ArgumentException($"Unknown output '{item}'; use dummydll, map, memorypack, protocol, cs, isil, default or all."),
                 };
             }
             if (outputs == ManagedDumpOutputs.None)
