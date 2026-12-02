@@ -364,7 +364,7 @@ namespace AnimeStudio.GUI
             }
         }
 
-        private async Task StartAsync(EndfieldDecompileTask? task = null)
+        private async Task StartAsync(EndfieldDecompileTask? task = null, bool adopt = false)
         {
             var cli = FindCli();
             if (cli == null)
@@ -389,7 +389,8 @@ namespace AnimeStudio.GUI
             if (task == null && !await OfferMissingFilesAsync())
                 return;
             var output = _output.Text.Trim();
-            var arguments = task == null ? SelectedArguments(game, output) : new[] { "decompile-game", "--resume", output };
+            var arguments = (task == null ? SelectedArguments(game, output) : new[] { "decompile-game", "--resume", output })
+                .Concat(adopt ? new[] { "--adopt-existing" } : Array.Empty<string>()).ToList();
             var info = new ProcessStartInfo(cli) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
             foreach (var arg in arguments)
                 info.ArgumentList.Add(arg);
@@ -405,6 +406,7 @@ namespace AnimeStudio.GUI
             _results.Text = "";
             _status.Text = "Checking inputs…";
             SetRunning(true);
+            var adoptAfterExit = false;
             using var process = new Process { StartInfo = info };
             try
             {
@@ -420,6 +422,12 @@ namespace AnimeStudio.GUI
                 await process.WaitForExitAsync();
                 if (!IsDisposed && !Disposing)
                     ShowResult(output, process.ExitCode);
+                // An output from an older AnimeStudio resume format: offer to continue it instead of starting over.
+                if (!adopt && process.ExitCode != 0 && !_cancelled && !IsDisposed && _log.Text.Contains("--adopt-existing", StringComparison.Ordinal) &&
+                    MessageBox.Show(this, "This output folder was made by an older AnimeStudio build or from different inputs.\r\n\r\n" +
+                        "Continue it with this build? Finished steps are kept; the log lists the ones made by another build, which can be rebuilt later.",
+                        Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    adoptAfterExit = true;
             }
             catch (Exception e) when (e is IOException or Win32Exception or InvalidOperationException)
             {
@@ -435,6 +443,8 @@ namespace AnimeStudio.GUI
                     SetRunning(false);
                 }
             }
+            if (adoptAfterExit)
+                await StartAsync(task, adopt: true);
         }
 
         /// <summary>

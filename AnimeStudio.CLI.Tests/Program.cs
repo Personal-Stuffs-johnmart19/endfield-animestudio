@@ -1651,8 +1651,11 @@ static class Program
 
             WriteAuditBlock(streaming, EndfieldVfsBlockType.Terrain, "Data/terrain.bin", [4, 5, 6]);
             AssertThrowsWithMessage<InvalidDataException>(() => EndfieldDecompileGame.Run(args),
-                "different decompile run", "changed metadata cannot mix builds in one output");
+                "different inputs", "changed metadata cannot mix builds in one output");
             AssertBytesEqual(content, File.ReadAllBytes(file), "identity refusal preserves existing output");
+            // Asked explicitly, the output is continued: finished steps are kept and --redo rebuilds the named ones.
+            EndfieldDecompileGame.Run([.. args, "--adopt-existing", "--redo", "vfs"]);
+            EndfieldDecompileGame.Run(args);
 
             Directory.CreateDirectory(Path.Combine(streaming, "VFS", "DEADBEEF"));
             var unreadable = Path.Combine(root, "unreadable");

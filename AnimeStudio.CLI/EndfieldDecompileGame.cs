@@ -49,7 +49,8 @@ namespace AnimeStudio.CLI
               report      decompile-report.json (per-type coverage) and failures.jsonl
               resources   text and data repository tree (export-resources)                  -> --resources-repo/<platform>/
 
-            Resume a saved task or run the same command again. Finished stages and chunks are reused.
+            Resume a saved task or run the same command again. Finished stages and chunks are reused, also after an AnimeStudio
+            update; the steps a different build finished are listed so they can be rebuilt with --redo.
 
             Options:
               -o, --output <OUTPUT>    Output folder (required).
@@ -60,6 +61,8 @@ namespace AnimeStudio.CLI
                   --max-chunks <N>     Export at most N more bundle chunks in this run (for sampling).
                   --verify-md5         Explicitly request the default MD5 verification.
                   --require-fully-decoded  Return exit code 2 unless the default workflow completed with no undecoded VFS entries.
+                  --redo <LIST>        Rebuild these finished steps (for example after an AnimeStudio update fixed them).
+                  --adopt-existing     Continue an output written by an older AnimeStudio resume format, reusing its finished steps.
                   --resources-repo <DIR>       Also export the text and data repository tree (adds the resources step).
                   --resources-platform <NAME>  Platform folder in that repository (default: pc).
                   --resources-label <TEXT>     Version label for the repository, for example 1.7.2.
@@ -77,14 +80,16 @@ namespace AnimeStudio.CLI
             public string InputIdentity { get; set; } = "";
             public List<Failure> Failures { get; set; } = new();
             public SortedDictionary<string, string> Done { get; set; } = new(StringComparer.Ordinal);
+            /// <summary>The AnimeStudio build that completed each step (absent in outputs written before it was recorded).</summary>
+            public SortedDictionary<string, string> StepTools { get; set; } = new(StringComparer.Ordinal);
         }
 
         private sealed record Failure(string Step, string Item, string Error);
 
         public static int Run(string[] args)
         {
-            if (args.Length == 3 && args[1] == "--resume")
-                return Run(EndfieldDecompileTask.Load(args[2]).Arguments(args[2]));
+            if (args.Length >= 3 && args[1] == "--resume")
+                return Run(EndfieldDecompileTask.Load(args[2]).Arguments(args[2]).Concat(args.Skip(3)).ToArray());
 
             string? game = null, output = null, resourcesRepo = null, resourcesLabel = null, fallbackAssets = null, apk = null;
             string? metadataOverride = null;
@@ -92,6 +97,8 @@ namespace AnimeStudio.CLI
             var steps = new HashSet<string>(DefaultSteps, StringComparer.OrdinalIgnoreCase);
             var explicitSteps = false;
             var requireFullyDecoded = false;
+            var redo = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var adoptExisting = false;
             var managedOutputs = ManagedDumpOutputs.Default;
             int? maxChunks = null;
             var verify = true;
@@ -146,6 +153,17 @@ namespace AnimeStudio.CLI
                         break;
                     case "--require-fully-decoded":
                         requireFullyDecoded = true;
+                        break;
+                    case "--redo":
+                        foreach (var step in Next(args, ref i).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        {
+                            if (!Steps.Contains(step, StringComparer.OrdinalIgnoreCase))
+                                throw new ArgumentException($"Unknown step '{step}' for --redo; steps are {string.Join(", ", Steps)}.");
+                            redo.Add(step.ToLowerInvariant());
+                        }
+                        break;
+                    case "--adopt-existing":
+                        adoptExisting = true;
                         break;
                     default:
                         if (args[i].StartsWith('-') || game != null)
@@ -205,7 +223,24 @@ namespace AnimeStudio.CLI
             Directory.CreateDirectory(stateDir);
             using var runLock = new FileStream(Path.Combine(stateDir, "run.lock"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
             var statePath = Path.Combine(stateDir, "state.json");
-            var state = ReadState(statePath, output, identity);
+            var state = ReadState(statePath, output, identity, adoptExisting);
+            var toolBuild = ToolBuild();
+            foreach (var step in redo)
+            {
+                state.Done.Remove(step);
+                state.StepTools.Remove(step);
+                state.Failures.RemoveAll(f => f.Step == step);
+                // Chunked steps keep a marker per finished chunk; removing them makes the step write every chunk again.
+                if (step == "assets" && Directory.Exists(Path.Combine(output, "assets")))
+                    foreach (var marker in Directory.EnumerateFiles(Path.Combine(output, "assets"), ".done", SearchOption.AllDirectories))
+                        File.Delete(marker);
+                if (step == "unity" && Directory.Exists(Path.Combine(stateDir, "unity-chunks")))
+                    Directory.Delete(Path.Combine(stateDir, "unity-chunks"), recursive: true);
+                Console.WriteLine($"[{step}] will be rebuilt (--redo).");
+            }
+            foreach (var (step, _) in state.Done)
+                if (!state.StepTools.TryGetValue(step, out var builtBy) || builtBy != toolBuild)
+                    Console.WriteLine($"[{step}] was completed by {(builtBy == null ? "an earlier AnimeStudio build" : "AnimeStudio " + builtBy)}; reusing it. Add --redo {step} to rebuild it with {toolBuild}.");
             var failuresPath = Path.Combine(output, "failures.jsonl");
             var code = new List<string>();
             if (managedOutputs.HasFlag(ManagedDumpOutputs.DiffableCs))
@@ -259,7 +294,10 @@ namespace AnimeStudio.CLI
             void Complete(string step)
             {
                 if (!state.Failures.Any(f => f.Step == step))
+                {
                     state.Done[step] = DateTime.UtcNow.ToString("o");
+                    state.StepTools[step] = toolBuild;
+                }
                 Save();
             }
 
@@ -745,28 +783,37 @@ namespace AnimeStudio.CLI
         private static bool IsBundle(EndfieldVfsCatalogEntry entry) =>
             entry.CanonicalInfo?.BlockType is EndfieldVfsBlockType.Bundle or EndfieldVfsBlockType.InitialBundle;
 
-        private static State ReadState(string path, string output, string identity)
+        private static State ReadState(string path, string output, string identity, bool adoptExisting)
         {
             if (File.Exists(path))
             {
                 var state = JsonConvert.DeserializeObject<State>(File.ReadAllText(path));
                 if (state != null && string.Equals(state.InputIdentity, identity, StringComparison.Ordinal))
                     return state;
+                if (state != null && adoptExisting)
+                {
+                    Console.WriteLine("[resume] Continuing an output whose saved inputs differ from this run (an older AnimeStudio state format, or changed game files or options). " +
+                        "Finished steps are reused; use --redo <steps> for any that must be rebuilt.");
+                    state.InputIdentity = identity;
+                    return state;
+                }
             }
             else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "flatbuffers", "terrain", "cabmaps", "assets", "loose", UnityProjectFolder, "decompile-report.json", "failures.jsonl" }
                 .Any(name => File.Exists(Path.Combine(output, name)) || Directory.Exists(Path.Combine(output, name))))
                 return new State { InputIdentity = identity };
 
-            throw new InvalidDataException("This output contains a legacy or different decompile run (game, VFS metadata, tool build, or MD5 policy changed). Choose a fresh output folder.");
+            throw new InvalidDataException("This output was made from different inputs (game files, VFS metadata or MD5 policy) or by an AnimeStudio build older than this resume format. " +
+                "Choose a fresh output folder, or add --adopt-existing to continue it (finished steps are reused).");
         }
+
+        /// <summary>The AnimeStudio build (version and source commit) recorded for each finished step.</summary>
+        internal static string ToolBuild() =>
+            typeof(EndfieldDecompileGame).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
 
         private static string InputIdentity(string game, EndfieldVfsInput roots, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, Il2CppInputs? inputs, IReadOnlyList<string> looseFiles, bool verify)
         {
-            var rows = new List<string?> { "endfield-decompile-v3", game, roots.Primary, roots.Fallback, verify.ToString() };
-            foreach (var assembly in new[] { typeof(EndfieldDecompileGame).Assembly, typeof(EndfieldVfsLoader).Assembly,
-                         typeof(ModelConverter).Assembly, typeof(ManagedDumper).Assembly,
-                         typeof(Cpp2IL.Core.Exceptions.LibCpp2ILInitializationException).Assembly })
-                rows.Add(assembly.ManifestModule.ModuleVersionId.ToString());
+            // The inputs only: the AnimeStudio build is recorded per step (StepTools), so an update keeps finished work.
+            var rows = new List<string?> { "endfield-decompile-v4", game, roots.Primary, roots.Fallback, verify.ToString() };
             void AddFile(string? path)
             {
                 rows.Add(path);
