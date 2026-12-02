@@ -1423,7 +1423,7 @@ static class Program
             AssertEqual(2, EndfieldVfsExtract.Run(["vfs-extract", "-s", root, "-o", output, "--verify-md5"]),
                 "missing and decoder fallback files cause a nonzero standalone exit");
             options.KeepContainers = true;
-            AssertThrowsWithMessage<InvalidDataException>(() => EndfieldVfsExtract.Extract(options, TextWriter.Null), "different extraction",
+            AssertThrowsWithMessage<InvalidDataException>(() => EndfieldVfsExtract.Extract(options, TextWriter.Null), "different inputs",
                 "a changed keep-containers policy requires a fresh output");
             AssertThrowsWithMessage<InvalidDataException>(() => EndfieldVfsExtract.Run(["vfs-extract", "-s", root, "--block-hash", "DEADBEEF"]),
                 "block directories are missing", "an absent requested VFS block cannot produce a successful empty result");

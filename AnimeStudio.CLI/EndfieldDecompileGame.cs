@@ -336,7 +336,7 @@ namespace AnimeStudio.CLI
                         Fail("vfs", "catalog", "No VFS blocks found.");
                         return;
                     }
-                    var options = new EndfieldVfsExtract.Options { Primary = roots.Primary, Fallback = roots.Fallback, Supplements = roots.Supplements, Output = vfsDir, VerifyMd5 = verify };
+                    var options = new EndfieldVfsExtract.Options { Primary = roots.Primary, Fallback = roots.Fallback, Supplements = roots.Supplements, Output = vfsDir, VerifyMd5 = verify, AdoptExisting = adoptExisting };
                     foreach (var entry in catalog.Where(e => !IsBundle(e)))
                         options.BlockHashes.Add(entry.HashDirectory);
                     if (options.BlockHashes.Count == 0)

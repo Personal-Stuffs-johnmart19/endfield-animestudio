@@ -48,6 +48,8 @@ namespace AnimeStudio.CLI
             public string Output { get; set; } = "./vfs_extract";
             public bool VerifyMd5 { get; set; }
             public bool KeepContainers { get; set; }
+            /// <summary>Continue an output extracted by an older resume format or from different inputs (the ledger still verifies each file).</summary>
+            public bool AdoptExisting { get; set; }
             public int Jobs { get; set; } = Math.Min(8, Environment.ProcessorCount);
             public HashSet<string> BlockHashes { get; } = new(StringComparer.OrdinalIgnoreCase);
             public List<Regex> FilePatterns { get; } = new();
@@ -123,6 +125,9 @@ namespace AnimeStudio.CLI
                         break;
                     case "--keep-containers":
                         options.KeepContainers = true;
+                        break;
+                    case "--adopt-existing":
+                        options.AdoptExisting = true;
                         break;
                     case "-j":
                     case "--jobs":
@@ -571,9 +576,8 @@ namespace AnimeStudio.CLI
         {
             var inputs = new List<string>
             {
-                "vfs-extract-v2", loader.StreamingAssetsPath, loader.FallbackAssetsPath,
-                typeof(EndfieldVfsExtract).Assembly.ManifestModule.ModuleVersionId.ToString(),
-                typeof(EndfieldVfsLoader).Assembly.ManifestModule.ModuleVersionId.ToString(),
+                // The inputs only, so an AnimeStudio update keeps the extracted files (the ledger verifies each one).
+                "vfs-extract-v3", loader.StreamingAssetsPath, loader.FallbackAssetsPath,
                 options.VerifyMd5.ToString(), options.KeepContainers.ToString(),
                 EndfieldUsmConverter.ResolveFfmpeg(),
             };
@@ -603,7 +607,13 @@ namespace AnimeStudio.CLI
                 WriteAllBytesAtomic(path, Encoding.UTF8.GetBytes(identity));
                 return;
             }
-            throw new InvalidDataException("This VFS output contains a legacy or different extraction. Choose a fresh output folder.");
+            if (options.AdoptExisting)
+            {
+                WriteAllBytesAtomic(path, Encoding.UTF8.GetBytes(identity));
+                return;
+            }
+            throw new InvalidDataException("This VFS output was extracted from different inputs or by an AnimeStudio build older than this resume format. " +
+                "Choose a fresh output folder, or continue it with --adopt-existing.");
         }
 
         private static StreamWriter OpenLedger(string path)
@@ -740,6 +750,7 @@ namespace AnimeStudio.CLI
                 "  -o, --output <OUTPUT>                     [default: ./vfs_extract]",
                 "      --verify-md5                          Verify chunk ContentMd5 and file DataMd5.",
                 "      --keep-containers                     Also keep decoded containers (.pck, tables, ...) raw.",
+                "      --adopt-existing                      Continue an output from an older resume format or different inputs.",
                 "  -j, --jobs <JOBS>                         Files decoded in parallel per chunk. [default: min(8, CPUs)]",
                 "      --block-hash <8-HEX-DIRECTORY>        Repeatable: only these block directories.",
                 "      --file-regex <REGEX>                  Repeatable: match logical VFS paths (forward slashes).",
