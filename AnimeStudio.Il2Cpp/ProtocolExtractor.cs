@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Cpp2IL.Core.Model.Contexts;
+using Cpp2IL.Core.Model.CustomAttributes;
 using Cpp2IL.Core.Utils;
 using Iced.Intel;
 using LibCpp2IL;
@@ -11,8 +12,16 @@ using Newtonsoft.Json;
 
 namespace AnimeStudio.Il2Cpp
 {
-    /// <summary>One protobuf field of a client message.</summary>
-    public sealed record ProtocolField(string Name, int Number, string CsType, string Type, bool Repeated);
+    /// <summary>One protobuf field of a client message; <paramref name="Wire"/> is its ProtoMember attribute, when it has one.</summary>
+    public sealed record ProtocolField(string Name, int Number, string CsType, string Type, bool Repeated, ProtocolWire? Wire = null);
+
+    /// <summary>
+    /// A <c>ProtoBuf.ProtoMemberAttribute</c> on a message property, decoded from its metadata attribute blob: the wire
+    /// name, field number, packing and data format protobuf-net serializes the property with. Named properties the
+    /// blob omits keep the attribute's defaults (not packed, <c>DataFormat.Default</c> = 0).
+    /// </summary>
+    public sealed record ProtocolWire(string Owner, string Property, uint Token, string ReturnType, int Number, string? Name, bool Packed, int DataFormat,
+        IReadOnlyList<object?> ConstructorArguments, IReadOnlyDictionary<string, object?> NamedProperties, string BlobHex);
 
     /// <summary>A message id registration: the message class and the id it is sent with.</summary>
     public sealed record ProtocolRegistration(string Message, int Id);
@@ -26,6 +35,8 @@ namespace AnimeStudio.Il2Cpp
         public SortedDictionary<string, int> PacketIds { get; } = new(StringComparer.Ordinal);
         public List<ProtocolRegistration> Registrations { get; } = new();
         public string RegistrySource { get; set; } = "";
+        /// <summary>Every ProtoMember attribute on a Proto property, including types without field number constants.</summary>
+        public List<ProtocolWire> WireAttributes { get; } = new();
 
         /// <summary>Registered ids that disagree with the enum packet ids (empty for a consistent client).</summary>
         public IEnumerable<string> Mismatches =>
@@ -36,7 +47,11 @@ namespace AnimeStudio.Il2Cpp
             Directory.CreateDirectory(directory);
             var schema = new
             {
-                messages = Messages.ToDictionary(m => m.Key, m => new { fields = m.Value.Select(f => new { name = f.Name, number = f.Number, cs_type = f.CsType, type = f.Type, repeated = f.Repeated }) }),
+                messages = Messages.ToDictionary(m => m.Key, m => new { fields = m.Value.Select(f => new
+                {
+                    name = f.Name, number = f.Number, cs_type = f.CsType, type = f.Type, repeated = f.Repeated,
+                    wire_name = f.Wire?.Name, packed = f.Wire?.Packed, data_format = f.Wire?.DataFormat,
+                }) }),
                 enums = Enums.ToDictionary(e => e.Key, e => e.Value.Select(v => new { name = v.Key, value = v.Value })),
                 packet_ids = PacketIds,
             };
@@ -51,7 +66,32 @@ namespace AnimeStudio.Il2Cpp
             };
             File.WriteAllText(Path.Combine(directory, "registry.json"), JsonConvert.SerializeObject(registry, Formatting.Indented));
             File.WriteAllText(Path.Combine(directory, "endfield.proto"), ToProto());
+            var wire = new
+            {
+                schema_version = 1,
+                limits = new[]
+                {
+                    "Static ProtoMember attribute blobs from the IL2CPP metadata; omitted named properties keep the attribute defaults.",
+                    "Packing and DataFormat describe serialization only; they do not prove transport fragmentation or state ownership.",
+                },
+                records = WireAttributes.Select(w => new
+                {
+                    owner = "Proto." + w.Owner,
+                    property = new { name = w.Property, token = $"0x{w.Token:x8}" },
+                    return_type = w.ReturnType,
+                    attribute_blob_bytes = w.BlobHex.Length / 2,
+                    attribute_blob_hex = w.BlobHex,
+                    attributes = new[] { new { type = ProtocolExtractor.ProtoMemberAttribute, constructor_arguments = w.ConstructorArguments, named_properties = w.NamedProperties } },
+                    field_number = w.Number,
+                    is_packed = w.Packed,
+                    data_format = w.DataFormat,
+                }),
+            };
+            File.WriteAllText(Path.Combine(directory, "wire-attributes.json"), JsonConvert.SerializeObject(wire, Formatting.Indented));
         }
+
+        private static readonly HashSet<string> PackableTypes = new(StringComparer.Ordinal)
+            { "int32", "uint32", "int64", "uint64", "sint32", "sint64", "fixed32", "fixed64", "sfixed32", "sfixed64", "bool", "float", "double" };
 
         /// <summary>proto3 text: field numbers and names are exact metadata constants; types follow the C# property types.</summary>
         public string ToProto()
@@ -74,7 +114,11 @@ namespace AnimeStudio.Il2Cpp
                 if (PacketIds.TryGetValue(name, out var id))
                     text.AppendLine($"  // packet id {id}");
                 foreach (var field in fields.OrderBy(f => f.Number))
-                    text.AppendLine($"  {(field.Repeated ? "repeated " : "")}{field.Type.Replace('.', '_')} {field.Name} = {field.Number};");
+                {
+                    // proto3 packs repeated scalars by default; the client's attribute says what it actually writes.
+                    var packed = field.Repeated && field.Wire != null && (PackableTypes.Contains(field.Type) || Enums.ContainsKey(field.Type)) ? $" [packed = {(field.Wire.Packed ? "true" : "false")}]" : "";
+                    text.AppendLine($"  {(field.Repeated ? "repeated " : "")}{field.Type.Replace('.', '_')} {field.Name} = {field.Number}{packed};");
+                }
                 text.AppendLine("}");
             }
             return text.ToString();
@@ -96,6 +140,7 @@ namespace AnimeStudio.Il2Cpp
     public static class ProtocolExtractor
     {
         private const string Namespace = "Proto";
+        public const string ProtoMemberAttribute = "ProtoBuf.ProtoMemberAttribute";
 
         private static readonly Dictionary<string, (string Cs, string Proto)> Scalars = new(StringComparer.Ordinal)
         {
@@ -113,6 +158,13 @@ namespace AnimeStudio.Il2Cpp
             foreach (var type in types)
             {
                 var name = LocalName(type);
+                var wires = new Dictionary<string, ProtocolWire>(StringComparer.Ordinal);
+                foreach (var property in type.Properties)
+                    if (ReadWire(name, property) is { } wire)
+                    {
+                        wires[property.Name] = wire;
+                        schema.WireAttributes.Add(wire);
+                    }
                 if (type.IsEnumType)
                 {
                     var members = type.Fields.Where(f => f.IsStatic && f.DefaultConstantValue != null)
@@ -130,7 +182,7 @@ namespace AnimeStudio.Il2Cpp
                     if (property == null)
                         continue;
                     var (cs, proto, repeated) = Describe(property.PropertyType);
-                    fields.Add(new ProtocolField(fieldName, (int)constant.DefaultConstantValue!, cs, proto, repeated));
+                    fields.Add(new ProtocolField(fieldName, (int)constant.DefaultConstantValue!, cs, proto, repeated, wires.GetValueOrDefault(property.Name)));
                 }
                 if (fields.Count > 0)
                     schema.Messages[name] = fields.OrderBy(f => f.Number).ToList();
@@ -155,6 +207,44 @@ namespace AnimeStudio.Il2Cpp
             log?.Invoke($"Protocol: {schema.Messages.Count} messages, {schema.Enums.Count} enums, {schema.PacketIds.Count} packet ids, {schema.Registrations.Count} registrations.");
             return schema;
         }
+
+        /// <summary>The property's ProtoMember attribute (constructor field number, named Name/IsPacked/DataFormat), or null.</summary>
+        private static ProtocolWire? ReadWire(string owner, PropertyAnalysisContext property)
+        {
+            if (property.RawIl2CppCustomAttributeData.Length == 0)
+                return null;
+            try
+            {
+                property.AnalyzeCustomAttributeData(allowAnalysis: false);
+            }
+            catch (Exception)
+            {
+                return null; // an attribute blob Cpp2IL cannot read
+            }
+            var attribute = property.CustomAttributes?.FirstOrDefault(a => a.Constructor.DeclaringType?.FullName == ProtoMemberAttribute);
+            if (attribute == null)
+                return null;
+            var arguments = attribute.ConstructorParameters.Select(Value).ToList();
+            var named = new SortedDictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var set in attribute.Properties)
+                named[set.Property.Name] = Value(set.Value);
+            foreach (var set in attribute.Fields)
+                named[set.Field.Name] = Value(set.Value);
+            var number = arguments.Count > 0 && arguments[0] is IConvertible tag ? Convert.ToInt32(tag) : -1;
+            var packed = named.TryGetValue("IsPacked", out var isPacked) && isPacked is true;
+            var format = named.TryGetValue("DataFormat", out var dataFormat) && dataFormat is IConvertible f ? Convert.ToInt32(f) : 0;
+            return new ProtocolWire(owner, property.Name, property.Token, property.PropertyType.FullName, number, named.GetValueOrDefault("Name") as string, packed, format,
+                arguments, named, Convert.ToHexString(property.RawIl2CppCustomAttributeData.ToArray()).ToLowerInvariant());
+        }
+
+        private static object? Value(BaseCustomAttributeParameter parameter) => parameter switch
+        {
+            CustomAttributeEnumParameter e => e.UnderlyingPrimitiveParameter.PrimitiveValue,
+            CustomAttributePrimitiveParameter p => p.PrimitiveValue,
+            CustomAttributeArrayParameter a => a.IsNullArray ? null : a.ArrayElements.Select(Value).ToList(),
+            CustomAttributeTypeParameter t => t.ToString(),
+            _ => null,
+        };
 
         private static (string Cs, string Proto, bool Repeated) Describe(TypeAnalysisContext type)
         {

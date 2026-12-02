@@ -12,7 +12,7 @@ namespace AnimeStudio.CLI
 {
     /// <summary>
     /// Writes protocol/protocol.sqlite, the corpus's protocol database built from AnimeStudio's own outputs: messages,
-    /// fields and enums (il2cpp/protocol/schema.json), request/reply pairs (by name, and from the client's network mask),
+    /// fields with their ProtoMember wire name, packing and data format, and enums (il2cpp/protocol/schema.json), request/reply pairs (by name, and from the client's network mask),
     /// the Lua lines that name a message (decoded Lua under vfs/), send sites and handlers (il2cpp/code-index.sqlite) and
     /// the message fields client code fills or reads through their accessors. Inputs that are missing leave their tables
     /// empty; <c>meta</c> records which were read.
@@ -21,14 +21,14 @@ namespace AnimeStudio.CLI
     {
         internal const string OutputFolder = "protocol";
         internal const string OutputFile = "protocol.sqlite";
-        internal const int SchemaVersion = 1;
+        internal const int SchemaVersion = 2;
 
         private static readonly Regex MessageName = new(@"\b((?:CS|SC)_[A-Z0-9_]{3,})\b", RegexOptions.CultureInvariant);
 
         private const string Tables = """
             CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE messages(name TEXT PRIMARY KEY, direction TEXT, system TEXT, packet_id INTEGER, field_count INTEGER);
-            CREATE TABLE fields(message TEXT, number INTEGER, name TEXT, type TEXT, repeated INTEGER, cs_type TEXT);
+            CREATE TABLE fields(message TEXT, number INTEGER, name TEXT, type TEXT, repeated INTEGER, cs_type TEXT, wire_name TEXT, packed INTEGER, data_format INTEGER);
             CREATE TABLE enums(enum TEXT, member TEXT, value INTEGER);
             CREATE TABLE pairs(request TEXT, response TEXT, rule TEXT, config TEXT);
             CREATE TABLE lua_refs(message TEXT, file TEXT, line INTEGER, text TEXT);
@@ -61,7 +61,7 @@ namespace AnimeStudio.CLI
                 var meta = new SortedDictionary<string, string>(StringComparer.Ordinal) { ["schema_version"] = SchemaVersion.ToString(), ["schema"] = Path.GetFileName(schemaPath) };
 
                 using (var insert = Command(connection, "INSERT INTO messages VALUES ($1, $2, $3, $4, $5)"))
-                using (var insertField = Command(connection, "INSERT INTO fields VALUES ($1, $2, $3, $4, $5, $6)"))
+                using (var insertField = Command(connection, "INSERT INTO fields VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"))
                     foreach (var message in messages.Properties())
                     {
                         var name = message.Name;
@@ -69,7 +69,8 @@ namespace AnimeStudio.CLI
                         var fields = message.Value["fields"] as JArray ?? new JArray();
                         Run(insert, name, direction, direction == "data" ? null : SystemOf(name), (long?)packetIds[name], fields.Count);
                         foreach (var field in fields.OfType<JObject>())
-                            Run(insertField, name, (long?)field["number"], (string?)field["name"], (string?)field["type"], (bool?)field["repeated"] == true ? 1 : 0, (string?)field["cs_type"]);
+                            Run(insertField, name, (long?)field["number"], (string?)field["name"], (string?)field["type"], (bool?)field["repeated"] == true ? 1 : 0, (string?)field["cs_type"],
+                                (string?)field["wire_name"], (bool?)field["packed"] is { } packed ? (packed ? 1 : 0) : (int?)null, (long?)field["data_format"]);
                     }
                 if (schema["enums"] is JObject enums)
                     using (var insert = Command(connection, "INSERT INTO enums VALUES ($1, $2, $3)"))

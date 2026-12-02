@@ -85,7 +85,7 @@ static class Program
             Directory.CreateDirectory(Path.Combine(root, "vfs", "Lua", "UI"));
             var schema = Path.Combine(root, "schema.json");
             File.WriteAllText(schema, """
-                {"messages": {"CS_FACTORY_OP": {"fields": [{"name": "Op", "number": 1, "cs_type": "int", "type": "int32", "repeated": false}]},
+                {"messages": {"CS_FACTORY_OP": {"fields": [{"name": "Op", "number": 1, "cs_type": "int", "type": "int32", "repeated": false, "wire_name": "op", "packed": false, "data_format": 0}]},
                   "SC_FACTORY_OP_RET": {"fields": []}, "CS_PING_REQ": {"fields": []}, "SC_PING_RSP": {"fields": []}, "ITEM": {"fields": []}},
                  "enums": {"CSMessageID": [{"name": "CsFactoryOp", "value": 7}]},
                  "packet_ids": {"CS_FACTORY_OP": 7, "SC_FACTORY_OP_RET": 8}}
@@ -119,10 +119,42 @@ static class Program
             AssertEqual("CS_FACTORY_OP|vfs/Lua/UI/Ctrl.lua|2;SC_FACTORY_OP_RET|vfs/Lua/UI/Ctrl.lua|2", Query("SELECT message, file, line FROM lua_refs ORDER BY message"), "lua_refs");
             AssertEqual("CS_FACTORY_OP|request|FACTORY|7|1;ITEM|data|||0", Query("SELECT name, direction, system, packet_id, field_count FROM messages WHERE name IN ('CS_FACTORY_OP', 'ITEM') ORDER BY name"), "messages");
             AssertEqual("", Query("SELECT * FROM send_sites"), "no code index, no send sites");
+            AssertEqual("op|0|0", Query("SELECT wire_name, packed, data_format FROM fields WHERE message = 'CS_FACTORY_OP'"), "ProtoMember wire columns");
         }
         finally
         {
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static void TestProtocolWireAttributes()
+    {
+        // The client's ProtoMember IsPacked is what it writes: proto3's default packing is overridden both ways.
+        var schema = new AnimeStudio.Il2Cpp.ProtocolSchema();
+        AnimeStudio.Il2Cpp.ProtocolWire Wire(string owner, string property, int number, bool packed) =>
+            new(owner, property, 0x17000001, "Proto.RepeatedField`1<int>", number, property.ToLowerInvariant(), packed, 0,
+                new object?[] { number }, new Dictionary<string, object?> { ["Name"] = property.ToLowerInvariant() }, "01");
+        var sent = Wire("CS_FINISH_DIALOG", "OptionIds", 2, packed: false);
+        var received = Wire("SC_FINISH_DIALOG", "OptionIds", 2, packed: true);
+        schema.Messages["CS_FINISH_DIALOG"] = new() { new("OptionIds", 2, "RepeatedField<int>", "int32", true, sent), new("Text", 3, "string", "string", false) };
+        schema.Messages["SC_FINISH_DIALOG"] = new() { new("OptionIds", 2, "RepeatedField<int>", "int32", true, received) };
+        schema.WireAttributes.Add(sent);
+        schema.WireAttributes.Add(received);
+        var proto = schema.ToProto();
+        if (!proto.Contains("repeated int32 OptionIds = 2 [packed = false];") || !proto.Contains("repeated int32 OptionIds = 2 [packed = true];") || !proto.Contains("string Text = 3;"))
+            throw new InvalidDataException("endfield.proto packing options: " + proto);
+        var root = Path.Combine(Path.GetTempPath(), "animestudio-wire-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            schema.Save(root);
+            var records = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(root, "wire-attributes.json")))["records"]!;
+            AssertEqual("Proto.CS_FINISH_DIALOG|OptionIds|2|False;Proto.SC_FINISH_DIALOG|OptionIds|2|True",
+                string.Join(";", records.Select(r => $"{r["owner"]}|{r["property"]!["name"]}|{r["field_number"]}|{r["is_packed"]}")), "wire-attributes.json records");
+        }
+        finally
+        {
             if (Directory.Exists(root))
                 Directory.Delete(root, recursive: true);
         }
@@ -470,6 +502,7 @@ static class Program
         TestCodeIndexViews();
         TestReleaseInfo();
         TestProtocolDatabase();
+        TestProtocolWireAttributes();
         EndfieldFeatureCatalogueTests.Run();
         MessageFieldTrackerTests.Run();
         TestEndfieldFileTree();
