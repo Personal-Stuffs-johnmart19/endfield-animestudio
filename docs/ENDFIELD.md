@@ -127,6 +127,17 @@ The `index` stage writes `index/vfs-index.jsonl`, every logical file of every bl
 & $cli inspect-extraction '<ResourcesRepository>' --find 'FacBoneTRS' --limit 10
 ```
 
+### Gameplay hot patches (iFix)
+
+The game ships InjectFix patches (`IFixPatchOut/*.patch.bytes`) whose VM methods replace managed gameplay methods at
+run time. The `ifix` step of `decompile-game` (also "Gameplay hot patches" in the GUI's Decompile game window) decodes
+them against the same build's IL2CPP code into `ifix/`: every table as JSON, one listing per VM method with callees,
+fields, strings and branch targets resolved, and `target-manifest.json` with each patched method, its native RVA and
+the VM methods and external calls it reaches. On its own:
+
+```
+AnimeStudio.CLI.exe ifix-decode <GAME_FOLDER> --patch <OUTPUT>\vfs\IFixPatchOut -o <OUTPUT>\ifix
+```
 ### Scene, streaming and terrain data
 
 The DynamicStreaming, Streaming and Terrain blocks hold the open world. Their files are plain or LZ4Inv-compressed: a little-endian uint32 uncompressed size, then the same LZ4 variant the VFS chunks use.
@@ -347,7 +358,7 @@ Ranked by the number of files or users affected. See [ENDFIELD-AUDIT.md](ENDFIEL
 3. The GUI exports audio and video for external playback.
 4. The code browser shows C# and ISIL only from a dump made with those outputs; it does not decompile single methods on demand.
 5. Android: the ARM64 `libil2cpp.so` does not initialize in Cpp2IL (see above); the wrapped metadata is supported.
-6. IFixPatchOut stays raw (the corpus decodes it with `scripts/decode-ifix.py`; see item 7). The observed 1.7.2 BundleManifest layout exports asset paths and bundle dependency tables. `StringPathHash.bin` and `InitStringPathHash.bin` decode to JSON hash and path lists, and `FacBoneTRS.bin` exports factory bone matrices.
+6. The observed 1.7.2 BundleManifest layout exports asset paths and bundle dependency tables. `StringPathHash.bin` and `InitStringPathHash.bin` decode to JSON hash and path lists, and `FacBoneTRS.bin` exports factory bone matrices.
 7. Corpus pipeline stages still outside AnimeStudio (`endfield-decompiled` `docs/PIPELINE.md`), in the order they
    are being moved in. Goal: one `decompile-game` run from the game folder produces the whole corpus.
 
@@ -356,7 +367,7 @@ Ranked by the number of files or users affected. See [ENDFIELD-AUDIT.md](ENDFIEL
    | 1 Tables, JSON data, Lua | AnimeStudio `dump` | `decompile-game` `vfs`, `memorypack` (done) |
    | 5–6 C# with method bodies | patched Cpp2IL `dll_il_recovery` + `ilspycmd` | not worth porting: on this x86-64 build IL recovery leaves essentially every body `throw null;` (109,499 of them in Gameplay.Beyond alone). Method logic comes from ISIL (`--il2cpp-outputs isil`) and native C |
    | 8 Protocol schema and message registry | Python + capstone over `GameAssembly.dll`, ILSpy C# | **done**: `il2cpp` writes `protocol/schema.json`, `registry.json`, `endfield.proto` (Cpp2IL model + Iced); identical to the corpus for 1.7.2 (2,202 messages, 230 enums, 1,179 packet ids, 1,181 registrations) in ~30 s |
-   | iFix hot patch (`Gameplay.Beyond.patch.bytes`) | `scripts/decode-ifix.py` | to do: port the decoder (patched gameplay methods) |
+   | iFix hot patch (`Gameplay.Beyond.patch.bytes`) | `scripts/decode-ifix.py`, `describe-ifix.py` | **done**: `decompile-game` step `ifix` and `ifix-decode`; identical tables to the corpus for 1.7.2 (942 instructions, 8 patched methods), and all 8 targets matched to native code (by-ref parameters kept) |
    | 2 Story TextAssets | `export-current-story.py`, `decode-story-textassets.py` | to do: decode dialogue TextAssets during `assets` |
    | 8 Table schemas, feature catalogue, code database | `build-table-schemas.py`, `build-feature-catalogue.py`, `build-code-db.py` (SQLite) | to do |
    | 4 Native metadata map (field offsets, constants) | `build-native-map.py`, `add-field-offsets.py`, `add-native-constants.py` | partly: `il2cpp-map.json`; field offsets and constants to do |

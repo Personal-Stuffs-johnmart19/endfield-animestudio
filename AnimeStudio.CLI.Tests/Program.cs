@@ -139,6 +139,7 @@ static class Program
         TestEndfieldUsmStreamingExport();
         TestEndfieldJsonLipBlocks();
         TestEndfieldAudioAuditConditionalMissing();
+        IFixPatchDecoderTests.Run();
         StreamExtensionsTests.Run();
         BundleFileTests.Run();
         VFSDirectoryInfoTests.Run();

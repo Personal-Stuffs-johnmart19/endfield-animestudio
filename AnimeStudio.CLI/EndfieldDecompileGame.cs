@@ -23,7 +23,7 @@ namespace AnimeStudio.CLI
     internal static class EndfieldDecompileGame
     {
         internal const string Command = "decompile-game";
-        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "memorypack", "flatbuffers", "terrain", "cabmaps", "assets", "loose", "unity", "report", "resources" };
+        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "memorypack", "flatbuffers", "terrain", "ifix", "cabmaps", "assets", "loose", "unity", "report", "resources" };
         internal const string UnityProjectFolder = "unity-project";
 
         /// <summary>VFS blocks whose files are FlatBuffers (plain or LZ4Inv-compressed).</summary>
@@ -43,6 +43,8 @@ namespace AnimeStudio.CLI
               flatbuffers DynamicStreaming and Streaming FlatBuffers to JSON (schemas from the
                           managed dump; native-schema buffers are kept decompressed as .fb)  -> flatbuffers/
               terrain     Terrain block tiles (TRET height, control and albedo maps) to PNG   -> terrain/
+              ifix        InjectFix hot patches (IFixPatchOut): VM methods, patched methods
+                          matched to managed and native code, per-method listings  -> ifix/
               cabmaps     CAB maps for Bundle, InitBundle and the Persistent overlay         -> cabmaps/
               assets      every bundle chunk exported (Convert) with the CAB maps           -> assets/<block>/<block-hash>/<chunk>/
               loose       byte-exact standalone Unity data and resources                    -> loose/
@@ -475,8 +477,26 @@ namespace AnimeStudio.CLI
                         Fail("terrain", "Terrain", $"{summary.Undecoded} files did not decode; see terrain/decode-results.jsonl");
                 });
 
+            // InjectFix hot patches replace managed gameplay methods at run time; decode them against the same build.
+            var ifixDir = Path.Combine(output, "ifix");
+            var ifixInput = Path.Combine(vfsDir, "IFixPatchOut");
+            if (Should("ifix", !state.Failures.Any(f => f.Step == "vfs") && File.Exists(Path.Combine(ifixDir, "target-manifest.json"))))
+                RunStep("ifix", () =>
+                {
+                    var patches = IFixCli.FindPatches(new[] { ifixInput });
+                    if (patches.Count == 0)
+                        return;
+                    if (inputs == null)
+                    {
+                        Fail("ifix", "prerequisites", "Decoding iFix patches needs GameAssembly.dll and matching IL2CPP metadata.");
+                        return;
+                    }
+                    foreach (var result in IFixCli.Decode(inputs, patches, ifixDir, line => Console.WriteLine("[ifix] " + line)).Where(r => !r.Complete))
+                        Fail("ifix", result.File, $"not decoded at offset {result.ErrorOffset}: {result.Error}");
+                });
+
             var mapsDir = Path.Combine(output, "cabmaps");
-            var mapSources = CabMapRoots(loader, roots, bundleBlocks).OrderBy(m => m.Name, StringComparer.Ordinal).ToList();
+            var mapSources =CabMapRoots(loader, roots, bundleBlocks).OrderBy(m => m.Name, StringComparer.Ordinal).ToList();
             var mapPaths = mapSources.Select(m => Path.Combine(mapsDir, m.Name + ".bin")).ToList();
             if (Should("cabmaps", mapPaths.All(File.Exists)))
                 RunStep("cabmaps", () =>
@@ -800,7 +820,7 @@ namespace AnimeStudio.CLI
                     return state;
                 }
             }
-            else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "flatbuffers", "terrain", "cabmaps", "assets", "loose", UnityProjectFolder, "decompile-report.json", "failures.jsonl" }
+            else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "flatbuffers", "terrain", "ifix", "cabmaps", "assets", "loose", UnityProjectFolder, "decompile-report.json", "failures.jsonl" }
                 .Any(name => File.Exists(Path.Combine(output, name)) || Directory.Exists(Path.Combine(output, name))))
                 return new State { InputIdentity = identity };
 
@@ -1189,6 +1209,12 @@ namespace AnimeStudio.CLI
             if (state.Done.ContainsKey("terrain") && File.Exists(terrainSummary))
                 terrain = JsonConvert.DeserializeObject<EndfieldTerrainTexture.TreeSummary>(File.ReadAllText(terrainSummary));
 
+            // iFix patches count as undecoded only when their payload did not decode.
+            int? ifixUndecoded = null;
+            var ifixManifest = Path.Combine(output, "ifix", "target-manifest.json");
+            if (state.Done.ContainsKey("ifix") && File.Exists(ifixManifest))
+                ifixUndecoded = (JObject.Parse(File.ReadAllText(ifixManifest))["payloads"] as JArray)?.Count(p => (bool?)p["complete"] != true) ?? 0;
+
             var assetTypes = new SortedDictionary<string, int>(StringComparer.Ordinal);
             var assets = Path.Combine(output, "assets");
             var chunksDone = 0;
@@ -1223,6 +1249,8 @@ namespace AnimeStudio.CLI
                     ? new { block = (string?)b.block, files = (int?)(b.flat.Undecoded + b.flat.NativeSchema), nativeSchemaFlatBuffers = (int?)b.flat.NativeSchema }
                     : b.block == "Terrain" && terrain != null
                     ? new { block = (string?)b.block, files = (int?)terrain.Undecoded, nativeSchemaFlatBuffers = (int?)null }
+                    : b.block == "IFixPatchOut" && ifixUndecoded != null
+                    ? new { block = (string?)b.block, files = ifixUndecoded, nativeSchemaFlatBuffers = (int?)null }
                     : new { block = (string?)b.block, b.files, nativeSchemaFlatBuffers = (int?)null })
                 .Where(b => b.files > 0).ToArray();
             var fullRunComplete = DefaultSteps.All(state.Done.ContainsKey) && state.Failures.Count == 0;
