@@ -44,6 +44,7 @@ namespace AnimeStudio.CLI
             ["EquipmentTurnInRoutes.json"] = "Story dialogue graphs, missions, SubmitItem and equipment: equipment payment routes",
             ["LevelScripts.json"] = "LevelData/**/*.json: each level script's level, type, stage count and property ids",
             ["LevelScriptVolumes.json"] = "LevelScriptData/**/*.json: trigger-volume slots and authored entry limits",
+            ["ValleyPacPlacement.json"] = "Valley mission, script and factory data: the authored Place PAC prompt and hub",
             ["NpcProxyDefinitions.json"] = "GameplayConfig/NpcProxy{,ExData}Table.json: proxy numbers, placements and ordered dialogue variants",
         };
 
@@ -65,7 +66,8 @@ namespace AnimeStudio.CLI
                                             finishes, choices and submission references), EquipmentTurnInRoutes
                                             (equipment payments, NPC slots and quest objectives), LevelScripts (each level
                                             script's level, type, stage count and property ids), LevelScriptVolumes
-                                            (trigger-volume slots and entry limits), NpcProxyDefinitions
+                                            (trigger-volume slots and entry limits), ValleyPacPlacement
+                                            (story prompt and hub), NpcProxyDefinitions
                                             (proxy IDs, optional placements and dialogue variants), MissionGuideBindings
                                             (quest guide hooks and completion conditions), SnsDialogGraph (SNS
                                             routes and mission tracking), ChapterSkipRoutes (activity gates, mission
@@ -372,6 +374,8 @@ namespace AnimeStudio.CLI
                     return LevelScripts(Path.Combine(jsonDir, "LevelData"));
                 case "LevelScriptVolumes":
                     return LevelScriptVolumes(Path.Combine(jsonDir, "LevelScriptData"));
+                case "ValleyPacPlacement":
+                    return ValleyPacPlacement(tableDir, jsonDir);
                 case "DialogIds":
                     return DialogIds(Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json"));
                 case "DialogContracts":
