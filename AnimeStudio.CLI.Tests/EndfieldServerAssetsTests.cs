@@ -26,7 +26,9 @@ internal static class EndfieldServerAssetsTests
             Expect(declarations.Select(d => (d.Name, d.IsConfig)).SequenceEqual(new[] { ("FixtureConst", true), ("StageTable", false) }), "declared tables and configs are found");
             Expect(declarations[1].Fields.SequenceEqual(new[] { "stage", "missing" }), "fields with defaults aren't required");
 
-            var result = EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "TeleportValidationDataTable", "LevelConfigTable", "NpcProxyDefinitions", "MissionGuideBindings", "LevelScriptVolumes", "SnsDialogGraph", "ChapterSkipRoutes", "DialogContracts" });
+            var result = EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "TeleportValidationDataTable", "LevelConfigTable", "NpcProxyDefinitions", "MissionGuideBindings", "LevelScriptVolumes", "SnsDialogGraph", "ChapterSkipRoutes", "DialogContracts", "EquipmentTurnInRoutes" });
+            var equipment = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "EquipmentTurnInRoutes.json")));
+            Expect(equipment["routes"] is JObject { Count: 0 }, "equipment route export has an empty map for a version without equipment hand-ins");
             Expect(result.Tables.SequenceEqual(new[] { "FixtureTable", "StageTable" }), "existing and declared tables are written");
             Expect(result.Added.SequenceEqual(new[] { "FixtureConst", "StageTable" }), "declared files that weren't there are reported");
 
@@ -186,6 +188,8 @@ internal static class EndfieldServerAssetsTests
              "linkMissionId":"","linkRewardId":"","contentParams":"","contentParam":[]},"-1":{"contentId":-1,"nextContentId":0,"isEnd":true,
              "dialogOptionIds":[],"optionType":0,"contentType":1,"linkMissionId":"","linkRewardId":"","contentParams":"","contentParam":[]}}}}
             """);
+        Write(Path.Combine(tables, "EquipTable.json"), "{}");
+        Write(Path.Combine(tables, "SubmitItem.json"), "{}");
         Write(Path.Combine(tables, "SkipChapterTable.json"), """
             {"skip_fixture":{"skipChapterConfigId":"skip_fixture","bindActivityId":"activity_fixture","missionId":"x1m1","bindDlgId":"dlg_fixture","rewardId":""}}
             """);

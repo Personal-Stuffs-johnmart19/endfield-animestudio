@@ -19,7 +19,7 @@ namespace AnimeStudio.CLI
     /// <c>assets/configs/&lt;Name&gt;.json</c> from the MemoryPack JSON they are built from. Types come from the table
     /// schemas the export carries, not from the values.
     /// </summary>
-    internal static class EndfieldServerAssets
+    internal static partial class EndfieldServerAssets
     {
         internal const string Command = "export-server-assets";
         internal const string TablesFolder = "assets/tables";
@@ -40,6 +40,7 @@ namespace AnimeStudio.CLI
             ["ChapterSkipRoutes.json"] = "SkipChapter, Activity, TimeRange and mission data: gates, destination and facility grants",
             ["DialogIds.json"] = "GameplayConfig/DialogIdTable.json: dialog and dialog option ids and their numbers",
             ["DialogContracts.json"] = "DialogIdTable and story/dialogue-graphs.jsonl: finish and choice IDs, and pending submissions",
+            ["EquipmentTurnInRoutes.json"] = "Story dialogue graphs, missions, SubmitItem and equipment: equipment payment routes",
             ["LevelScripts.json"] = "LevelData/**/*.json: each level script's level, type, stage count and property ids",
             ["LevelScriptVolumes.json"] = "LevelScriptData/**/*.json: trigger-volume slots and authored entry limits",
             ["NpcProxyDefinitions.json"] = "GameplayConfig/NpcProxy{,ExData}Table.json: proxy numbers, placements and ordered dialogue variants",
@@ -60,7 +61,8 @@ namespace AnimeStudio.CLI
                                             MissionDefinitions (each mission's accept mode and level, rewards, main
                                             path and quests with predecessors and objectives), DialogIds (dialog and
                                             dialog option numbers, from DialogIdTable), DialogContracts (authored
-                                            finishes, choices and submission references), LevelScripts (each level
+                                            finishes, choices and submission references), EquipmentTurnInRoutes
+                                            (equipment payments, NPC slots and quest objectives), LevelScripts (each level
                                             script's level, type, stage count and property ids), LevelScriptVolumes
                                             (trigger-volume slots and entry limits), NpcProxyDefinitions
                                             (proxy IDs, optional placements and dialogue variants), MissionGuideBindings
@@ -362,6 +364,8 @@ namespace AnimeStudio.CLI
                     return DialogIds(Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json"));
                 case "DialogContracts":
                     return DialogContracts(Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json"), storyDir);
+                case "EquipmentTurnInRoutes":
+                    return EquipmentTurnInRoutes(tableDir, jsonDir, storyDir);
                 case "NpcProxyDefinitions":
                     return NpcProxyDefinitions(Path.Combine(jsonDir, "GameplayConfig"));
                 case "TeleportValidationDataTable":
@@ -801,18 +805,8 @@ namespace AnimeStudio.CLI
                 if (reason == null)
                 {
                     var source = matches[0];
-                    var relative = (string)source["graph"]!;
-                    var path = Path.GetFullPath(Path.Combine(storyDir, relative));
-                    var underStory = Path.GetRelativePath(storyDir, path).Replace('\\', '/');
-                    if (!underStory.StartsWith(EndfieldStoryGraphs.DialogueFolder + "/", StringComparison.Ordinal))
-                        throw new InvalidDataException($"Dialogue graph path is outside the decoded dialogue folder: {relative}.");
-                    var raw = File.ReadAllBytes(path);
-                    var digest = Convert.ToHexString(SHA256.HashData(raw));
-                    if (raw.Length != (long)source["graph_bytes"]! || !string.Equals(digest, (string?)source["graph_sha256"], StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException($"Dialogue graph {relative} differs from its AnimeStudio manifest.");
-                    var graph = JObject.Parse(Encoding.UTF8.GetString(raw).TrimStart('\uFEFF'));
-                    if ((string?)graph["type"] != EndfieldStoryGraphs.DialogTreeType || graph["nodes"] is not JArray nodes || nodes.Count != (int)source["node_count"]!)
-                        throw new InvalidDataException($"Dialogue graph {relative} has an invalid manifest identity.");
+                    var graph = ReadDialogueGraph(storyDir, source);
+                    var nodes = (JArray)graph["nodes"]!;
                     if (!brief.TryGetValue(identity.Name, out var info) ||
                         (graph["derivedData"] as JObject)?["_dialogType"] is not { Type: JTokenType.Integer } graphType || (int)graphType != (int?)info["dialogType"])
                         reason = "dialog_type_mismatch";
@@ -864,6 +858,23 @@ namespace AnimeStudio.CLI
                     });
             }
             return new JObject { ["dialogs"] = verified, ["unresolved"] = unresolved };
+        }
+
+        private static JObject ReadDialogueGraph(string storyDir, JObject source)
+        {
+            var relative = (string)source["graph"]!;
+            var path = Path.GetFullPath(Path.Combine(storyDir, relative));
+            var underStory = Path.GetRelativePath(storyDir, path).Replace('\\', '/');
+            if (!underStory.StartsWith(EndfieldStoryGraphs.DialogueFolder + "/", StringComparison.Ordinal))
+                throw new InvalidDataException($"Dialogue graph path is outside the decoded dialogue folder: {relative}.");
+            var raw = File.ReadAllBytes(path);
+            var digest = Convert.ToHexString(SHA256.HashData(raw));
+            if (raw.Length != (long)source["graph_bytes"]! || !string.Equals(digest, (string?)source["graph_sha256"], StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Dialogue graph {relative} differs from its AnimeStudio manifest.");
+            var graph = JObject.Parse(Encoding.UTF8.GetString(raw).TrimStart('\uFEFF'));
+            if ((string?)graph["type"] != EndfieldStoryGraphs.DialogTreeType || graph["nodes"] is not JArray nodes || nodes.Count != (int)source["node_count"]!)
+                throw new InvalidDataException($"Dialogue graph {relative} has an invalid manifest identity.");
+            return graph;
         }
 
         /// <summary>

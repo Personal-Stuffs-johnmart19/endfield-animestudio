@@ -341,6 +341,8 @@ Use `--config ChapterSkipRoutes` or add `ChapterSkipRoutes` in the same window t
 
 Use `--config DialogContracts` or add `DialogContracts` in the same window after exporting the story graphs. This recipe verifies graph hashes against `story/dialogue-graphs.jsonl` and joins authored finish and choice IDs to the dialog registry. It also records pending submission references and lists uncovered dialog IDs with their reasons.
 
+Use `--config EquipmentTurnInRoutes` or add `EquipmentTurnInRoutes` in that window to export the equipment hand-ins. The recipe joins `EquipTable` and `SubmitItem` with verified story graphs, mission objectives, and the NPC's authored dialogue slot. It checks that each term asks for a single equipment instance and that the dialogue has separate payment and cancellation outcomes.
+
 What `endfield-server` and its research tools read, and where it comes from (checked 2026-12-02):
 
 | Server input (corpus path) | AnimeStudio output | State |

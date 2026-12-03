@@ -409,13 +409,13 @@ internal static class Program
             File.WriteAllText(Path.Combine(tableSource, "SNSConst.json"), """{"snsDialogStartContentId":1}""");
             File.WriteAllText(Path.Combine(tableSource, "StrIdNumTable.json"), """{"sns_dialog_option_id":{"dic":{}}}""");
             foreach (var name in new[] { "SNSDialogOptionTable", "SNSChatTable", "SNSDialogValidMapTable", "SNSDialogTable", "SkipChapterTable", "ActivityTable",
-                "ActivitySkipChapterTable", "TimeRangeTable", "SkipChapterFactoryTable", "SkipChapterFactoryBuildingTable" })
+                "ActivitySkipChapterTable", "TimeRangeTable", "SkipChapterFactoryTable", "SkipChapterFactoryBuildingTable", "EquipTable", "SubmitItem" })
                 File.WriteAllText(Path.Combine(tableSource, name + ".json"), "{}");
             Directory.CreateDirectory(server);
             Field<TextBox>(serverAssets, "_source").Text = platform;
             Field<TextBox>(serverAssets, "_server").Text = server;
             Field<TextBox>(serverAssets, "_tables").Text = "StageTable";
-            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts";
+            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, EquipmentTurnInRoutes";
             var start = Field<Button>(serverAssets, "_start");
             start.PerformClick();
             WaitFor(() => start.Enabled, 120_000);
@@ -438,6 +438,8 @@ internal static class Program
                 "the server assets window exports chapter skip rules to the selected folder");
             Expect(File.Exists(Path.Combine(server, "assets", "configs", "DialogContracts.json")),
                 "the server assets window exports dialogue contracts to the selected folder");
+            Expect(File.Exists(Path.Combine(server, "assets", "configs", "EquipmentTurnInRoutes.json")),
+                "the server assets window exports equipment hand-in routes to the selected folder");
             Capture(serverAssets, "export-server-assets-done");
             Close(serverAssets);
         }
