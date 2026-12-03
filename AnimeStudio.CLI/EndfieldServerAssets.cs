@@ -34,6 +34,7 @@ namespace AnimeStudio.CLI
             ["WorldEntityRegistry.json"] = "GameplayConfig/WorldEntityRegistry.json",
             ["InteractiveTemplates.json"] = "Interactive/InteractiveData/*.json: each template's (and variant's) saved properties",
             ["InteractiveRewards.json"] = "LevelData/**/*.json: each placed interactive's reward_id property (chests, collectibles)",
+            ["DoodadHarvest.json"] = "Valley placements, interactive variants, doodad groups and rewards: standalone ore clusters",
             ["MissionDefinitions.json"] = "MissionRuntimeAsset/*.json and *_meta.json: each mission's accept mode, rewards and quest graph",
             ["MissionGuideBindings.json"] = "MissionRuntimeAsset/*.json: guide actions on quest hooks and guide completion conditions",
             ["QuestGuideRoutes.json"] = "MissionRuntimeAsset and converted GuideRuntimeAsset objects: supported server-owned guide objectives",
@@ -61,6 +62,7 @@ namespace AnimeStudio.CLI
                                             merged), WorldEntityRegistry, InteractiveTemplates (each interactive
                                             template's and variant's saved properties: name, id, type, default),
                                             InteractiveRewards (each placed interactive's reward_id, from LevelData),
+                                            DoodadHarvest (standalone Valley ore clusters, rewards and quest gates),
                                             MissionDefinitions (each mission's accept mode and level, rewards, main
                                             path and quests with predecessors and objectives), DialogIds (dialog and
                                             dialog option numbers, from DialogIdTable), DialogContracts (authored
@@ -367,6 +369,8 @@ namespace AnimeStudio.CLI
                     return InteractiveTemplates(Path.Combine(jsonDir, "Interactive", "InteractiveData"));
                 case "InteractiveRewards":
                     return InteractiveRewards(Path.Combine(jsonDir, "LevelData"));
+                case "DoodadHarvest":
+                    return DoodadHarvest(jsonDir, tableDir);
                 case "MissionDefinitions":
                     return MissionDefinitions(Path.Combine(jsonDir, "MissionRuntimeAsset"));
                 case "MissionGuideBindings":
