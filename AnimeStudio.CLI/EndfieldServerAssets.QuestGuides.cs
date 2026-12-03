@@ -12,6 +12,7 @@ namespace AnimeStudio.CLI
         private const string EquipmentEnhancementGuide = "guide_group_equip_enhance";
         private const string TeamGuide = "guide_group_team";
         private const string ValleyMapGuide = "guide_group_map";
+        private const string RefiningGuide = "guide_group_open_furnance";
         private const string ValleyHubMarker = "fac_mark_domain_1_hub";
 
         internal static JObject QuestGuideRoutes(string missions, string guideAssets)
@@ -20,13 +21,16 @@ namespace AnimeStudio.CLI
             AddRoute(routes, missions, guideAssets, "f1m20", "f1m20_q#3", EquipmentEnhancementGuide);
             AddRoute(routes, missions, guideAssets, "e1m1", "e1m1_q#42", TeamGuide);
             AddRoute(routes, missions, guideAssets, "e1m2", "e1m2_q#24", ValleyMapGuide);
+            AddRoute(routes, missions, guideAssets, "e1m3", "e1m3_q#8", RefiningGuide);
             return new JObject { ["routes"] = routes };
         }
 
         private static void AddRoute(JObject routes, string missions, string guideAssets, string missionId, string questId,
             string groupId)
         {
-            var keyedGuide = groupId is TeamGuide or ValleyMapGuide;
+            var needsMobile = groupId is TeamGuide or ValleyMapGuide;
+            var keyedGuide = needsMobile || groupId == RefiningGuide;
+            var keyCount = groupId == RefiningGuide ? 3 : keyedGuide ? 1 : 0;
             var missionFile = Path.Combine(missions, missionId + ".json");
             if (!File.Exists(missionFile))
                 return;
@@ -49,6 +53,10 @@ namespace AnimeStudio.CLI
             if (groupId == ValleyMapGuide && ((string?)predecessors[0] != "e1m2_q#15" || levelId != "map01_lv001" ||
                 mission["mainPathQuests"] is not JArray { Count: > 0 } path || (string?)path.Last != questId))
                 throw new InvalidDataException($"{groupId} is no longer the final Valley reboot quest after e1m2_q#15.");
+            if (groupId == RefiningGuide && ((string?)predecessors[0] != "e1m3_q#7" || levelId != "map01_lv001" ||
+                (int?)condition["scopeMask"] != 1 || (bool?)condition["useGraphScope"] != true ||
+                (bool?)condition["useCurrentScope"] != false))
+                throw new InvalidDataException($"{groupId} must follow the powered Refining Unit in the Valley MAIN scene.");
 
             if (!Directory.Exists(guideAssets))
                 throw new DirectoryNotFoundException($"QuestGuideRoutes needs the converted guide assets in {guideAssets}. Use --guide-assets to select that folder.");
@@ -67,7 +75,7 @@ namespace AnimeStudio.CLI
                     (long?)group?["autoCloseCondition"]?["rid"] != -2 ||
                     asset["stepInfos"]?["_valueData"] is not JArray { Count: > 0 } steps ||
                     steps.Any(step => (int?)step["isKeyStep"] is not (0 or 1)) ||
-                    steps.Count(step => (int?)step["isKeyStep"] == 1) != (keyedGuide ? 1 : 0))
+                    steps.Count(step => (int?)step["isKeyStep"] == 1) != keyCount)
                     throw new InvalidDataException($"Guide asset {file} no longer has the supported server-owned completion path.");
                 var startId = (int?)group!["startStepNodeId"];
                 var start = steps.SingleOrDefault(step => (int?)step["id"] == startId);
@@ -100,6 +108,11 @@ namespace AnimeStudio.CLI
                         references == null || !HasValleyMapPath(asset, steps, references, startId, levelId))
                         throw new InvalidDataException($"Guide asset {file} no longer follows the authored Valley Map path and close rule.");
                 }
+                else if (groupId == RefiningGuide)
+                {
+                    if (closeRid != -2 || references == null || !HasRefiningGuidePath(asset, name, steps, references, startId, rule))
+                        throw new InvalidDataException($"Guide asset {file} no longer follows the authored Refining Unit branches.");
+                }
                 else if (closeRid != -2 || (string?)start?["waitPanelOpenName"] != "EquipTech" ||
                          !RuleIs(rule, "OnUIPanelOpen", "Beyond.Gameplay.Conditions") ||
                          (int?)rule?["data"]?["_panelId"]?["paramSource"] != 0 ||
@@ -108,7 +121,8 @@ namespace AnimeStudio.CLI
                     throw new InvalidDataException($"Guide asset {file} no longer starts in the Equipment Technology panel.");
                 }
             }
-            if (!variants.Contains(groupId) || !variants.Contains(groupId + "_ct") || (keyedGuide && !variants.Contains(groupId + "_mb")))
+            if (!variants.Contains(groupId) || !variants.Contains(groupId + "_ct") ||
+                (needsMobile && !variants.Contains(groupId + "_mb")) || (groupId == RefiningGuide && variants.Count != 2))
                 throw new InvalidDataException($"The configured device variants of {groupId} are needed in {guideAssets}.");
 
             routes.Add(groupId, new JObject
@@ -123,6 +137,7 @@ namespace AnimeStudio.CLI
                 {
                     TeamGuide => new JArray(5),
                     ValleyMapGuide => new JArray(0, 2),
+                    RefiningGuide => new JArray(),
                     _ => new JArray(67, 253),
                 },
                 ["keyStep"] = keyedGuide,
@@ -138,6 +153,62 @@ namespace AnimeStudio.CLI
         {
             var param = rule?["data"]?[field];
             return (int?)param?["paramSource"] == 0 ? param?["constValue"] : null;
+        }
+
+        private static bool HasRefiningGuidePath(JToken asset, string name, JArray steps, JArray references, int? start, JToken? rule)
+        {
+            const string gameplay = "Beyond.Gameplay";
+            const string conditions = gameplay + ".Conditions";
+            const string ore = "item_originium_ore";
+            var origin = asset["$animestudio"];
+            var pathId = name == RefiningGuide ? 6983125943294637805L : -6259381569584525659L;
+            if ((long?)origin?["pathId"] != pathId || (int?)origin["classId"] != 114 || (string?)origin["name"] != name ||
+                (bool?)origin["managedReferencesRegistryFullyDecoded"] != true || start != 3 ||
+                !MainRule(rule, "OnBuildingPanelOpen", conditions) ||
+                (string?)Constant(rule, "_buildingId") != "furnance_1" || (int?)Constant(rule, "_needWaitAnimation") != 0 ||
+                asset["stepInfos"]?["_keyData"] is not JArray keys || !keys.Values<int>().SequenceEqual(steps.Select(step => (int)step["id"]!)) ||
+                !steps.Where(step => (int?)step["isKeyStep"] == 1).Select(step => (int)step["id"]!).SequenceEqual(new[] { 10, 18, 25 }) ||
+                asset["branchInfos"]?["_keyData"] is not JArray branchKeys || !branchKeys.Values<int>().SequenceEqual(new[] { 7, 9 }) ||
+                asset["branchInfos"]?["_valueData"] is not JArray { Count: 2 } branches)
+                return false;
+
+            var total = Branch(7, 8, 24);
+            var bag = Branch(9, 10, 16);
+            return MainRule(total, "PlayerHasItem", gameplay) && (string?)Constant(total, "_itemId") == ore &&
+                (int?)Constant(total, "_comparer") == 3 && (int?)Constant(total, "_progressToCompare") == 1 &&
+                MainRule(bag, "PlayerHasItemInItemBag", gameplay) && (string?)Constant(bag, "_itemId") == ore &&
+                (int?)Constant(bag, "_compareOperator") == 3 && (int?)Constant(bag, "_targetItemCount") == 1 &&
+                Path(3, 6, 7) && Path(8, 9) && Path(10, 12, 13, 14, 15, -1) && Path(16, 17, 18, 20, 21, 22, 23, -1) &&
+                Path(24, 25, 27, -1) && CacheKey(10) && CacheKey(18) && (long?)Step(25)?["finishCondition"]?["rid"] == -2;
+
+            JToken? Ref(JToken? handle) => references.SingleOrDefault(row => (long?)row["rid"] == (long?)handle?["rid"]);
+            JToken? Step(int id) => steps.SingleOrDefault(step => (int?)step["id"] == id);
+            bool Path(params int[] ids) =>
+                ids.Take(ids.Length - 1).Select((id, index) => (int?)Step(id)?["nextStepId"] == ids[index + 1]).All(valid => valid);
+
+            JToken? Branch(int id, int yes, int no)
+            {
+                var branch = branches.SingleOrDefault(entry => (int?)entry["id"] == id);
+                return (int?)branch?["nextStepIfTrueId"] == yes && (int?)branch["nextStepIfFalseId"] == no
+                    ? Ref(branch["branchCondition"]) : null;
+            }
+
+            bool CacheKey(int step)
+            {
+                var finish = Ref(Step(step)?["finishCondition"]);
+                return MainRule(finish, "CombineCondition", gameplay) && (string?)finish?["data"]?["conditionEvalString"] == "{0}or{1}" &&
+                    finish?["data"]?["subConditions"] is JArray { Count: 2 } alternatives &&
+                    Cache(Ref(alternatives[0]), ore, true) && Cache(Ref(alternatives[1]), "item_crystal_shell", false);
+            }
+
+            static bool Cache(JToken? cache, string item, bool input) =>
+                MainRule(cache, "OnFacCurMachineCacheAddItem", conditions) &&
+                (string?)Constant(cache, "_itemId") == item && (int?)Constant(cache, "_num") == 5 &&
+                (int?)Constant(cache, "_isIn") == (input ? 1 : 0);
+
+            static bool MainRule(JToken? reference, string type, string ns) => RuleIs(reference, type, ns) &&
+                (int?)reference?["data"]?["useCurrentScope"] == 0 && (int?)reference["data"]?["scopeMask"] == 1 &&
+                (int?)reference["data"]?["useGraphScope"] == 1;
         }
 
         private static bool HasValleyMapPath(JToken asset, JArray steps, JArray references, int? start, string level)

@@ -21,6 +21,8 @@ internal static class EndfieldServerAssetsTests
             TestQuestArrivals(root);
             TestRefiningDialogue(root);
             TestRefiningPlacement(root);
+            TestRefiningProduction(root);
+            TestRefiningGuide(root);
             Write(Path.Combine(server, "assets", "tables", "FixtureTable.json"), "[]");
             Write(Path.Combine(server, "assets", "configs", "HandMade.json"), "{\"keep\":true}");
             // The server's code declares StageTable (a root struct with one field it lacks) and FixtureConst (a config).
@@ -677,6 +679,171 @@ internal static class EndfieldServerAssetsTests
         Expect(Throws(() => EndfieldServerAssets.RefiningPlacement(tables, json)), "a new starter technology requirement fails preflight");
 
         void Table(string name, JObject value) => Write(Path.Combine(tables, name + ".json"), value.ToString());
+    }
+
+    private static void TestRefiningProduction(string root)
+    {
+        var source = Path.Combine(root, "refining-production");
+        var json = Path.Combine(source, "json");
+        var tables = Path.Combine(source, "tables");
+        Expect(EndfieldServerAssets.RefiningProduction(tables, json)["production"]?.Type == JTokenType.Null,
+            "a source without e1m3 exports no Refining Unit production route");
+        Write(Path.Combine(json, "MissionRuntimeAsset", "e1m3.json"), """
+            {"missionId":"e1m3","levelId":"map01_lv001","questDic":{
+              "e1m3_q#9":{"questId":"e1m3_q#9","overrideLevelId":false,"rewardId":"","objectiveConditionNum":1,
+                "prevQuestIdList":["e1m3_q#8"],"objectiveList":[{"condition":{
+                "$type":"Beyond.Gameplay.PlayerHasItemInItemBag, Gameplay.Beyond","uniqueId":"test-shell-stock",
+                "useCurrentScope":false,"scopeMask":1,"useGraphScope":true,"_itemId":{"constValue":"item_crystal_shell"},
+                "_compareOperator":{"constValue":3},"_targetItemCount":{"constValue":5}}}]}}}
+            """);
+        Table("FactoryMachineCrafterTable", """
+            {"furnance_1":{"modeMap":[{"modeName":"normal","groupName":"group_furnance_normal","isEnvMode":false}],
+            "modeUnlockDefaultMap":{"normal":true,"liquid":false}}}
+            """);
+        Table("DomainDataTable", """{"domain_1":{"machineModeTypeGroup":["normal"]}}""");
+        var ports = Enumerable.Range(0, 4).Select(index => new JObject { ["index"] = index, ["isPipe"] = index == 3 }).ToArray();
+        Table("FactoryBuildingTable", new JObject
+        {
+            ["furnance_1"] = new JObject { ["inputPorts"] = new JArray(ports), ["outputPorts"] = new JArray(ports) },
+        }.ToString());
+        var formulas = new JObject
+        {
+            ["furnance_crystal_shell_1"] = Formula("furnance_crystal_shell_1", "item_originium_ore", 1, "item_crystal_shell", 1),
+            ["furnance_crystal_shell_2"] = Formula("furnance_crystal_shell_2", "item_crystal_powder", 1, "item_crystal_shell", 1),
+            ["fixture_three_to_two"] = Formula("fixture_three_to_two", "item_example_input", 3, "item_example_output", 2),
+            ["fixture_limited"] = Formula("fixture_limited", "item_example_input", 1, "item_example_output", 1),
+            ["fixture_signal"] = Formula("fixture_signal", "item_example_input", 1, "item_example_output", 1),
+        };
+        formulas["fixture_signal"]!["signal"] = 2;
+        Table("FactoryMachineCraftTable", formulas.ToString());
+        Table("FactoryMachineCraftGroupTable", """
+            {"group_furnance_normal":{"formulaGroupIdGroup":"group_furnance_normal","msPerRound":750,
+            "craftList":["furnance_crystal_shell_1","furnance_crystal_shell_2","fixture_three_to_two","fixture_limited","fixture_signal"],
+            "ingredientBufferBinding":[{"bindingPortIndices":[0,1,2],"pipePortPhaseType":[]}],
+            "outcomeBufferBinding":[{"bindingPortIndices":[0,1,2],"pipePortPhaseType":[]}],
+            "pipeIngredientBufferBinding":[],"pipeOutcomeBufferBinding":[]}}
+            """);
+        var items = new JObject();
+        foreach (var id in new[] { "item_originium_ore", "item_crystal_powder", "item_crystal_shell", "item_example_input", "item_example_output" })
+            items.Add(id, new JObject { ["id"] = id, ["phaseType"] = 1, ["buildingBufferStackLimit"] = 80 });
+        Table("FactoryItemTable", items.ToString());
+        Table("LimitedFormulaCraftIdReverseTable", """{"fixture_limited":"fixture_activity"}""");
+        Table("ActivityLimitedFormulaTable", """{"fixture_activity":{"timeLimitFormula":["fixture_limited"]}}""");
+
+        var omitted = new System.Collections.Generic.List<string>();
+        var production = EndfieldServerAssets.RefiningProduction(tables, json, omitted.Add)["production"]!;
+        Expect(production["recipes"] is JArray { Count: 3 } recipes && (int?)production["stackLimit"] == 80 &&
+            (int?)recipes[2]["inputCount"] == 3 && (int?)recipes[2]["outputCount"] == 2 &&
+            (int?)recipes[2]["durationMs"] == 1500 && (int?)recipes[2]["totalProgress"] == 12000 &&
+            (string?)production["backpackGoal"]?["conditionId"] == "test-shell-stock" && (int?)production["backpackGoal"]?["count"] == 5,
+            "normal Refining Unit production derives the exact amounts, timing, capacity and backpack goal");
+        Expect(omitted.Count == 2 && omitted[0].Contains("requires activity fixture_activity", StringComparison.Ordinal) &&
+            omitted[1].Contains("signal", StringComparison.Ordinal), "unsupported formulas report their omitted dependencies");
+        formulas["furnance_crystal_shell_2"]!["buffers"]!["item_crystal_powder"] = 1;
+        Table("FactoryMachineCraftTable", formulas.ToString());
+        Expect(Throws(() => EndfieldServerAssets.RefiningProduction(tables, json)), "the authored Origocrust powder formula may not be omitted");
+
+        void Table(string name, string value) => Write(Path.Combine(tables, name + ".json"), value);
+        static JObject Formula(string id, string input, int inputCount, string output, int outputCount) => new()
+        {
+            ["id"] = id, ["machineId"] = "furnance_1", ["formulaGroupId"] = "group_furnance_normal",
+            ["gasEnv"] = 0, ["signal"] = 0, ["byproduct"] = new JObject { ["id"] = "", ["count"] = 0, ["prob"] = 0 },
+            ["buffers"] = new JObject { [input] = 0, [output] = 0 },
+            ["ingredients"] = Item(input, inputCount), ["outcomes"] = Item(output, outputCount),
+            ["progressRound"] = 2, ["totalProgress"] = 12000,
+        };
+        static JArray Item(string id, int count) =>
+            new(new JObject { ["group"] = new JArray(new JObject { ["id"] = id, ["count"] = count }) });
+    }
+
+    private static void TestRefiningGuide(string root)
+    {
+        const string groupId = "guide_group_open_furnance";
+        const string gameplay = "Beyond.Gameplay";
+        const string conditions = gameplay + ".Conditions";
+        var missions = Path.Combine(root, "refining-guide-missions");
+        var guides = Path.Combine(root, "refining-guide-assets");
+        Write(Path.Combine(missions, "e1m3.json"), """
+            {"missionId":"e1m3","levelId":"map01_lv001","questDic":{"e1m3_q#7":{},"e1m3_q#8":{
+              "objectiveConditionNum":1,"rewardId":"","prevQuestIdList":["e1m3_q#7"],"objectiveList":[{"condition":{
+                "$type":"Beyond.Gameplay.CheckGuideGroupComplete, Gameplay.Beyond","uniqueId":"test-refining-guide",
+                "scopeMask":1,"useGraphScope":true,"useCurrentScope":false,
+                "_guideGroupId":{"constValue":"guide_group_open_furnance"},"_completeType":{"constValue":0}}}]}}}
+            """);
+        var pc = Guide(groupId, 6983125943294637805L);
+        var controller = Guide(groupId + "_ct", -6259381569584525659L);
+        var controllerFile = Path.Combine(guides, groupId + "_ct.json");
+        Write(Path.Combine(guides, groupId + ".json"), pc.ToString());
+        Expect(Throws(() => EndfieldServerAssets.QuestGuideRoutes(missions, guides)), "the Refining Unit guide needs both device variants");
+        Write(controllerFile, controller.ToString());
+        var route = EndfieldServerAssets.QuestGuideRoutes(missions, guides)["routes"]![groupId]!;
+        Expect((bool?)route["keyStep"] == true && (string?)route["predecessor"] == "e1m3_q#7" &&
+            (string?)route["conditionId"] == "test-refining-guide" && route["requiredSystems"] is JArray { Count: 0 },
+            "the Refining Unit guide uses the authored key ACK without unrelated UI unlock requirements");
+        controller["branchInfos"]!["_valueData"]![1]!["nextStepIfTrueId"] = 12;
+        Write(controllerFile, controller.ToString());
+        Expect(Throws(() => EndfieldServerAssets.QuestGuideRoutes(missions, guides)), "a branch that bypasses its key step fails preflight");
+
+        static JObject Guide(string name, long pathId)
+        {
+            var edges = new[] { (3, 6), (6, 7), (8, 9), (10, 12), (12, 13), (13, 14), (14, 15), (15, -1), (16, 17),
+                (17, 18), (18, 20), (20, 21), (21, 22), (22, 23), (23, -1), (24, 25), (25, 27), (27, -1) };
+            return new JObject
+            {
+                ["m_Name"] = name, ["guideScope"] = 1,
+                ["$animestudio"] = new JObject
+                {
+                    ["classId"] = 114, ["name"] = name, ["pathId"] = pathId, ["managedReferencesRegistryFullyDecoded"] = true,
+                },
+                ["groupInfo"] = new JObject
+                {
+                    ["id"] = groupId, ["startStepNodeId"] = 3, ["clientOnly"] = 0, ["type"] = 1, ["autoAcceptWhenComplete"] = 0,
+                    ["startCondition"] = Ref(1), ["closeCondition"] = Ref(-2), ["autoCloseCondition"] = Ref(-2),
+                },
+                ["stepInfos"] = new JObject
+                {
+                    ["_keyData"] = new JArray(edges.Select(edge => edge.Item1)),
+                    ["_valueData"] = new JArray(edges.Select(edge => new JObject
+                    {
+                        ["id"] = edge.Item1, ["nextStepId"] = edge.Item2, ["isKeyStep"] = edge.Item1 is 10 or 18 or 25 ? 1 : 0,
+                        ["finishCondition"] = Ref(edge.Item1 is 10 or 18 ? 4 : -2),
+                    })),
+                },
+                ["branchInfos"] = new JObject
+                {
+                    ["_keyData"] = new JArray(7, 9),
+                    ["_valueData"] = new JArray(Branch(7, 8, 24, 2), Branch(9, 10, 16, 3)),
+                },
+                ["references"] = new JObject
+                {
+                    ["RefIds"] = new JArray(
+                        Rule(1, "OnBuildingPanelOpen", conditions, new JObject { ["_buildingId"] = Const("furnance_1"), ["_needWaitAnimation"] = Const(0) }),
+                        Rule(2, "PlayerHasItem", gameplay, new JObject { ["_itemId"] = Const("item_originium_ore"), ["_comparer"] = Const(3), ["_progressToCompare"] = Const(1) }),
+                        Rule(3, "PlayerHasItemInItemBag", gameplay, new JObject { ["_itemId"] = Const("item_originium_ore"), ["_compareOperator"] = Const(3), ["_targetItemCount"] = Const(1) }),
+                        Rule(4, "CombineCondition", gameplay, new JObject { ["conditionEvalString"] = "{0}or{1}", ["subConditions"] = new JArray(Ref(5), Ref(6)) }),
+                        Cache(5, "item_originium_ore", 1), Cache(6, "item_crystal_shell", 0)),
+                },
+            };
+        }
+
+        static JObject Ref(int id) => new() { ["rid"] = id };
+        static JObject Const(JToken value) => new() { ["paramSource"] = 0, ["constValue"] = value };
+        static JObject Branch(int id, int yes, int no, int condition) => new()
+        {
+            ["id"] = id, ["nextStepIfTrueId"] = yes, ["nextStepIfFalseId"] = no, ["branchCondition"] = Ref(condition),
+        };
+        static JObject Cache(int id, string item, int input) => Rule(id, "OnFacCurMachineCacheAddItem", conditions, new JObject
+        {
+            ["_itemId"] = Const(item), ["_num"] = Const(5), ["_isIn"] = Const(input),
+        });
+        static JObject Rule(int id, string type, string ns, JObject data)
+        {
+            data["exactTypeTreeDecoded"] = true;
+            data["useCurrentScope"] = 0;
+            data["scopeMask"] = 1;
+            data["useGraphScope"] = 1;
+            return new JObject { ["rid"] = id, ["type"] = new JObject { ["class"] = type, ["ns"] = ns, ["asm"] = "Gameplay.Beyond" }, ["data"] = data };
+        }
     }
 
     private static void Write(string path, string text)
