@@ -22,7 +22,7 @@ namespace AnimeStudio.GUI
         private readonly Button _chooseSource = new() { Text = "Browse…", AutoSize = true };
         private readonly Button _chooseServer = new() { Text = "Browse…", AutoSize = true };
         private readonly TextBox _tables = new() { Dock = DockStyle.Fill, PlaceholderText = "e.g. CharGrowthTable, ItemTable", AccessibleName = "Additional tables" };
-        private readonly TextBox _configs = new() { Dock = DockStyle.Fill, PlaceholderText = "e.g. LevelConfigTable", AccessibleName = "Additional configs" };
+        private readonly TextBox _configs = new() { Dock = DockStyle.Fill, PlaceholderText = "e.g. LevelConfigTable, NpcProxyDefinitions", AccessibleName = "Additional configs" };
         private readonly CheckBox _declared = new() { Text = "Also write every table and config the server's code declares", AutoSize = true, Checked = true };
         private readonly CheckBox _check = new() { Text = "Check the fields the server requires and list files no code reads", AutoSize = true, Checked = true };
         private readonly Button _start = new() { Text = "Export", AutoSize = true };

@@ -36,6 +36,7 @@ namespace AnimeStudio.CLI
             ["MissionDefinitions.json"] = "MissionRuntimeAsset/*.json and *_meta.json: each mission's accept mode, rewards and quest graph",
             ["DialogIds.json"] = "GameplayConfig/DialogIdTable.json: dialog and dialog option ids and their numbers",
             ["LevelScripts.json"] = "LevelData/**/*.json: each level script's level, type, stage count and property ids",
+            ["NpcProxyDefinitions.json"] = "GameplayConfig/NpcProxy{,ExData}Table.json: proxy numbers, placements and ordered dialogue variants",
         };
 
         internal const string Help = """
@@ -53,7 +54,9 @@ namespace AnimeStudio.CLI
                                             MissionDefinitions (each mission's accept mode and level, rewards, main
                                             path and quests with predecessors and objectives), DialogIds (dialog and
                                             dialog option numbers, from DialogIdTable), LevelScripts (each level
-                                            script's level, type, stage count and property ids), and any table whose root is one bean (ActivityConst, GlobalConst, ...)
+                                            script's level, type, stage count and property ids), NpcProxyDefinitions
+                                            (proxy IDs, optional placements and dialogue variants), and any table
+                                            whose root is one bean (ActivityConst, GlobalConst, ...)
             Every table and config already in the server's folders is rewritten from this release, and so is every
             one the server's code declares (a "<Name>.json" in gamesv/src/Assets.zig or gamesv/src/Assets/**/*.zig:
             under Assets/Tables a table, elsewhere a config), so adding a table to the server is adding its Zig file.
@@ -338,6 +341,8 @@ namespace AnimeStudio.CLI
                     return LevelScripts(Path.Combine(jsonDir, "LevelData"));
                 case "DialogIds":
                     return DialogIds(Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json"));
+                case "NpcProxyDefinitions":
+                    return NpcProxyDefinitions(Path.Combine(jsonDir, "GameplayConfig"));
                 case "TeleportValidationDataTable":
                 {
                     var merged = new JObject();
@@ -550,6 +555,62 @@ namespace AnimeStudio.CLI
                 }
             }
             return new JObject(new JProperty("scripts", new JObject(scripts.Select(s => new JProperty(s.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), s.Value)))));
+        }
+
+        /// <summary>Joins authored proxy identities and their dialogue arrays. Some identities have no runtime placement.</summary>
+        internal static JObject NpcProxyDefinitions(string gameplayConfigDir)
+        {
+            var proxyPath = Path.Combine(gameplayConfigDir, "NpcProxyTable.json");
+            var extraPath = Path.Combine(gameplayConfigDir, "NpcProxyExDataTable.json");
+            if (Data(proxyPath) is not JObject proxyTable || Data(extraPath) is not JObject extra)
+                throw new InvalidDataException("The NPC proxy tables must be JSON objects.");
+            var placements = Pairs(proxyTable["dataTable"], proxyPath).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+            var info = Pairs(extra["proxyInfoData"], extraPath).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+            var variants = Pairs(extra["data"], extraPath).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+
+            var numbers = new HashSet<int>();
+            var rows = new SortedDictionary<string, JObject>(StringComparer.Ordinal);
+            foreach (var (key, value) in Pairs(extra["proxyNumId2Str"], extraPath))
+            {
+                if (!int.TryParse(key, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number)
+                    || number <= 0 || !numbers.Add(number) || value.Type != JTokenType.String
+                    || (string?)value is not { Length: > 0 } id || rows.ContainsKey(id))
+                    throw new InvalidDataException($"{extraPath}: invalid or duplicate proxy number or ID at '{key}'.");
+                if (!info.TryGetValue(id, out var infoRow) || infoRow is not JObject metadata
+                    || metadata["npcId"]?.Type != JTokenType.String || metadata["mapId"]?.Type != JTokenType.String
+                    || metadata["npcProxyType"]?.Type != JTokenType.Integer)
+                    throw new InvalidDataException($"{extraPath}: missing or invalid proxy info for '{id}'.");
+                if (!variants.TryGetValue(id, out var variantsRow) || variantsRow is not JArray ordered || ordered.Any(v => v is not JObject))
+                    throw new InvalidDataException($"{extraPath}: missing or invalid dialogue variants for '{id}'.");
+
+                var row = new JObject
+                {
+                    ["proxyNumId"] = number,
+                    ["npcId"] = metadata["npcId"]!.DeepClone(),
+                    ["mapId"] = metadata["mapId"]!.DeepClone(),
+                    ["npcProxyType"] = metadata["npcProxyType"]!.DeepClone(),
+                    ["dialogueVariants"] = ordered.DeepClone(),
+                };
+                if (placements.TryGetValue(id, out var placement))
+                {
+                    if (placement is not JObject placed || (string?)placed["proxyId"] != id
+                        || (string?)placed["levelId"] is not { Length: > 0 } level
+                        || placed["levelLogicId"]?.Type != JTokenType.Integer
+                        || placed["createState"]?.Type != JTokenType.Integer || placed["controlByLevelScript"]?.Type != JTokenType.Boolean)
+                        throw new InvalidDataException($"{proxyPath}: invalid placement for '{id}'.");
+                    row["placement"] = new JObject
+                    {
+                        ["levelId"] = level,
+                        ["levelLogicId"] = placed["levelLogicId"]!.DeepClone(),
+                        ["createState"] = placed["createState"]!.DeepClone(),
+                        ["controlByLevelScript"] = placed["controlByLevelScript"]!.DeepClone(),
+                    };
+                }
+                rows.Add(id, row);
+            }
+            if (rows.Count != info.Count || rows.Count != variants.Count || placements.Keys.Any(id => !rows.ContainsKey(id)))
+                throw new InvalidDataException("An NPC proxy info, dialogue or placement record has no numeric identity.");
+            return new JObject(new JProperty("proxies", new JObject(rows.Select(row => new JProperty(row.Key, row.Value)))));
         }
 
         /// <summary>The conditions nested in a combined condition, depth first.</summary>

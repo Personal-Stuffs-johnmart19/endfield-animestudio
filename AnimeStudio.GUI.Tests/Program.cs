@@ -382,16 +382,27 @@ internal static class Program
             File.WriteAllText(Path.Combine(platform, "files", "Table", "Table", "StageTable.json"), "{\"7\": {\"stage\": 7}}");
             File.WriteAllText(Path.Combine(platform, "tables", "schemas", "StageTable.json"),
                 "{\"root\": {\"type\": \"map\", \"key\": \"int\", \"value\": \"Stage\"}, \"beans\": [{\"name\": \"Stage\", \"fields\": [{\"name\": \"stage\", \"type\": \"int\"}]}]}");
+            var gameplayConfig = Path.Combine(platform, "files", "JsonData", "Data", "Json", "GameplayConfig");
+            Directory.CreateDirectory(gameplayConfig);
+            File.WriteAllText(Path.Combine(gameplayConfig, "NpcProxyTable.json"), """{"dataTable":{}}""");
+            File.WriteAllText(Path.Combine(gameplayConfig, "NpcProxyExDataTable.json"), """
+                {"proxyNumId2Str":{"5":"simple_proxy"},"proxyInfoData":{"simple_proxy":{"npcId":"npc","mapId":"map","npcProxyType":0}},
+                 "data":{"simple_proxy":[]}}
+                """);
             Directory.CreateDirectory(server);
             Field<TextBox>(serverAssets, "_source").Text = platform;
             Field<TextBox>(serverAssets, "_server").Text = server;
             Field<TextBox>(serverAssets, "_tables").Text = "StageTable";
+            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions";
             var start = Field<Button>(serverAssets, "_start");
             start.PerformClick();
             WaitFor(() => start.Enabled, 120_000);
             var written = Path.Combine(server, "assets", "tables", "StageTable.json");
             Expect(File.Exists(written) && File.ReadAllText(written).Contains("\"Key\": 7", StringComparison.Ordinal),
                 "the server assets window writes a requested table in the server layout");
+            var writtenConfig = Path.Combine(server, "assets", "configs", "NpcProxyDefinitions.json");
+            Expect(File.Exists(writtenConfig) && File.ReadAllText(writtenConfig).Contains(""" "proxyNumId": 5 """.Trim(), StringComparison.Ordinal),
+                "the server assets window exports the NPC proxy recipe to the selected folder");
             Capture(serverAssets, "export-server-assets-done");
             Close(serverAssets);
         }

@@ -26,7 +26,7 @@ internal static class EndfieldServerAssetsTests
             Expect(declarations.Select(d => (d.Name, d.IsConfig)).SequenceEqual(new[] { ("FixtureConst", true), ("StageTable", false) }), "declared tables and configs are found");
             Expect(declarations[1].Fields.SequenceEqual(new[] { "stage", "missing" }), "fields with defaults aren't required");
 
-            var result = EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "TeleportValidationDataTable", "LevelConfigTable" });
+            var result = EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "TeleportValidationDataTable", "LevelConfigTable", "NpcProxyDefinitions" });
             Expect(result.Tables.SequenceEqual(new[] { "FixtureTable", "StageTable" }), "existing and declared tables are written");
             Expect(result.Added.SequenceEqual(new[] { "FixtureConst", "StageTable" }), "declared files that weren't there are reported");
 
@@ -90,6 +90,25 @@ internal static class EndfieldServerAssetsTests
                 "level scripts keep their level, stages and property ids");
             var constant = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "FixtureConst.json")));
             Expect((int)constant["totalBagSlotNum"]! == 35 && (string)constant["title"]! == "Alpha", "a root-bean table is written as a config object");
+
+            var proxyConfig = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "NpcProxyDefinitions.json")));
+            var proxies = (JObject)proxyConfig["proxies"]!;
+            Expect(proxies.Properties().Select(p => p.Name).SequenceEqual(new[] { "npc_identity", "npc_placed" }),
+                "NPC proxy identities are sorted by authored ID");
+            Expect((int)proxies["npc_identity"]!["proxyNumId"]! == 9 && proxies["npc_identity"]!["placement"] == null,
+                "an identity with no placement keeps its numeric ID and has no placement");
+            var placed = (JObject)proxies["npc_placed"]!;
+            Expect((string)placed["placement"]!["levelId"]! == "map01" &&
+                placed["dialogueVariants"]!.Select(row => (string)row["dialogId"]!).SequenceEqual(new[] { "dlg_second", "dlg_first" }),
+                "the placement joins by proxy ID and dialogue variants keep their authored order");
+            var extraPath = Path.Combine(platform, "files", "JsonData", "Data", "Json", "GameplayConfig", "NpcProxyExDataTable.json");
+            var extra = JObject.Parse(File.ReadAllText(extraPath));
+            var original = extra.ToString();
+            extra["proxyNumId2Str"]!["11"] = "npc_placed";
+            Write(extraPath, extra.ToString());
+            Expect(Throws(() => EndfieldServerAssets.NpcProxyDefinitions(Path.GetDirectoryName(extraPath)!)),
+                "multiple numbers for one NPC proxy are rejected");
+            Write(extraPath, original);
 
             // A table the export does not have fails the run before anything is replaced.
             var before = File.ReadAllText(Path.Combine(server, "assets", "tables", "FixtureTable.json"));
@@ -167,6 +186,16 @@ internal static class EndfieldServerAssetsTests
             """);
         Write(Path.Combine(json, "MissionRuntimeAsset", "x1m1_meta.json"), """
             {"missionId": "x1m1", "acceptMode": {"mode": 3, "modeInfo": {"levelId": "map02", "dialogId": "dlg_x1m1_1", "finishId": 2}, "levelId": "map01", "missionType": 7}}
+            """);
+        Write(Path.Combine(json, "GameplayConfig", "NpcProxyTable.json"), """
+            {"dataTable": {"npc_placed": {"proxyId": "npc_placed", "levelId": "map01", "levelLogicId": 0,
+               "createState": 1, "controlByLevelScript": false}}}
+            """);
+        Write(Path.Combine(json, "GameplayConfig", "NpcProxyExDataTable.json"), """
+            {"proxyNumId2Str": {"10":"npc_placed","9":"npc_identity"},
+             "proxyInfoData": {"npc_identity":{"npcId":"npc_a","mapId":"map","npcProxyType":0},
+                               "npc_placed":{"npcId":"npc_b","mapId":"map","npcProxyType":0}},
+             "data":{"npc_identity":[],"npc_placed":[{"dialogId":"dlg_second","missionId":"x1m1"},{"dialogId":"dlg_first"}]}}
             """);
         Write(Path.Combine(json, "GameplayConfig", "DialogIdTable.json"), """
             {"$root": "Beyond_Gameplay_DialogIdTable", "data": {"dialogBriefInfo": [], "dialogStrToNum": [["dlg_x1m1_1", 8]],
