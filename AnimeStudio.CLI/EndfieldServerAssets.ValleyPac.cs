@@ -88,8 +88,8 @@ namespace AnimeStudio.CLI
             Require((int?)factory["levelIdNum"] == scene && predefined["param"]?["hub"] is JObject &&
                 (bool?)common?["initialDoNotPlace"] == true && (bool?)common?["disable"] == false &&
                 (bool?)common?["initialHide"] == false, "initially unplaced PAC");
-            var panel = ((JArray)factory["factoryRegions"]!).SelectMany(region => (JArray)region["areas"]!)
-                .Single(area => (bool?)area["isMain"] == true);
+            var region = ((JArray)factory["factoryRegions"]!).Single(row => (string?)row["regionId"] == "region_102");
+            var panel = ((JArray)region["areas"]!).Single(area => (bool?)area["isMain"] == true);
             var firstTier = ((JArray)panel["levelData"]!).Single(p => (int?)p["level"] == 1);
             var bounds = Object(((JArray)firstTier["levelBounds"]!).Single(), "first-tier bounds");
             var building = Pairs(Read(Path.Combine(tables, "FactoryBuildingTable.json")), "FactoryBuildingTable")
@@ -101,12 +101,14 @@ namespace AnimeStudio.CLI
             Require((string?)building["id"] == buildingId && (string?)hub["buildingId"] == buildingId &&
                 (int?)building["type"] == 1 && (bool?)building["canDelete"] == false &&
                 new[] { "x", "y", "z" }.All(key => (int?)footprint[key] == 0) && size.All(n => n > 0), "main hub footprint");
-            var min = Vector(bounds["start"], "panel minimum");
-            var extent = Vector(bounds["size"], "panel size");
+            var min = GridVector(bounds["start"], "panel minimum");
+            var extent = GridVector(bounds["size"], "panel size");
+            var panelIndex = (int?)panel["index"];
+            Require(panelIndex is >= 0 && extent.All(n => n > 0), "main panel index and positive extents");
             // The retail server's transform is unavailable. Center the integer footprint on the authored marker.
             var position = center.Select((value, axis) => checked((int)MathF.Round(
                 value - (axis == 1 ? 0 : size[axis] * 0.5f), MidpointRounding.AwayFromZero))).ToArray();
-            Require(position.Select((value, axis) => value >= min[axis] && (long)value + size[axis] <= min[axis] + extent[axis])
+            Require(position.Select((value, axis) => value >= min[axis] && (long)value + size[axis] <= (long)min[axis] + extent[axis])
                 .All(inside => inside), "PAC inside first-tier bounds");
 
             return new JObject { ["placement"] = new JObject
@@ -118,11 +120,26 @@ namespace AnimeStudio.CLI
                 ["chapterId"] = chapterId, ["mapId"] = (int)map["mapId"]!,
                 ["templateId"] = buildingId, ["instKey"] = instanceKey, ["position"] = new JArray(position),
                 ["size"] = new JArray(size),
+                ["panel"] = new JObject
+                {
+                    ["index"] = panelIndex, ["level"] = (int)firstTier["level"]!,
+                    ["start"] = new JArray(min), ["size"] = new JArray(extent),
+                },
                 ["needPower"] = (bool)building["needPower"]!, ["powerCost"] = (long)building["powerConsume"]!,
                 ["powerGenerate"] = (long)hub["powerGenerate"]!, ["powerStorageCapacity"] = (long)hub["powerStorageCapacity"]!,
                 ["inputPorts"] = PortIndices(building["inputPorts"]), ["outputPorts"] = PortIndices(building["outputPorts"]),
                 ["commissioning"] = Commissioning(actions, trigger, graph, script, position, size),
             } };
+
+            static int[] GridVector(JToken? token, string field)
+            {
+                return new[] { "x", "y", "z" }.Select(axis =>
+                {
+                    var coordinate = token?[axis];
+                    Require(coordinate?.Type == JTokenType.Integer, $"{field} {axis} is an integer");
+                    return (int)coordinate!;
+                }).ToArray();
+            }
 
             JObject Commissioning(JToken actionMap, JToken start, JToken owner, JToken brief, int[] origin, int[] dimensions)
             {

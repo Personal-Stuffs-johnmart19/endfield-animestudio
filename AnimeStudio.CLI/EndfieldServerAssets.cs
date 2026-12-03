@@ -45,7 +45,7 @@ namespace AnimeStudio.CLI
             ["EquipmentTurnInRoutes.json"] = "Story dialogue graphs, missions, SubmitItem and equipment: equipment payment routes",
             ["LevelScripts.json"] = "LevelData/**/*.json: each level script's level, type, stage count and property ids",
             ["LevelScriptVolumes.json"] = "LevelScriptData/**/*.json: trigger-volume slots and authored entry limits",
-            ["ValleyPacPlacement.json"] = "Valley mission, script and factory data: the authored Place PAC prompt and hub",
+            ["ValleyPacPlacement.json"] = "Valley mission, script and factory data: Place PAC, the hub and its tier-one panel",
             ["ValleyRelayTutorial.json"] = "Valley mission, relay placement, wire rules and PAC power guides",
             ["NpcProxyDefinitions.json"] = "GameplayConfig/NpcProxy{,ExData}Table.json: proxy numbers, placements and ordered dialogue variants",
         };
@@ -70,7 +70,7 @@ namespace AnimeStudio.CLI
                                             (equipment payments, NPC slots and quest objectives), LevelScripts (each level
                                             script's level, type, stage count and property ids), LevelScriptVolumes
                                             (trigger-volume slots and entry limits), ValleyPacPlacement
-                                            (story prompt and hub), ValleyRelayTutorial (start of power transmission), NpcProxyDefinitions
+                                            (story prompt, hub and tier-one panel), ValleyRelayTutorial (start of power transmission), NpcProxyDefinitions
                                             (proxy IDs, optional placements and dialogue variants), MissionGuideBindings
                                             (quest guide hooks and completion conditions), SnsDialogGraph (SNS
                                             routes and mission tracking), ChapterSkipRoutes (activity gates, mission
