@@ -18,7 +18,7 @@ internal static class EndfieldServerAssetsTests
             Write(Path.Combine(server, "assets", "tables", "FixtureTable.json"), "[]");
             Write(Path.Combine(server, "assets", "configs", "HandMade.json"), "{\"keep\":true}");
 
-            var result = EndfieldServerAssets.Export(platform, server, new[] { "StageTable" }, new[] { "TeleportValidationDataTable", "LevelConfigTable" });
+            var result = EndfieldServerAssets.Export(platform, server, new[] { "StageTable" }, new[] { "TeleportValidationDataTable", "LevelConfigTable", "FixtureConst" });
             Expect(result.Tables.SequenceEqual(new[] { "FixtureTable", "StageTable" }), "existing and requested tables are written");
             Expect(result.Kept.SequenceEqual(new[] { "assets/configs/HandMade.json" }), "a config without a recipe is kept and reported");
 
@@ -44,6 +44,8 @@ internal static class EndfieldServerAssetsTests
             Expect(levelsConfig.Properties().Select(p => p.Name).SequenceEqual(new[] { "map01", "map02" }) && (int)levelsConfig["map02"]!["m_idNum"]! == 2,
                 "level configs are unwrapped and keyed by m_id");
             Expect(File.ReadAllText(Path.Combine(server, "assets", "configs", "HandMade.json")) == "{\"keep\":true}", "the kept config is untouched");
+            var constant = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "FixtureConst.json")));
+            Expect((int)constant["totalBagSlotNum"]! == 35 && (string)constant["title"]! == "Alpha", "a root-bean table is written as a config object");
 
             // A table the export does not have fails the run before anything is replaced.
             var before = File.ReadAllText(Path.Combine(server, "assets", "tables", "FixtureTable.json"));
@@ -77,6 +79,11 @@ internal static class EndfieldServerAssetsTests
                         {"name": "scale", "type": "float"}]}], "enums": []}
             """);
         Write(Path.Combine(tables, "StageTable.json"), "{\"7\": {\"stage\": 7}}");
+        Write(Path.Combine(tables, "FixtureConst.json"), "{\"title\": {\"id\": 11, \"text\": \"\"}, \"totalBagSlotNum\": 35}");
+        Write(Path.Combine(schemas, "FixtureConst.json"), """
+            {"table": "FixtureConst", "root": {"name": "FixtureConst", "type": "bean", "value": "FixtureConst"},
+             "beans": [{"name": "FixtureConst", "fields": [{"name": "title", "type": "I18nText"}, {"name": "totalBagSlotNum", "type": "int"}]}], "enums": []}
+            """);
         Write(Path.Combine(schemas, "StageTable.json"), """
             {"table": "StageTable", "root": {"name": "StageTable", "type": "map", "key": "int", "value": "Stage"},
              "beans": [{"name": "Stage", "fields": [{"name": "stage", "type": "int"}]}], "enums": []}

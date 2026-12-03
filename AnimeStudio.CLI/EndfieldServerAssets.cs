@@ -26,7 +26,6 @@ namespace AnimeStudio.CLI
         /// <summary>Server configs this command builds and the JSON data they come from (paths under files/JsonData/Data/Json).</summary>
         internal static readonly IReadOnlyDictionary<string, string> Configs = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["ActivityConst.json"] = "the ActivityConst table",
             ["LevelConfigTable.json"] = "LevelConfig/*.json, keyed by m_id",
             ["MapMarkDataTable.json"] = "GameplayConfig/LevelMapMark.json",
             ["TeleportValidationDataTable.json"] = "GameplayConfig/*TeleportValidationDataTable.json, merged",
@@ -40,9 +39,10 @@ namespace AnimeStudio.CLI
             folder written by export-resources (for example endfield-resources/pc):
               assets/tables/<Table>.json    a config table; maps as [{"Key": ..., "Value": ...}] lists (declared key
                                             type), I18nText as English text, float fields as shortest binary32 text
-              assets/configs/<Name>.json    ActivityConst, LevelConfigTable (LevelConfig/*), MapMarkDataTable
-                                            (LevelMapMark), TeleportValidationDataTable (all *TeleportValidationDataTable
-                                            files merged) and WorldEntityRegistry
+              assets/configs/<Name>.json    LevelConfigTable (LevelConfig/*), MapMarkDataTable (LevelMapMark),
+                                            TeleportValidationDataTable (all *TeleportValidationDataTable files
+                                            merged), WorldEntityRegistry, and any table whose root is one bean
+                                            (ActivityConst, GlobalConst, ...)
             Every table and config already in the server's folders is rewritten from this release, so the server's
             file list stays the list of what it reads. Other files are left alone and listed.
 
@@ -110,8 +110,8 @@ namespace AnimeStudio.CLI
             var configsOut = Path.Combine(server, ConfigsFolder);
             var tableNames = Listed(tablesOut).Concat(extraTables.Select(Bare)).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList();
             var configNames = Listed(configsOut).Concat(extraConfigs.Select(Bare)).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList();
-            var kept = configNames.Where(n => !Configs.ContainsKey(n + ".json")).Select(n => $"{ConfigsFolder}/{n}.json").ToList();
-            configNames.RemoveAll(n => !Configs.ContainsKey(n + ".json"));
+            var kept = configNames.Where(n => !HasRecipe(tableDir, schemaDir, n)).Select(n => $"{ConfigsFolder}/{n}.json").ToList();
+            configNames.RemoveAll(n => !HasRecipe(tableDir, schemaDir, n));
 
             var text = new Lazy<IReadOnlyDictionary<string, string>>(() => English(tableDir));
             var outputs = new List<(string Path, JToken Value, int Indent)>();
@@ -126,6 +126,15 @@ namespace AnimeStudio.CLI
             foreach (var (path, value, indent) in outputs)
                 File.WriteAllText(path, Serialize(value, indent), new UTF8Encoding(false));
             return new Result(tableNames, configNames, kept);
+        }
+
+        /// <summary>A config is built by a recipe of <see cref="Configs"/>, or is a table whose root is one bean (a <c>*Const</c>).</summary>
+        private static bool HasRecipe(string tableDir, string schemaDir, string name)
+        {
+            if (Configs.ContainsKey(name + ".json"))
+                return true;
+            var schema = Path.Combine(schemaDir, name + ".json");
+            return File.Exists(Path.Combine(tableDir, name + ".json")) && File.Exists(schema) && (string?)Read(schema)["root"]?["type"] == "bean";
         }
 
         private static IEnumerable<string> Listed(string folder) => Directory.Exists(folder)
@@ -176,8 +185,6 @@ namespace AnimeStudio.CLI
         {
             switch (name)
             {
-                case "ActivityConst":
-                    return Table(tableDir, schemaDir, name, text);
                 case "LevelConfigTable":
                 {
                     var levels = new SortedDictionary<string, JToken>(StringComparer.Ordinal);
@@ -209,7 +216,7 @@ namespace AnimeStudio.CLI
                     return new JObject(new JProperty("teleportValidationDatas", merged));
                 }
                 default:
-                    throw new ArgumentException($"No recipe for config {name}.");
+                    return Table(tableDir, schemaDir, name, text);
             }
         }
 
