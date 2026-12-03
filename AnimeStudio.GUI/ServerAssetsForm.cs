@@ -23,6 +23,8 @@ namespace AnimeStudio.GUI
         private readonly Button _chooseServer = new() { Text = "Browse…", AutoSize = true };
         private readonly TextBox _tables = new() { Dock = DockStyle.Fill, PlaceholderText = "e.g. CharGrowthTable, ItemTable", AccessibleName = "Additional tables" };
         private readonly TextBox _configs = new() { Dock = DockStyle.Fill, PlaceholderText = "e.g. LevelConfigTable", AccessibleName = "Additional configs" };
+        private readonly CheckBox _declared = new() { Text = "Also write every table and config the server's code declares", AutoSize = true, Checked = true };
+        private readonly CheckBox _check = new() { Text = "Check the fields the server requires and list files no code reads", AutoSize = true, Checked = true };
         private readonly Button _start = new() { Text = "Export", AutoSize = true };
         private readonly Button _cancel = new() { Text = "Stop", AutoSize = true, Enabled = false };
         private readonly Button _openServer = new() { Text = "Open assets folder", AutoSize = true };
@@ -48,11 +50,11 @@ namespace AnimeStudio.GUI
                 _log.AppendText(line + Environment.NewLine);
             });
 
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 8, Padding = new Padding(10) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 10, Padding = new Padding(10) };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            for (var row = 0; row < 7; row++)
+            for (var row = 0; row < 9; row++)
                 layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.Controls.Add(RowLabel("Platform folder"), 0, 0);
@@ -72,10 +74,14 @@ namespace AnimeStudio.GUI
             };
             layout.Controls.Add(note, 1, 4);
             layout.SetColumnSpan(note, 2);
-            layout.Controls.Add(Flow(_start, _cancel, _openServer), 1, 5);
-            layout.Controls.Add(_status, 0, 6);
+            layout.Controls.Add(_declared, 1, 5);
+            layout.SetColumnSpan(_declared, 2);
+            layout.Controls.Add(_check, 1, 6);
+            layout.SetColumnSpan(_check, 2);
+            layout.Controls.Add(Flow(_start, _cancel, _openServer), 1, 7);
+            layout.Controls.Add(_status, 0, 8);
             layout.SetColumnSpan(_status, 3);
-            layout.Controls.Add(_log, 0, 7);
+            layout.Controls.Add(_log, 0, 9);
             layout.SetColumnSpan(_log, 3);
             Controls.Add(layout);
 
@@ -141,6 +147,10 @@ namespace AnimeStudio.GUI
                 arguments.AddRange(new[] { "--table", table });
             foreach (var config in Names(_configs.Text))
                 arguments.AddRange(new[] { "--config", config });
+            if (!_declared.Checked)
+                arguments.Add("--no-declared");
+            if (_check.Checked)
+                arguments.Add("--check");
 
             _log.Clear();
             _lastError = null;
@@ -153,6 +163,7 @@ namespace AnimeStudio.GUI
             _status.Text = exit switch
             {
                 0 => $"Wrote {AssetsFolder()}. Review and commit the changes with Git.",
+                1 when _check.Checked && _lastError == null => "Wrote the files, but the check found missing fields; see the log.",
                 -2 => "Stopped. Files are only replaced after every table is converted, so the server is normally unchanged.",
                 _ => "The export failed: " + (_lastError ?? "see the log."),
             };
@@ -162,6 +173,7 @@ namespace AnimeStudio.GUI
         {
             _start.Enabled = _chooseSource.Enabled = _chooseServer.Enabled = !running;
             _source.ReadOnly = _server.ReadOnly = _tables.ReadOnly = _configs.ReadOnly = running;
+            _declared.Enabled = _check.Enabled = !running;
             _cancel.Enabled = running;
             _openServer.Enabled = !running && Directory.Exists(AssetsFolder());
         }

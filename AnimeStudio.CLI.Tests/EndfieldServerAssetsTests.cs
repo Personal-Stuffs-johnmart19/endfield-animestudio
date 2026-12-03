@@ -17,9 +17,23 @@ internal static class EndfieldServerAssetsTests
             WriteFixture(platform);
             Write(Path.Combine(server, "assets", "tables", "FixtureTable.json"), "[]");
             Write(Path.Combine(server, "assets", "configs", "HandMade.json"), "{\"keep\":true}");
+            // The server's code declares StageTable (a root struct with one field it lacks) and FixtureConst (a config).
+            Write(Path.Combine(server, "gamesv", "src", "Assets", "Tables", "StageData.zig"),
+                "pub const file = \"StageTable.json\";\n\nstage: i32,\nmissing: u32,\noptional: ?u32 = null,\n\ntest {}\n");
+            Write(Path.Combine(server, "gamesv", "src", "Assets", "configs", "FixtureConst.zig"), "pub const file = \"FixtureConst.json\";\n\ntotalBagSlotNum: u32,\n");
 
-            var result = EndfieldServerAssets.Export(platform, server, new[] { "StageTable" }, new[] { "TeleportValidationDataTable", "LevelConfigTable", "FixtureConst" });
-            Expect(result.Tables.SequenceEqual(new[] { "FixtureTable", "StageTable" }), "existing and requested tables are written");
+            var declarations = EndfieldServerAssets.Declarations(server);
+            Expect(declarations.Select(d => (d.Name, d.IsConfig)).SequenceEqual(new[] { ("FixtureConst", true), ("StageTable", false) }), "declared tables and configs are found");
+            Expect(declarations[1].Fields.SequenceEqual(new[] { "stage", "missing" }), "fields with defaults aren't required");
+
+            var result = EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "TeleportValidationDataTable", "LevelConfigTable" });
+            Expect(result.Tables.SequenceEqual(new[] { "FixtureTable", "StageTable" }), "existing and declared tables are written");
+            Expect(result.Added.SequenceEqual(new[] { "FixtureConst", "StageTable" }), "declared files that weren't there are reported");
+
+            var report = EndfieldServerAssets.Check(server);
+            Expect(report.Problems.SequenceEqual(new[] { "assets/tables/StageTable.json: 'missing' is missing from 1 of 1 rows" }), "a missing required field is reported");
+            Expect(report.Unread.Contains("assets/tables/FixtureTable.json") && !report.Unread.Contains("assets/tables/StageTable.json"), "files no code reads are listed");
+            Expect(EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), Array.Empty<string>(), declared: false).Added.Count == 0, "--no-declared adds nothing");
             Expect(result.Kept.SequenceEqual(new[] { "assets/configs/HandMade.json" }), "a config without a recipe is kept and reported");
 
             var table = JArray.Parse(File.ReadAllText(Path.Combine(server, "assets", "tables", "FixtureTable.json")));

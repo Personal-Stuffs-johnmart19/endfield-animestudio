@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -43,22 +44,36 @@ namespace AnimeStudio.CLI
                                             TeleportValidationDataTable (all *TeleportValidationDataTable files
                                             merged), WorldEntityRegistry, and any table whose root is one bean
                                             (ActivityConst, GlobalConst, ...)
-            Every table and config already in the server's folders is rewritten from this release, so the server's
-            file list stays the list of what it reads. Other files are left alone and listed.
+            Every table and config already in the server's folders is rewritten from this release, and so is every
+            one the server's code declares (a "<Name>.json" in gamesv/src/Assets.zig or gamesv/src/Assets/**/*.zig:
+            under Assets/Tables a table, elsewhere a config), so adding a table to the server is adding its Zig file.
+            Other files are left alone and listed.
 
             Options:
               -o, --output <SERVER_REPOSITORY>   Server repository root (required).
                   --table <NAME>                 Also write this table (repeatable), for example CharGrowthTable.
                   --config <NAME>                Also write this config (repeatable), for example LevelConfigTable.
+                  --no-declared                  Don't add the tables and configs the server's code declares.
+                  --check                        After writing, check every field a declared struct requires (a
+                                                 top-level field without a default in a file with
+                                                 `pub const file = "<Name>.json";`) is in every row, and list the
+                                                 written files no code reads. Exits with 1 when a field is missing.
             """;
 
-        internal sealed record Result(IReadOnlyList<string> Tables, IReadOnlyList<string> Configs, IReadOnlyList<string> Kept);
+        internal sealed record Result(IReadOnlyList<string> Tables, IReadOnlyList<string> Configs, IReadOnlyList<string> Kept, IReadOnlyList<string> Added);
+
+        /// <summary>A table or config the server's code names, and the fields its root struct requires (when it has one).</summary>
+        internal sealed record Declaration(string Name, bool IsConfig, IReadOnlyList<string> Fields);
+
+        /// <summary>Missing required fields (or files) and written files no code reads.</summary>
+        internal sealed record CheckReport(IReadOnlyList<string> Problems, IReadOnlyList<string> Unread);
 
         public static int Run(string[] args)
         {
             string? source = null, server = null;
             var tables = new List<string>();
             var configs = new List<string>();
+            bool declared = true, check = false;
             for (var i = 1; i < args.Length; i++)
             {
                 switch (args[i])
@@ -73,6 +88,12 @@ namespace AnimeStudio.CLI
                     case "--config":
                         configs.Add(Next(args, ref i));
                         break;
+                    case "--no-declared":
+                        declared = false;
+                        break;
+                    case "--check":
+                        check = true;
+                        break;
                     default:
                         if (args[i].StartsWith('-') || source != null)
                             throw new ArgumentException($"Unexpected argument '{args[i]}'. See export-server-assets --help.");
@@ -83,12 +104,23 @@ namespace AnimeStudio.CLI
             if (source == null || server == null)
                 throw new ArgumentException("export-server-assets needs a platform folder and -o <SERVER_REPOSITORY>.");
 
-            var result = Export(source, server, tables, configs);
+            var result = Export(source, server, tables, configs, declared);
+            if (result.Added.Count != 0)
+                Console.WriteLine($"Added {result.Added.Count} the server declares: {string.Join(", ", result.Added)}");
             Console.WriteLine($"Wrote {result.Tables.Count} tables to {TablesFolder}: {string.Join(", ", result.Tables)}");
             Console.WriteLine($"Wrote {result.Configs.Count} configs to {ConfigsFolder}: {string.Join(", ", result.Configs)}");
             foreach (var kept in result.Kept)
                 Console.WriteLine($"Kept {kept}: no AnimeStudio source for it in this export.");
-            return 0;
+            if (!check)
+                return 0;
+
+            var report = Check(server);
+            foreach (var unread in report.Unread)
+                Console.WriteLine($"Unread {unread}: no code in gamesv/src/Assets names it.");
+            foreach (var problem in report.Problems)
+                Console.WriteLine($"Missing {problem}");
+            Console.WriteLine(report.Problems.Count == 0 ? "Check: every declared field is present." : $"Check: {report.Problems.Count} problems.");
+            return report.Problems.Count == 0 ? 0 : 1;
         }
 
         private static string Next(string[] args, ref int i)
@@ -98,7 +130,7 @@ namespace AnimeStudio.CLI
             return args[++i];
         }
 
-        internal static Result Export(string platform, string server, IEnumerable<string> extraTables, IEnumerable<string> extraConfigs)
+        internal static Result Export(string platform, string server, IEnumerable<string> extraTables, IEnumerable<string> extraConfigs, bool declared = true)
         {
             var tableDir = Path.Combine(platform, "files", "Table", "Table");
             var schemaDir = Path.Combine(platform, "tables", "schemas");
@@ -108,8 +140,14 @@ namespace AnimeStudio.CLI
 
             var tablesOut = Path.Combine(server, TablesFolder);
             var configsOut = Path.Combine(server, ConfigsFolder);
-            var tableNames = Listed(tablesOut).Concat(extraTables.Select(Bare)).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList();
-            var configNames = Listed(configsOut).Concat(extraConfigs.Select(Bare)).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList();
+            var declarations = declared ? Declarations(server) : Array.Empty<Declaration>();
+            var listedTables = Listed(tablesOut).ToHashSet(StringComparer.Ordinal);
+            var listedConfigs = Listed(configsOut).ToHashSet(StringComparer.Ordinal);
+            var declaredTables = declarations.Where(d => !d.IsConfig).Select(d => d.Name);
+            var declaredConfigs = declarations.Where(d => d.IsConfig).Select(d => d.Name);
+            var tableNames = listedTables.Concat(extraTables.Select(Bare)).Concat(declaredTables).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList();
+            var configNames = listedConfigs.Concat(extraConfigs.Select(Bare)).Concat(declaredConfigs).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList();
+            var added = declarations.Select(d => d.Name).Where(n => !listedTables.Contains(n) && !listedConfigs.Contains(n)).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList();
             var kept = configNames.Where(n => !HasRecipe(tableDir, schemaDir, n)).Select(n => $"{ConfigsFolder}/{n}.json").ToList();
             configNames.RemoveAll(n => !HasRecipe(tableDir, schemaDir, n));
 
@@ -125,7 +163,86 @@ namespace AnimeStudio.CLI
             Directory.CreateDirectory(configsOut);
             foreach (var (path, value, indent) in outputs)
                 File.WriteAllText(path, Serialize(value, indent), new UTF8Encoding(false));
-            return new Result(tableNames, configNames, kept);
+            return new Result(tableNames, configNames, kept, added);
+        }
+
+        private static readonly Regex JsonName = new("\"([A-Za-z0-9_]+)\\.json\"", RegexOptions.CultureInvariant);
+        private static readonly Regex RootFile = new("^pub const file = \"([A-Za-z0-9_]+)\\.json\";", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+        private static readonly Regex RootField = new("^([A-Za-z_][A-Za-z0-9_]*):([^\\n]*)$", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// The tables and configs the server's code names: every <c>"&lt;Name&gt;.json"</c> in <c>gamesv/src/Assets.zig</c> and
+        /// <c>gamesv/src/Assets/**/*.zig</c> (under <c>Assets/Tables</c> a table, elsewhere a config). A file whose root is the
+        /// struct of a file (<c>pub const file = "…";</c> at the start of a line) also gives the top-level fields without a
+        /// default, which <c>std.json</c> requires in every row.
+        /// </summary>
+        internal static IReadOnlyList<Declaration> Declarations(string server)
+        {
+            var source = Path.Combine(server, "gamesv", "src");
+            var folder = Path.Combine(source, "Assets");
+            var files = new List<string>();
+            if (File.Exists(Path.Combine(source, "Assets.zig")))
+                files.Add(Path.Combine(source, "Assets.zig"));
+            if (Directory.Exists(folder))
+                files.AddRange(Directory.EnumerateFiles(folder, "*.zig", SearchOption.AllDirectories));
+
+            var found = new Dictionary<string, Declaration>(StringComparer.Ordinal);
+            foreach (var file in files.OrderBy(f => f, StringComparer.Ordinal))
+            {
+                var text = File.ReadAllText(file).Replace("\r\n", "\n");
+                var relative = Path.GetRelativePath(folder, file).Replace('\\', '/');
+                var isTable = relative == "Tables.zig" || relative.StartsWith("Tables/", StringComparison.Ordinal);
+                var root = RootFile.Match(text);
+                foreach (Match match in JsonName.Matches(text))
+                {
+                    var name = match.Groups[1].Value;
+                    var fields = root.Success && root.Groups[1].Value == name ? RequiredFields(text) : Array.Empty<string>();
+                    if (found.TryGetValue(name, out var known))
+                        found[name] = new Declaration(name, known.IsConfig && !isTable, known.Fields.Count >= fields.Count ? known.Fields : fields);
+                    else
+                        found[name] = new Declaration(name, !isTable, fields);
+                }
+            }
+            return found.Values.OrderBy(d => d.Name, StringComparer.Ordinal).ToList();
+        }
+
+        private static IReadOnlyList<string> RequiredFields(string text) => RootField.Matches(text)
+            .Where(m => !m.Groups[2].Value.Contains('=') && !m.Groups[1].Value.Equals("test", StringComparison.Ordinal))
+            .Select(m => m.Groups[1].Value)
+            .ToList();
+
+        /// <summary>Checks the written files against <see cref="Declarations"/>.</summary>
+        internal static CheckReport Check(string server)
+        {
+            var declarations = Declarations(server);
+            var problems = new List<string>();
+            foreach (var declaration in declarations.Where(d => d.Fields.Count != 0))
+            {
+                var folder = declaration.IsConfig ? ConfigsFolder : TablesFolder;
+                var path = Path.Combine(server, folder, declaration.Name + ".json");
+                if (!File.Exists(path))
+                {
+                    problems.Add($"{folder}/{declaration.Name}.json: the file isn't written");
+                    continue;
+                }
+
+                var root = Read(path);
+                var rows = root is JArray list
+                    ? list.OfType<JObject>().Select(row => row["Value"]).OfType<JObject>().ToList()
+                    : root is JObject single ? new List<JObject> { single } : new List<JObject>();
+                foreach (var field in declaration.Fields)
+                {
+                    var lacking = rows.Count(row => row[field] == null);
+                    if (lacking != 0)
+                        problems.Add($"{folder}/{declaration.Name}.json: '{field}' is missing from {lacking} of {rows.Count} rows");
+                }
+            }
+
+            var names = declarations.Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
+            var unread = Listed(Path.Combine(server, TablesFolder)).Where(n => !names.Contains(n)).Select(n => $"{TablesFolder}/{n}.json")
+                .Concat(Listed(Path.Combine(server, ConfigsFolder)).Where(n => !names.Contains(n)).Select(n => $"{ConfigsFolder}/{n}.json"))
+                .OrderBy(n => n, StringComparer.Ordinal).ToList();
+            return new CheckReport(problems, unread);
         }
 
         /// <summary>A config is built by a recipe of <see cref="Configs"/>, or is a table whose root is one bean (a <c>*Const</c>).</summary>
