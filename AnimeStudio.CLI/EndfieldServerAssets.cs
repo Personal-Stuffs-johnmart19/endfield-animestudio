@@ -36,6 +36,7 @@ namespace AnimeStudio.CLI
             ["MissionDefinitions.json"] = "MissionRuntimeAsset/*.json and *_meta.json: each mission's accept mode, rewards and quest graph",
             ["MissionGuideBindings.json"] = "MissionRuntimeAsset/*.json: guide actions on quest hooks and guide completion conditions",
             ["SnsDialogGraph.json"] = "SNS tables and MissionRuntimeAsset/*.json: dialog routes, choices and quest tracking IDs",
+            ["ChapterSkipRoutes.json"] = "SkipChapter, Activity, TimeRange and mission data: gates, destination and facility grants",
             ["DialogIds.json"] = "GameplayConfig/DialogIdTable.json: dialog and dialog option ids and their numbers",
             ["LevelScripts.json"] = "LevelData/**/*.json: each level script's level, type, stage count and property ids",
             ["LevelScriptVolumes.json"] = "LevelScriptData/**/*.json: trigger-volume slots and authored entry limits",
@@ -61,7 +62,8 @@ namespace AnimeStudio.CLI
                                             (trigger-volume slots and entry limits), NpcProxyDefinitions
                                             (proxy IDs, optional placements and dialogue variants), MissionGuideBindings
                                             (quest guide hooks and completion conditions), SnsDialogGraph (SNS
-                                            routes and mission tracking), and any table
+                                            routes and mission tracking), ChapterSkipRoutes (activity gates, mission
+                                            destinations and facility grants), and any table
                                             whose root is one bean (ActivityConst, GlobalConst, ...)
             Every table and config already in the server's folders is rewritten from this release, and so is every
             one the server's code declares (a "<Name>.json" in gamesv/src/Assets.zig or gamesv/src/Assets/**/*.zig:
@@ -347,6 +349,8 @@ namespace AnimeStudio.CLI
                     return MissionGuideBindings(Path.Combine(jsonDir, "MissionRuntimeAsset"));
                 case "SnsDialogGraph":
                     return SnsDialogGraph(tableDir, Path.Combine(jsonDir, "MissionRuntimeAsset"));
+                case "ChapterSkipRoutes":
+                    return ChapterSkipRoutes(tableDir, Path.Combine(jsonDir, "MissionRuntimeAsset"));
                 case "LevelScripts":
                     return LevelScripts(Path.Combine(jsonDir, "LevelData"));
                 case "LevelScriptVolumes":
@@ -517,6 +521,63 @@ namespace AnimeStudio.CLI
 
         private static IEnumerable<string> MissionFiles(string directory) => Directory.EnumerateFiles(directory, "*.json")
             .Where(file => !file.EndsWith("_meta.json", StringComparison.Ordinal)).OrderBy(file => file, StringComparer.Ordinal);
+
+        internal static JObject ChapterSkipRoutes(string tableDir, string missionDir)
+        {
+            JObject TableObject(string name) => Read(Path.Combine(tableDir, name + ".json")) as JObject
+                ?? throw new InvalidDataException($"{name} is not a table object.");
+            var activities = TableObject("ActivityTable");
+            var activityRoutes = TableObject("ActivitySkipChapterTable");
+            var windows = TableObject("TimeRangeTable");
+            var facilityRoutes = TableObject("SkipChapterFactoryTable");
+            var facilities = TableObject("SkipChapterFactoryBuildingTable");
+            var routes = new JObject();
+            foreach (var entry in TableObject("SkipChapterTable").Properties().OrderBy(p => p.Name, StringComparer.Ordinal))
+            {
+                var id = entry.Name;
+                var route = entry.Value;
+                var activityId = (string)route["bindActivityId"]!;
+                var missionId = (string)route["missionId"]!;
+                if (string.IsNullOrEmpty(missionId) || missionId != Path.GetFileName(missionId))
+                    throw new InvalidDataException($"Chapter skip {id} has an invalid mission ID.");
+                if ((string?)route["skipChapterConfigId"] != id || (string?)activityRoutes[activityId]?["skipChapterConfigId"] != id ||
+                    activities[activityId] is not JObject activity || (string?)activity["id"] != activityId)
+                    throw new InvalidDataException($"Chapter skip {id} has an invalid activity binding.");
+                var mission = Data(Path.Combine(missionDir, missionId + ".json"));
+                if ((string?)mission["missionId"] != missionId || mission["missionChapterBitmask"] is not { Type: JTokenType.Integer } mask)
+                    throw new InvalidDataException($"Chapter skip {id} has an invalid destination mission.");
+                var timeId = (string)activity["timeId"]!;
+                if (windows[timeId]?["timeRangeList"] is not JArray timeRanges)
+                    throw new InvalidDataException($"Chapter skip {id} has no activity time range {timeId}.");
+                if (facilityRoutes[id]?["list"] is not JArray facilityIds)
+                    throw new InvalidDataException($"Chapter skip {id} has no facility list.");
+                var buildings = new JObject();
+                foreach (var buildingId in facilityIds.Values<string>())
+                {
+                    if (buildingId == null || facilities[buildingId] is not JObject building || (string?)building["buildingId"] != buildingId ||
+                        !buildings.TryAdd(buildingId, building["skipInvalidDomain"]!.DeepClone()))
+                        throw new InvalidDataException($"Chapter skip {id} has an invalid or repeated facility {buildingId}.");
+                }
+                var conditions = new JArray();
+                foreach (var condition in (JArray)activity["conditions"]!)
+                {
+                    conditions.Add(new JObject
+                    {
+                        ["id"] = (string)condition["conditionId"]!, ["type"] = (int)condition["conditionType"]!,
+                        ["compare"] = (int)condition["compareOperator"]!, ["target"] = (int)condition["progressToCompare"]!,
+                        ["parameters"] = condition["parameters"]!.DeepClone(),
+                    });
+                }
+                routes.Add(id, new JObject
+                {
+                    ["missionId"] = missionId, ["levelId"] = (string)mission["levelId"]!, ["chapterMask"] = mask.DeepClone(),
+                    ["activityId"] = activityId, ["activityType"] = (int)activity["type"]!, ["timeRanges"] = timeRanges.DeepClone(),
+                    ["dialogId"] = (string)route["bindDlgId"]!, ["rewardId"] = (string)route["rewardId"]!,
+                    ["previewRewardId"] = (string)activity["rewardId"]!, ["conditions"] = conditions, ["buildings"] = buildings,
+                });
+            }
+            return new JObject { ["routes"] = routes };
+        }
 
         /// <summary>Conversation graph for the server; presentation stays in the client.</summary>
         internal static JObject SnsDialogGraph(string tableDir, string missionDir)

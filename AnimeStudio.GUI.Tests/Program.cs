@@ -404,13 +404,14 @@ internal static class Program
             var tableSource = Path.Combine(platform, "files", "Table", "Table");
             File.WriteAllText(Path.Combine(tableSource, "SNSConst.json"), """{"snsDialogStartContentId":1}""");
             File.WriteAllText(Path.Combine(tableSource, "StrIdNumTable.json"), """{"sns_dialog_option_id":{"dic":{}}}""");
-            foreach (var name in new[] { "SNSDialogOptionTable", "SNSChatTable", "SNSDialogValidMapTable", "SNSDialogTable" })
+            foreach (var name in new[] { "SNSDialogOptionTable", "SNSChatTable", "SNSDialogValidMapTable", "SNSDialogTable", "SkipChapterTable", "ActivityTable",
+                "ActivitySkipChapterTable", "TimeRangeTable", "SkipChapterFactoryTable", "SkipChapterFactoryBuildingTable" })
                 File.WriteAllText(Path.Combine(tableSource, name + ".json"), "{}");
             Directory.CreateDirectory(server);
             Field<TextBox>(serverAssets, "_source").Text = platform;
             Field<TextBox>(serverAssets, "_server").Text = server;
             Field<TextBox>(serverAssets, "_tables").Text = "StageTable";
-            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph";
+            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes";
             var start = Field<Button>(serverAssets, "_start");
             start.PerformClick();
             WaitFor(() => start.Enabled, 120_000);
@@ -429,6 +430,8 @@ internal static class Program
             var writtenSns = Path.Combine(server, "assets", "configs", "SnsDialogGraph.json");
             Expect(File.Exists(writtenSns) && File.ReadAllText(writtenSns).Contains("startContentId", StringComparison.Ordinal),
                 "the server assets window exports the SNS graph to the selected folder");
+            Expect(File.Exists(Path.Combine(server, "assets", "configs", "ChapterSkipRoutes.json")),
+                "the server assets window exports chapter skip rules to the selected folder");
             Capture(serverAssets, "export-server-assets-done");
             Close(serverAssets);
         }

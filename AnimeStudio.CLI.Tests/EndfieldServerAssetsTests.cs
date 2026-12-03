@@ -26,7 +26,7 @@ internal static class EndfieldServerAssetsTests
             Expect(declarations.Select(d => (d.Name, d.IsConfig)).SequenceEqual(new[] { ("FixtureConst", true), ("StageTable", false) }), "declared tables and configs are found");
             Expect(declarations[1].Fields.SequenceEqual(new[] { "stage", "missing" }), "fields with defaults aren't required");
 
-            var result = EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "TeleportValidationDataTable", "LevelConfigTable", "NpcProxyDefinitions", "MissionGuideBindings", "LevelScriptVolumes", "SnsDialogGraph" });
+            var result = EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "TeleportValidationDataTable", "LevelConfigTable", "NpcProxyDefinitions", "MissionGuideBindings", "LevelScriptVolumes", "SnsDialogGraph", "ChapterSkipRoutes" });
             Expect(result.Tables.SequenceEqual(new[] { "FixtureTable", "StageTable" }), "existing and declared tables are written");
             Expect(result.Added.SequenceEqual(new[] { "FixtureConst", "StageTable" }), "declared files that weren't there are reported");
 
@@ -107,6 +107,13 @@ internal static class EndfieldServerAssetsTests
             var binding = sns["bindings"]!.Single();
             Expect((string)binding["questId"]! == "x1m1_q#1" && (string)binding["conditionId"]! == "aa" &&
                 (string)binding["levelId"]! == "map01" && (string)binding["dialogId"]! == "sns_fixture", "SNS objective attribution is preserved");
+            var routes = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "ChapterSkipRoutes.json")));
+            var skip = routes["routes"]!["skip_fixture"]!;
+            Expect((string)skip["missionId"]! == "x1m1" && (int)skip["chapterMask"]! == 2 &&
+                (string)skip["buildings"]!["facility_fixture"]! == "domain_fixture", "chapter skip joins its destination mask and facility restriction");
+            Expect((string)skip["rewardId"]! == "" && (string)skip["previewRewardId"]! == "preview_fixture" &&
+                (int)skip["conditions"]![0]!["parameters"]![2]!["valueIntList"]![0]! == 3 && (string)skip["timeRanges"]![0]!["openTime"]! == "2026/7/16 7:00:00",
+                "chapter skip preserves the prerequisite, the authored clock and the separate reward preview");
             var constant = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "FixtureConst.json")));
             Expect((int)constant["totalBagSlotNum"]! == 35 && (string)constant["title"]! == "Alpha", "a root-bean table is written as a config object");
 
@@ -173,6 +180,18 @@ internal static class EndfieldServerAssetsTests
              "linkMissionId":"","linkRewardId":"","contentParams":"","contentParam":[]},"-1":{"contentId":-1,"nextContentId":0,"isEnd":true,
              "dialogOptionIds":[],"optionType":0,"contentType":1,"linkMissionId":"","linkRewardId":"","contentParams":"","contentParam":[]}}}}
             """);
+        Write(Path.Combine(tables, "SkipChapterTable.json"), """
+            {"skip_fixture":{"skipChapterConfigId":"skip_fixture","bindActivityId":"activity_fixture","missionId":"x1m1","bindDlgId":"dlg_fixture","rewardId":""}}
+            """);
+        Write(Path.Combine(tables, "ActivitySkipChapterTable.json"), """{"activity_fixture":{"skipChapterConfigId":"skip_fixture"}}""");
+        Write(Path.Combine(tables, "ActivityTable.json"), """
+            {"activity_fixture":{"id":"activity_fixture","type":44,"timeId":"time_fixture","rewardId":"preview_fixture","conditions":[
+             {"conditionId":"gate","conditionType":19,"compareOperator":3,"progressToCompare":1,
+              "parameters":[{"valueStringList":["previous"]},{"valueIntList":[0]},{"valueIntList":[3]}]}]}}
+            """);
+        Write(Path.Combine(tables, "TimeRangeTable.json"), """{"time_fixture":{"timeRangeList":[{"openTime":"2026/7/16 7:00:00","closeTime":""}]}}""");
+        Write(Path.Combine(tables, "SkipChapterFactoryTable.json"), """{"skip_fixture":{"list":["facility_fixture"]}}""");
+        Write(Path.Combine(tables, "SkipChapterFactoryBuildingTable.json"), """{"facility_fixture":{"buildingId":"facility_fixture","skipInvalidDomain":"domain_fixture"}}""");
         Write(Path.Combine(schemas, "FixtureConst.json"), """
             {"table": "FixtureConst", "root": {"name": "FixtureConst", "type": "bean", "value": "FixtureConst"},
              "beans": [{"name": "FixtureConst", "fields": [{"name": "title", "type": "I18nText"}, {"name": "totalBagSlotNum", "type": "int"}]}], "enums": []}
@@ -206,7 +225,7 @@ internal static class EndfieldServerAssetsTests
               {"levelLogicId": 100010036, "entityDataIdKey": "int_chest", "properties": [{"key": "reward_id", "value": {"type": 7, "valueArray": [{"valueBit64": 0, "valueString": "reward_chest_36"}]}}]}]}}
             """);
         Write(Path.Combine(json, "MissionRuntimeAsset", "x1m1.json"), """
-            {"missionId": "x1m1", "missionType": 7, "levelId": "map01", "rewardId": "reward_mission_x1m1", "mainPathQuests": ["x1m1_q#1", "x1m1_q#2"],
+            {"missionId": "x1m1", "missionType": 7, "levelId": "map01", "missionChapterBitmask": 2, "rewardId": "reward_mission_x1m1", "mainPathQuests": ["x1m1_q#1", "x1m1_q#2"],
              "clientActionMapKey": [{"questId":"x1m1_q#1","action":2}], "clientActionMapValue": [8],
              "actionMapRaw": {"dataMap":{"actionList":[{"_ID":8,"_nextID":9},{"_ID":9,
                "$type":"Beyond.Gameplay.Actions.ManuallyStartGuideGroup, Gameplay.Beyond","_groupId":{"constValue":"guide_fixture"}}]}}, "questDic": {
