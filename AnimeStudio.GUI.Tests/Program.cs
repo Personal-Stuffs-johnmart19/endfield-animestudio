@@ -539,6 +539,10 @@ internal static class Program
             Expect(CliArguments.Split(string.Join(" ", quotedArguments.Select(CliArguments.Quote))).SequenceEqual(quotedArguments),
                 "quoted paths, empty arguments and embedded quotes round-trip");
 
+            ChooseTool("vfs-extract");
+            Expect(options.Items.Cast<ToolRunnerForm.HelpOption>().Any(option => option.Flag == "--asset-path-regex"),
+                "VFS extraction exposes Unity asset selection in the GUI option picker");
+
             ChooseTool("");
             arguments.Clear();
             var version = options.Items.Cast<ToolRunnerForm.HelpOption>().FirstOrDefault(option => option.Flag == "--version");

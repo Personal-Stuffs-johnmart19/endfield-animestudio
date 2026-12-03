@@ -53,6 +53,7 @@ namespace AnimeStudio.CLI
             public int Jobs { get; set; } = Math.Min(8, Environment.ProcessorCount);
             public HashSet<string> BlockHashes { get; } = new(StringComparer.OrdinalIgnoreCase);
             public List<Regex> FilePatterns { get; } = new();
+            public List<Regex> AssetPatterns { get; } = new();
             /// <summary>
             /// Block types whose raw files are not written: a later step reads them from the VFS chunks in memory
             /// (<see cref="DeferredFormat"/> in the ledger). They still count as raw files of the block.
@@ -153,6 +154,9 @@ namespace AnimeStudio.CLI
                     case "--file-regex":
                         options.FilePatterns.Add(new Regex(Next(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
                         break;
+                    case "--asset-path-regex":
+                        options.AssetPatterns.Add(new Regex(Next(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)));
+                        break;
                     default:
                         throw new ArgumentException($"unexpected argument: {token}");
                 }
@@ -205,6 +209,22 @@ namespace AnimeStudio.CLI
                 throw new InvalidDataException($"Requested VFS block directories are missing: {string.Join(", ", absent)}.");
             if (selected.Count == 0)
                 throw new InvalidDataException("No VFS blocks were found in the input directories.");
+            var bundlePaths = options.AssetPatterns.Count == 0 ? null : ResolveBundlePaths(loader, catalog, options, log);
+            if (bundlePaths != null)
+            {
+                selected.RemoveAll(entry => !IsBundle(entry) || !entry.CanonicalInfo.Chunks.SelectMany(c => c.Files).Any(file => MatchesFile(file.FileName)));
+                if (selected.Count == 0)
+                    throw new InvalidDataException("The matched asset bundles are outside the requested VFS blocks or file filter.");
+            }
+
+            bool MatchesFile(string name)
+            {
+                if (string.IsNullOrEmpty(name) || name.EndsWith('/') || name.EndsWith('\\'))
+                    return false;
+                var path = name.Replace('\\', '/');
+                return (bundlePaths == null || bundlePaths.Contains(path)) &&
+                    (options.FilePatterns.Count == 0 || options.FilePatterns.Any(pattern => pattern.IsMatch(path)));
+            }
 
             Directory.CreateDirectory(stateDirectory);
             using var runLock = new FileStream(Path.Combine(stateDirectory, "run.lock"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
@@ -262,8 +282,7 @@ namespace AnimeStudio.CLI
                     }
 
                     Parallel.ForEach(
-                        chunk.Files.Where(file => !string.IsNullOrEmpty(file.FileName) && !file.FileName.EndsWith('/') && !file.FileName.EndsWith('\\') &&
-                            (options.FilePatterns.Count == 0 || options.FilePatterns.Any(pattern => pattern.IsMatch(file.FileName.Replace('\\', '/'))))),
+                        chunk.Files.Where(file => MatchesFile(file.FileName)),
                         new ParallelOptions { MaxDegreeOfParallelism = options.Jobs },
                         file =>
                         {
@@ -359,6 +378,49 @@ namespace AnimeStudio.CLI
             progress?.Invoke(coverage.Count, selected.Count);
             log.WriteLine($"Done: {coverage.Count} blocks; summary -> {Path.Combine(stateDirectory, SummaryName)}");
             return coverage;
+        }
+
+        private static bool IsBundle(EndfieldVfsCatalogEntry entry) =>
+            entry.CanonicalInfo?.BlockType is EndfieldVfsBlockType.Bundle or EndfieldVfsBlockType.InitialBundle;
+
+        private static HashSet<string> ResolveBundlePaths(EndfieldVfsLoader loader, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, Options options, TextWriter log)
+        {
+            var manifests = catalog.Where(entry => entry.CanonicalInfo?.BlockType == EndfieldVfsBlockType.BundleManifest)
+                .SelectMany(entry => entry.CanonicalInfo.Chunks.SelectMany(chunk => chunk.Files
+                    .Where(file => string.Equals(Path.GetFileName(file.FileName), "manifest.hgmmap", StringComparison.OrdinalIgnoreCase))
+                    .Select(file => (Entry: entry, Chunk: chunk, File: file)))).ToArray();
+            if (manifests.Length != 1)
+                throw new InvalidDataException($"Asset path selection requires one readable manifest.hgmmap in the VFS catalogue. Found {manifests.Length}.");
+            var (entry, manifestChunk, manifestFile) = manifests[0];
+            if (manifestFile.Length <= 0 || manifestFile.Length > int.MaxValue)
+                throw new InvalidDataException("The bundle manifest length is outside the supported range.");
+            using var bytes = new MemoryStream((int)manifestFile.Length);
+            loader.ExtractFileFromPath(loader.ResolveChunkPath(entry, manifestChunk), manifestChunk, manifestFile, bytes, options.VerifyMd5);
+            var (bundles, count) = EndfieldBundleManifest.FindBundles(bytes.ToArray(), path => options.AssetPatterns.Any(pattern => pattern.IsMatch(path)));
+            if (count == 0)
+                throw new InvalidDataException("No Unity asset paths matched the requested expressions in manifest.hgmmap.");
+
+            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var bundleBlock in catalog.Where(IsBundle))
+            foreach (var file in bundleBlock.CanonicalInfo.Chunks.SelectMany(chunk => chunk.Files))
+            {
+                var path = file.FileName.Replace('\\', '/');
+                var folderEnd = path.LastIndexOf('/');
+                if (folderEnd < 1)
+                    continue;
+                var bundle = path[(path.LastIndexOf('/', folderEnd - 1) + 1)..];
+                if (bundles.Contains(bundle))
+                {
+                    found.Add(bundle);
+                    paths.Add(path);
+                }
+            }
+            var missing = bundles.Except(found, StringComparer.OrdinalIgnoreCase).ToArray();
+            if (missing.Length > 0)
+                throw new InvalidDataException($"{missing.Length} selected bundle names are absent from the VFS catalogue, including {string.Join(", ", missing.Take(4))}.");
+            log.WriteLine($"Matched {count} Unity asset paths in {bundles.Count} bundles.");
+            return paths;
         }
 
         internal readonly record struct ExtractResult(FileStatus Status, string Format, IReadOnlyList<string> Outputs, string Error, bool DecryptionFailure = false);
@@ -781,6 +843,7 @@ namespace AnimeStudio.CLI
                 "  -j, --jobs <JOBS>                         Files decoded in parallel per chunk. [default: min(8, CPUs)]",
                 "      --block-hash <8-HEX-DIRECTORY>        Repeatable: only these block directories.",
                 "      --file-regex <REGEX>                  Repeatable: match logical VFS paths (forward slashes).",
+                "      --asset-path-regex <REGEX>            Repeatable: match Unity asset paths and extract their bundles.",
                 "",
                 "Chunks missing locally (the build being extracted, looked up on the official public CDN):",
                 MissingFilesOptions.HelpLines.TrimEnd(),

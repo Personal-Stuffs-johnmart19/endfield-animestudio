@@ -55,7 +55,7 @@ namespace AnimeStudio.GUI
                 "<il2cpp-map.json> <BYTES_FILE_OR_FOLDER> -o <OUTPUT>"),
             new("terrain-decode", "VFS", "Convert terrain tiles", "Terrain block TRET textures (height, control and albedo maps) to PNG.",
                 "<TERRAIN_FILE_OR_FOLDER> -o <OUTPUT>"),
-            new("vfs-extract", "VFS", "Extract VFS blocks", "Every logical file of the selected blocks, decoded where a decoder exists, with a resumable ledger.",
+            new("vfs-extract", "VFS", "Extract VFS blocks", "Decode selected VFS files with a resumable ledger. Use --asset-path-regex to select bundles by their Unity asset paths.",
                 "--streaming-assets <VFS_ROOT> -o <OUTPUT>"),
             new("dump", "VFS", "Dump VFS files", "Raw logical files of the selected blocks, optionally filtered by name.",
                 "--streaming-assets <VFS_ROOT> -o <OUTPUT> -b lua"),

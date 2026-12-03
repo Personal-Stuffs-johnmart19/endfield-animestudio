@@ -588,6 +588,7 @@ static class Program
         TestEndfieldVfsMd5Verification();
         TestEndfieldVfsAuditSyntheticFixtures();
         TestEndfieldVfsExtractDecoderTable();
+        TestEndfieldBundleAssetSelection();
         TestFfmpegResolution();
         TestEndfieldVfsExtractCoverageAndResume();
         TestHistoricalTrailerAndPathHash();
@@ -2202,6 +2203,68 @@ static class Program
         {
             if (Directory.Exists(root))
                 Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static void TestEndfieldBundleAssetSelection()
+    {
+        using var references = new MemoryStream();
+        using var refWriter = new BinaryWriter(references);
+        var path = Encoding.Unicode.GetBytes("assets/guides/press.asset");
+        var zipped = new byte[BrotliEncoder.GetMaxCompressedLength(path.Length)];
+        if (!BrotliEncoder.TryCompress(path, zipped, out var length))
+            throw new InvalidOperationException("Could not compress the test asset path.");
+        Section(refWriter, zipped[..length]);
+        var nameOffset = (int)references.Length;
+        Section(refWriter, Encoding.Unicode.GetBytes("main/example.ab"));
+        var emptyDependencies = (int)references.Length;
+        refWriter.Write(0);
+
+        var asset = new byte[24];
+        var bundle = new byte[48];
+        for (var offset = 8; offset <= 16; offset += 4)
+            BinaryPrimitives.WriteInt32LittleEndian(bundle.AsSpan(offset), emptyDependencies);
+        BinaryPrimitives.WriteInt32LittleEndian(bundle.AsSpan(4), nameOffset);
+        using var binary = new MemoryStream();
+        using var writer = new BinaryWriter(binary);
+        writer.Write(0xff11ff11u);
+        const string layout = "2954fa80-23c1-1579-2b22-4ecfd6d70418";
+        writer.Write(layout.Length);
+        writer.Write(Encoding.Unicode.GetBytes(layout));
+        writer.Write(0xf1f2f3f4u);
+        writer.Write(0);
+        writer.Write(0);
+        Bucket(writer, asset);
+        Bucket(writer, bundle);
+        writer.Write(4 + bundle.Length);
+        writer.Write(1);
+        writer.Write(bundle);
+        Section(writer, references.ToArray());
+        writer.Write((int)references.Length);
+        using var payload = new MemoryStream();
+        using (var compressor = new BrotliStream(payload, CompressionLevel.Fastest, leaveOpen: true))
+            compressor.Write(binary.ToArray());
+
+        var (names, count) = EndfieldBundleManifest.FindBundles(payload.ToArray(), p => p.StartsWith("assets/guides/", StringComparison.Ordinal));
+        AssertEqual(1, count, "Unity asset path selected");
+        AssertEqual("main/example.ab", names.Single(), "Unity asset resolves through the ordered bundle index");
+        AssertEqual(0, EndfieldBundleManifest.FindBundles(payload.ToArray(), _ => false).AssetCount, "nonmatching paths resolve nothing");
+        var options = EndfieldVfsExtract.Parse(new[] { "vfs-extract", "-s", "sample", "--asset-path-regex", "^assets/guides/" });
+        AssertEqual(true, options.AssetPatterns.Single().IsMatch("Assets/Guides/press.asset"), "asset selection in CLI is case insensitive");
+
+        static void Section(BinaryWriter w, byte[] bytes)
+        {
+            w.Write(bytes.Length);
+            w.Write(bytes);
+        }
+
+        static void Bucket(BinaryWriter w, byte[] record)
+        {
+            w.Write(12 + record.Length);
+            w.Write(1);
+            w.Write(12);
+            w.Write(1);
+            w.Write(record);
         }
     }
 

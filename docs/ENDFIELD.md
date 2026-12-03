@@ -68,11 +68,18 @@ The exporter supports VFS v5 tags, bounded failure diagnostics, deterministic ob
 | Video, AuditVideo | MP4 through ffmpeg; without ffmpeg, the demuxed video (`.ivf`, `.m2v` or `.h264`) and audio (`.hca`, `.adx`) streams |
 | Audio blocks (Init, main, Audit, Hotfix and the four voice languages) | `<pck>.unpacked/` with decrypted `.bnk` banks and `.wem`/`.plug` media named by Wwise ID |
 | ExtendData, InitialExtendData | `CompressData.bin.records/<index>.json`; other files byte for byte |
-| Every other block, including Bundle, JsonData, Streaming, IV, Terrain, IFixPatchOut, BundleManifest and JsonLip | Byte-exact payload at its VFS path |
+| BundleManifest | JSON with Unity asset paths, bundle names and dependencies |
+| Every other block, including Bundle, JsonData, Streaming, IV, Terrain, IFixPatchOut and JsonLip | Byte-exact payload at its VFS path |
 
 ffmpeg is optional and is not bundled. AnimeStudio looks for it in `ANIMESTUDIO_FFMPEG`, next to the CLI, on `PATH`, and in the per-user WinGet folders (`winget install Gyan.FFmpeg.Essentials`). Without ffmpeg it logs one warning and writes the elementary streams instead.
 
 A file whose decoder rejects it is still written byte for byte, and the error goes to the failure list. Add `--keep-containers` to keep the original `.pck`, table or CompressData file next to the decoded output. Add `--block-hash` to limit a run to specific block directories.
+
+To select bundles by their Unity asset paths, repeat `--asset-path-regex` with the paths you want. The command resolves those paths through the same installation's bundle manifest. The GUI exposes the option under **Command-line tools > Extract VFS blocks**. Use **Export Unity assets** with **Convert** and the **MonoBehaviour** type to read guide definitions from the extracted bundles.
+
+```powershell
+& $cli vfs-extract -s $persistent --fallback-assets $streaming --verify-md5 -o (Join-Path $work 'guide-bundles') --asset-path-regex '^assets/beyond/dynamicassets/gameplay/guide/.*\.asset$'
+```
 
 The run state lives in `<output>/_extract/`. `ledger.jsonl` records each finished file and its output sizes. A rerun reuses entries whose files still exist at those sizes. The journal is bound to the VFS metadata, tool build, ffmpeg selection, and extraction options. Use a fresh output directory for a legacy journal or changed inputs. `failures.jsonl` lists unresolved read, missing-file, and decoder failures from the selected blocks. `summary.json` reports the decoder and coverage per block, with resumed results included in the decoded and raw totals. Exit code 2 means some content was missing, unreadable, or retained raw because its decoder failed.
 
