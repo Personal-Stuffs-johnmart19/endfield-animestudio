@@ -31,6 +31,7 @@ namespace AnimeStudio.CLI
             ["MapMarkDataTable.json"] = "GameplayConfig/LevelMapMark.json",
             ["TeleportValidationDataTable.json"] = "GameplayConfig/*TeleportValidationDataTable.json, merged",
             ["WorldEntityRegistry.json"] = "GameplayConfig/WorldEntityRegistry.json",
+            ["InteractiveTemplates.json"] = "Interactive/InteractiveData/*.json: each template's (and variant's) saved properties",
         };
 
         internal const string Help = """
@@ -42,8 +43,9 @@ namespace AnimeStudio.CLI
                                             type), I18nText as English text, float fields as shortest binary32 text
               assets/configs/<Name>.json    LevelConfigTable (LevelConfig/*), MapMarkDataTable (LevelMapMark),
                                             TeleportValidationDataTable (all *TeleportValidationDataTable files
-                                            merged), WorldEntityRegistry, and any table whose root is one bean
-                                            (ActivityConst, GlobalConst, ...)
+                                            merged), WorldEntityRegistry, InteractiveTemplates (each interactive
+                                            template's and variant's saved properties: name, id, type, default),
+                                            and any table whose root is one bean (ActivityConst, GlobalConst, ...)
             Every table and config already in the server's folders is rewritten from this release, and so is every
             one the server's code declares (a "<Name>.json" in gamesv/src/Assets.zig or gamesv/src/Assets/**/*.zig:
             under Assets/Tables a table, elsewhere a config), so adding a table to the server is adding its Zig file.
@@ -318,6 +320,8 @@ namespace AnimeStudio.CLI
                     return Data(Path.Combine(jsonDir, "GameplayConfig", "LevelMapMark.json"));
                 case "WorldEntityRegistry":
                     return Data(Path.Combine(jsonDir, "GameplayConfig", "WorldEntityRegistry.json"));
+                case "InteractiveTemplates":
+                    return InteractiveTemplates(Path.Combine(jsonDir, "Interactive", "InteractiveData"));
                 case "TeleportValidationDataTable":
                 {
                     var merged = new JObject();
@@ -335,6 +339,53 @@ namespace AnimeStudio.CLI
                 default:
                     return Table(tableDir, schemaDir, name, text);
             }
+        }
+
+        /// <summary>
+        /// Every interactive template's saved properties (the state the server keeps per instance), keyed by template
+        /// id, variants included with their base's properties: <c>{"id": {"saveProperties": [{"key", "id", "type",
+        /// "default"}]}}</c>. <c>id</c> is the template's <c>propertyKeyToIdMap</c> entry, <c>type</c> the client's
+        /// parameter type, <c>default</c> the first value's raw 64 bits.
+        /// </summary>
+        internal static JObject InteractiveTemplates(string dataDir)
+        {
+            var templates = new SortedDictionary<string, JToken>(StringComparer.Ordinal);
+            var variants = new List<(string Id, JObject Template)>();
+            foreach (var file in Directory.EnumerateFiles(dataDir, "*.json").OrderBy(f => f, StringComparer.Ordinal))
+            {
+                var data = Data(file);
+                var id = (string?)data["id"] ?? throw new InvalidDataException($"{file} has no id.");
+                var keyToId = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var (key, value) in Pairs(data["propertyKeyToIdMap"], file))
+                    keyToId[key] = (int)value;
+
+                var properties = new JArray();
+                foreach (var property in (JArray?)data["saveProperties"] ?? new JArray())
+                {
+                    var key = (string)property["key"]!;
+                    if (!keyToId.TryGetValue(key, out var number))
+                        throw new InvalidDataException($"{file}: saved property {key} has no id.");
+                    var values = (JArray?)property["value"]?["valueArray"];
+                    properties.Add(new JObject(
+                        new JProperty("key", key),
+                        new JProperty("id", number),
+                        new JProperty("type", (int)property["value"]!["type"]!),
+                        new JProperty("default", values is { Count: > 0 } ? (long)values[0]["valueBit64"]! : 0L)));
+                }
+
+                var template = new JObject(new JProperty("saveProperties", properties));
+                if (!templates.TryAdd(id, template))
+                    throw new InvalidDataException($"Interactive template {id} is defined twice.");
+                foreach (var variant in (JArray?)data["templateVariant"] ?? new JArray())
+                {
+                    if (variant is JArray { Count: 2 } pair && pair[0].Type == JTokenType.String)
+                        variants.Add(((string)pair[0]!, template));
+                }
+            }
+            // A template of its own wins over a variant of the same name.
+            foreach (var (variantId, template) in variants)
+                templates.TryAdd(variantId, template.DeepClone());
+            return new JObject(templates.Select(t => new JProperty(t.Key, t.Value)));
         }
 
         /// <summary>A MemoryPack JSON file's value: the <c>data</c> of a <c>{"$root": type, "data": …}</c> wrapper, or the file itself.</summary>

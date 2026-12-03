@@ -58,6 +58,11 @@ internal static class EndfieldServerAssetsTests
             Expect(levelsConfig.Properties().Select(p => p.Name).SequenceEqual(new[] { "map01", "map02" }) && (int)levelsConfig["map02"]!["m_idNum"]! == 2,
                 "level configs are unwrapped and keyed by m_id");
             Expect(File.ReadAllText(Path.Combine(server, "assets", "configs", "HandMade.json")) == "{\"keep\":true}", "the kept config is untouched");
+            var interactives = EndfieldServerAssets.InteractiveTemplates(Path.Combine(platform, "files", "JsonData", "Data", "Json", "Interactive", "InteractiveData"));
+            Expect(interactives.Properties().Select(p => p.Name).SequenceEqual(new[] { "int_camp", "int_camp_small", "int_chest" }), "interactive templates and their variants are listed");
+            var saved = (JObject)interactives["int_camp_small"]!["saveProperties"]![0]!;
+            Expect((string)saved["key"]! == "state" && (int)saved["id"]! == 1 && (int)saved["type"]! == 3 && (long)saved["default"]! == 0, "a variant has its base's saved properties");
+            Expect((long)interactives["int_chest"]!["saveProperties"]![0]!["default"]! == 1, "saved defaults keep their raw value");
             var constant = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "FixtureConst.json")));
             Expect((int)constant["totalBagSlotNum"]! == 35 && (string)constant["title"]! == "Alpha", "a root-bean table is written as a config object");
 
@@ -106,6 +111,15 @@ internal static class EndfieldServerAssetsTests
             "{\"$root\": \"Beyond_Gameplay_TeleportValidationDataTable\", \"data\": {\"teleportValidationDatas\": [[\"TpForGd_a\", {\"id\": \"TpForGd_a\"}]]}}");
         Write(Path.Combine(json, "GameplayConfig", "LevelScriptTeleportValidationDataTable.json"),
             "{\"teleportValidationDatas\": {\"TpForLs_b\": {\"id\": \"TpForLs_b\"}}}");
+        Write(Path.Combine(json, "Interactive", "InteractiveData", "data_int_camp.json"), """
+            {"$root": "Beyond_Gameplay_InteractiveTemplateData", "data": {"id": "int_camp", "propertyKeyToIdMap": [["state", 1], ["position", 9]],
+              "saveProperties": [{"key": "state", "value": {"type": 3, "valueArray": [{"valueBit64": 0, "valueString": null}]}}],
+              "templateVariant": [["int_camp_small", {}], ["int_chest", {}]]}}
+            """);
+        Write(Path.Combine(json, "Interactive", "InteractiveData", "data_int_chest.json"), """
+            {"$root": "Beyond_Gameplay_InteractiveTemplateData", "data": {"id": "int_chest", "propertyKeyToIdMap": [["opened", 4]],
+              "saveProperties": [{"key": "opened", "value": {"type": 1, "valueArray": [{"valueBit64": 1, "valueString": null}]}}], "templateVariant": []}}
+            """);
         Write(Path.Combine(json, "LevelConfig", "b.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map02\", \"m_idNum\": 2}}");
         Write(Path.Combine(json, "LevelConfig", "a.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map01\", \"m_idNum\": 1}}");
     }
