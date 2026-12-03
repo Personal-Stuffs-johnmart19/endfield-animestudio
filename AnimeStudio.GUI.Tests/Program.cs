@@ -389,11 +389,18 @@ internal static class Program
                 {"proxyNumId2Str":{"5":"simple_proxy"},"proxyInfoData":{"simple_proxy":{"npcId":"npc","mapId":"map","npcProxyType":0}},
                  "data":{"simple_proxy":[]}}
                 """);
+            var missions = Path.Combine(platform, "files", "JsonData", "Data", "Json", "MissionRuntimeAsset");
+            Directory.CreateDirectory(missions);
+            File.WriteAllText(Path.Combine(missions, "x1m1.json"), """
+                {"missionId":"x1m1","clientActionMapKey":[{"questId":"x1m1_q#1","action":1}],"clientActionMapValue":[5],
+                 "questDic":{"x1m1_q#1":{}}, "actionMapRaw":{"dataMap":{"actionList":[{"_ID":5,
+                 "$type":"Beyond.Gameplay.Actions.ManuallyAcceptClientGuideGroup, Gameplay.Beyond","_groupId":{"constValue":"guide_fixture"}}]}}}
+                """);
             Directory.CreateDirectory(server);
             Field<TextBox>(serverAssets, "_source").Text = platform;
             Field<TextBox>(serverAssets, "_server").Text = server;
             Field<TextBox>(serverAssets, "_tables").Text = "StageTable";
-            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions";
+            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings";
             var start = Field<Button>(serverAssets, "_start");
             start.PerformClick();
             WaitFor(() => start.Enabled, 120_000);
@@ -403,6 +410,9 @@ internal static class Program
             var writtenConfig = Path.Combine(server, "assets", "configs", "NpcProxyDefinitions.json");
             Expect(File.Exists(writtenConfig) && File.ReadAllText(writtenConfig).Contains(""" "proxyNumId": 5 """.Trim(), StringComparison.Ordinal),
                 "the server assets window exports the NPC proxy recipe to the selected folder");
+            var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
+            Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
+                "the server assets window exports the mission guide recipe to the selected folder");
             Capture(serverAssets, "export-server-assets-done");
             Close(serverAssets);
         }

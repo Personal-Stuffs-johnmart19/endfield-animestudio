@@ -26,7 +26,7 @@ internal static class EndfieldServerAssetsTests
             Expect(declarations.Select(d => (d.Name, d.IsConfig)).SequenceEqual(new[] { ("FixtureConst", true), ("StageTable", false) }), "declared tables and configs are found");
             Expect(declarations[1].Fields.SequenceEqual(new[] { "stage", "missing" }), "fields with defaults aren't required");
 
-            var result = EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "TeleportValidationDataTable", "LevelConfigTable", "NpcProxyDefinitions" });
+            var result = EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "TeleportValidationDataTable", "LevelConfigTable", "NpcProxyDefinitions", "MissionGuideBindings" });
             Expect(result.Tables.SequenceEqual(new[] { "FixtureTable", "StageTable" }), "existing and declared tables are written");
             Expect(result.Added.SequenceEqual(new[] { "FixtureConst", "StageTable" }), "declared files that weren't there are reported");
 
@@ -83,6 +83,15 @@ internal static class EndfieldServerAssetsTests
             Expect((string)quests[1]!["prev"]![0]! == "x1m1_q#1" && (long)second["target"]! == 1 && !(bool)second["server"]! && (string)second["subIds"]![0]! == "cc",
                 "a combined objective lists its nested conditions and defaults to target 1");
             Expect((string)mission["acceptDialogId"]! == "dlg_x1m1_1" && (int)mission["acceptFinishId"]! == 2, "an NPC mission keeps its accept dialog");
+            var guides = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "MissionGuideBindings.json")));
+            var hook = guides["hooks"]!.Single();
+            Expect((string)hook["questId"]! == "x1m1_q#1" && (int)hook["trigger"]! == 2 && (int)hook["rootActionId"]! == 8 &&
+                (int)hook["actionId"]! == 9 && (bool)hook["startsGuide"]! && (string)hook["groupId"]! == "guide_fixture",
+                "a guide action linked from a quest hook keeps its root, action, trigger and group");
+            var guideCondition = guides["objectives"]!.Single();
+            Expect((string)guideCondition["objectiveId"]! == "bb" && (string)guideCondition["conditionId"]! == "cc" &&
+                (string)guideCondition["groupId"]! == "guide_fixture" && (int)guideCondition["completeType"]! == 0,
+                "a nested guide condition keeps its own ID and the containing objective ID");
             var dialogs = EndfieldServerAssets.DialogIds(Path.Combine(platform, "files", "JsonData", "Data", "Json", "GameplayConfig", "DialogIdTable.json"));
             Expect((int)dialogs["dialogs"]!["dlg_x1m1_1"]! == 8 && (int)dialogs["options"]!["option_dlg_x1m1_1_1_001"]! == 3, "dialog and option numbers are kept");
             var scripts = (JObject)EndfieldServerAssets.LevelScripts(levelData)["scripts"]!;
@@ -177,12 +186,15 @@ internal static class EndfieldServerAssetsTests
             """);
         Write(Path.Combine(json, "MissionRuntimeAsset", "x1m1.json"), """
             {"missionId": "x1m1", "missionType": 7, "levelId": "map01", "rewardId": "reward_mission_x1m1", "mainPathQuests": ["x1m1_q#1", "x1m1_q#2"],
-             "questDic": {
+             "clientActionMapKey": [{"questId":"x1m1_q#1","action":2}], "clientActionMapValue": [8],
+             "actionMapRaw": {"dataMap":{"actionList":[{"_ID":8,"_nextID":9},{"_ID":9,
+               "$type":"Beyond.Gameplay.Actions.ManuallyStartGuideGroup, Gameplay.Beyond","_groupId":{"constValue":"guide_fixture"}}]}}, "questDic": {
               "x1m1_q#1": {"questId": "x1m1_q#1", "prevQuestIdList": [], "objectiveConditionNum": 1, "rewardId": "",
                 "objectiveList": [{"condition": {"$type": "Beyond.Gameplay.GameConditionServerPlaceHolder, Gameplay.Beyond", "uniqueId": "aa", "_progressToCompare": {"constValue": 3}}}]},
               "x1m1_q#2": {"questId": "x1m1_q#2", "prevQuestIdList": ["x1m1_q#1"], "objectiveConditionNum": 1, "rewardId": "reward_q2",
                 "objectiveList": [{"condition": {"$type": "Beyond.Gameplay.CombineCondition, Gameplay.Beyond", "uniqueId": "bb",
-                  "subConditions": [{"$type": "Beyond.Gameplay.ReachDestination, Gameplay.Beyond", "uniqueId": "cc"}]}}]}}}
+                  "subConditions": [{"$type": "Beyond.Gameplay.CheckGuideGroupComplete, Gameplay.Beyond", "uniqueId": "cc",
+                    "_guideGroupId":{"constValue":"guide_fixture"},"_completeType":{"constValue":0}}]}}]}}}
             """);
         Write(Path.Combine(json, "MissionRuntimeAsset", "x1m1_meta.json"), """
             {"missionId": "x1m1", "acceptMode": {"mode": 3, "modeInfo": {"levelId": "map02", "dialogId": "dlg_x1m1_1", "finishId": 2}, "levelId": "map01", "missionType": 7}}

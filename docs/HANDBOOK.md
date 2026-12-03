@@ -331,6 +331,8 @@ Since 2026-12-03 the server follows LR-S (upstream `git.xeondev.com/adri/LR-S`):
 
 Use `--config NpcProxyDefinitions` or enter `NpcProxyDefinitions` in **Add configs** in the server export window. Select the output location with `-o` or **Browse** next to **Server repository**. The recipe joins the two authored NPC proxy tables, preserves dialogue variant order, and includes a placement only where the client declares one.
 
+Use `--config MissionGuideBindings` or add `MissionGuideBindings` in the same window to export quest hooks that start or accept guide groups and objectives that check guide completion. The file includes the authored group ID, quest and action trigger, action-chain IDs, and the objective and condition IDs. Guide actions with a broken chain or a group ID that the exporter cannot resolve fail the export with the source file in the error.
+
 What `endfield-server` and its research tools read, and where it comes from (checked 2026-12-02):
 
 | Server input (corpus path) | AnimeStudio output | State |

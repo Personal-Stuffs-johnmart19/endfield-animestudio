@@ -34,6 +34,7 @@ namespace AnimeStudio.CLI
             ["InteractiveTemplates.json"] = "Interactive/InteractiveData/*.json: each template's (and variant's) saved properties",
             ["InteractiveRewards.json"] = "LevelData/**/*.json: each placed interactive's reward_id property (chests, collectibles)",
             ["MissionDefinitions.json"] = "MissionRuntimeAsset/*.json and *_meta.json: each mission's accept mode, rewards and quest graph",
+            ["MissionGuideBindings.json"] = "MissionRuntimeAsset/*.json: guide actions on quest hooks and guide completion conditions",
             ["DialogIds.json"] = "GameplayConfig/DialogIdTable.json: dialog and dialog option ids and their numbers",
             ["LevelScripts.json"] = "LevelData/**/*.json: each level script's level, type, stage count and property ids",
             ["NpcProxyDefinitions.json"] = "GameplayConfig/NpcProxy{,ExData}Table.json: proxy numbers, placements and ordered dialogue variants",
@@ -55,7 +56,8 @@ namespace AnimeStudio.CLI
                                             path and quests with predecessors and objectives), DialogIds (dialog and
                                             dialog option numbers, from DialogIdTable), LevelScripts (each level
                                             script's level, type, stage count and property ids), NpcProxyDefinitions
-                                            (proxy IDs, optional placements and dialogue variants), and any table
+                                            (proxy IDs, optional placements and dialogue variants), MissionGuideBindings
+                                            (quest guide hooks and completion conditions), and any table
                                             whose root is one bean (ActivityConst, GlobalConst, ...)
             Every table and config already in the server's folders is rewritten from this release, and so is every
             one the server's code declares (a "<Name>.json" in gamesv/src/Assets.zig or gamesv/src/Assets/**/*.zig:
@@ -337,6 +339,8 @@ namespace AnimeStudio.CLI
                     return InteractiveRewards(Path.Combine(jsonDir, "LevelData"));
                 case "MissionDefinitions":
                     return MissionDefinitions(Path.Combine(jsonDir, "MissionRuntimeAsset"));
+                case "MissionGuideBindings":
+                    return MissionGuideBindings(Path.Combine(jsonDir, "MissionRuntimeAsset"));
                 case "LevelScripts":
                     return LevelScripts(Path.Combine(jsonDir, "LevelData"));
                 case "DialogIds":
@@ -455,7 +459,7 @@ namespace AnimeStudio.CLI
         internal static JObject MissionDefinitions(string missionDir)
         {
             var missions = new SortedDictionary<string, JToken>(StringComparer.Ordinal);
-            foreach (var file in Directory.EnumerateFiles(missionDir, "*.json").Where(f => !f.EndsWith("_meta.json", StringComparison.Ordinal)).OrderBy(f => f, StringComparer.Ordinal))
+            foreach (var file in MissionFiles(missionDir))
             {
                 var mission = Data(file) as JObject ?? throw new InvalidDataException($"{file} is not a mission.");
                 var id = (string?)mission["missionId"] ?? throw new InvalidDataException($"{file} has no missionId.");
@@ -501,6 +505,90 @@ namespace AnimeStudio.CLI
                     new JProperty("quests", quests)));
             }
             return new JObject(new JProperty("missions", new JObject(missions.Select(m => new JProperty(m.Key, m.Value)))));
+        }
+
+        private static IEnumerable<string> MissionFiles(string directory) => Directory.EnumerateFiles(directory, "*.json")
+            .Where(file => !file.EndsWith("_meta.json", StringComparison.Ordinal)).OrderBy(file => file, StringComparer.Ordinal);
+
+        /// <summary>Authoritative quest hooks and conditions involving guides. Keeps action IDs and condition IDs to trace them to the mission.</summary>
+        internal static JObject MissionGuideBindings(string missionDir)
+        {
+            const string start = "Beyond.Gameplay.Actions.ManuallyStartGuideGroup, Gameplay.Beyond";
+            const string accept = "Beyond.Gameplay.Actions.ManuallyAcceptClientGuideGroup, Gameplay.Beyond";
+            const string checkComplete = "Beyond.Gameplay.CheckGuideGroupComplete, Gameplay.Beyond";
+            var hooks = new JArray();
+            var objectives = new JArray();
+            foreach (var file in MissionFiles(missionDir))
+            {
+                var mission = Data(file) as JObject ?? throw new InvalidDataException($"{file} is not a mission.");
+                string RequiredString(JToken? token, string field)
+                {
+                    if (token is JValue { Value: string value } && value.Length != 0)
+                        return value;
+                    throw new InvalidDataException($"{file}: {field} must be a non-empty string.");
+                }
+                var missionId = RequiredString(mission["missionId"], "missionId");
+                var quests = Pairs(mission["questDic"], file).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+                var keys = mission["clientActionMapKey"] as JArray ?? new JArray();
+                var roots = mission["clientActionMapValue"] as JArray ?? new JArray();
+                if (keys.Count != roots.Count)
+                    throw new InvalidDataException($"{file}: quest action keys and roots differ in count.");
+
+                var actions = new Dictionary<int, JObject>();
+                var list = (mission["actionMapRaw"] as JObject)?["dataMap"] as JObject;
+                foreach (var action in (list?["actionList"] as JArray ?? new JArray()).OfType<JObject>())
+                {
+                    if ((int?)action["_ID"] is int id && !actions.TryAdd(id, action))
+                        throw new InvalidDataException($"{file}: action ID {id} is repeated.");
+                }
+                for (var i = 0; i < keys.Count; i++)
+                {
+                    var key = keys[i] as JObject ?? throw new InvalidDataException($"{file}: quest action key {i} is not an object.");
+                    var root = (int)roots[i]!;
+                    var seen = new HashSet<int>();
+                    for (var id = root; id is not (0 or -1);)
+                    {
+                        if (!seen.Add(id) || !actions.TryGetValue(id, out var action))
+                            throw new InvalidDataException($"{file}: quest action chain at {root} has an invalid link to {id}.");
+                        var type = (string?)action["$type"];
+                        if (type is start or accept)
+                        {
+                            var questId = RequiredString(key["questId"], "quest action questId");
+                            if (!quests.ContainsKey(questId))
+                                throw new InvalidDataException($"{file}: guide action {id} references unknown quest {questId}.");
+                            hooks.Add(new JObject
+                            {
+                                ["missionId"] = missionId, ["questId"] = questId,
+                                ["trigger"] = (int)key["action"]!, ["rootActionId"] = root, ["actionId"] = id,
+                                ["startsGuide"] = type == start,
+                                ["groupId"] = RequiredString((action["_groupId"] as JObject)?["constValue"], $"guide action {id} group ID"),
+                            });
+                        }
+                        id = (int?)action["_nextID"] ?? -1;
+                    }
+                }
+                foreach (var (questId, quest) in quests)
+                foreach (var objective in quest["objectiveList"] as JArray ?? new JArray())
+                {
+                    if (objective["condition"] is not JObject parent)
+                        continue;
+                    foreach (var condition in NestedConditions(parent).Prepend(parent))
+                    {
+                        if ((string?)condition["$type"] != checkComplete)
+                            continue;
+                        objectives.Add(new JObject
+                        {
+                            ["missionId"] = missionId, ["questId"] = questId,
+                            ["objectiveId"] = RequiredString(parent["uniqueId"], "guide objective uniqueId"),
+                            ["conditionId"] = RequiredString(condition["uniqueId"], "guide condition uniqueId"),
+                            ["groupId"] = RequiredString((condition["_guideGroupId"] as JObject)?["constValue"], "guide condition group ID"),
+                            ["completeType"] = (int?)((condition["_completeType"] as JObject)?["constValue"])
+                                ?? throw new InvalidDataException($"{file}: {questId} has no constant guide completion type."),
+                        });
+                    }
+                }
+            }
+            return new JObject { ["hooks"] = hooks, ["objectives"] = objectives };
         }
 
         /// <summary>
