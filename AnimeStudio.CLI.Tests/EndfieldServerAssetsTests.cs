@@ -195,6 +195,33 @@ internal static class EndfieldServerAssetsTests
         Write(controller, controllerGuide.Replace("\"isKeyStep\":0", "\"isKeyStep\":1"));
         Expect(Throws(() => EndfieldServerAssets.QuestGuideRoutes(missions, guideAssets)), "unsupported controller key step blocks guide publication");
         File.Delete(Path.Combine(missions, "f1m20.json"));
+
+        Write(Path.Combine(missions, "e1m1.json"), """
+            {"missionId":"e1m1","levelId":"fixture","questDic":{"e1m1_q#39":{},
+              "e1m1_q#42":{"prevQuestIdList":["e1m1_q#39"],"rewardId":"","objectiveConditionNum":1,"objectiveList":[{"condition":{
+                "$type":"Beyond.Gameplay.CheckGuideGroupComplete, Gameplay.Beyond","uniqueId":"team_fixture",
+                "_guideGroupId":{"constValue":"guide_group_team"},"_completeType":{"constValue":0}
+              }}]}}}
+            """);
+        const string teamGuide = """
+            {"m_Name":"guide_group_team","guideScope":1,
+              "groupInfo":{"id":"guide_group_team","clientOnly":0,"type":1,"autoAcceptWhenComplete":0,
+                "startStepNodeId":2,"startCondition":{"rid":7},"closeCondition":{"rid":8},"autoCloseCondition":{"rid":-2}},
+              "stepInfos":{"_valueData":[{"id":2,"nextStepId":3,"isKeyStep":0},{"id":3,"nextStepId":-1,"isKeyStep":1}]},
+              "branchInfos":{"_valueData":[]},
+              "references":{"RefIds":[{"rid":7,"type":{"class":"InMainHud","ns":"Beyond.Gameplay","asm":"Gameplay.Beyond"},
+                "data":{"exactTypeTreeDecoded":true}},{"rid":8,"type":{"class":"CheckCharInMainTeam","ns":"Beyond.Gameplay","asm":"Gameplay.Beyond"},
+                "data":{"exactTypeTreeDecoded":true,"_charId":{"paramSource":0,"constValue":"fixture_char"}}}]}}
+            """;
+        foreach (var variant in new[] { "", "_ct", "_mb" })
+            Write(Path.Combine(guideAssets, $"guide_group_team{variant}_p03.json"),
+                teamGuide.Replace("\"m_Name\":\"guide_group_team\"", $"\"m_Name\":\"guide_group_team{variant}\""));
+        var teamRoute = EndfieldServerAssets.QuestGuideRoutes(missions, guideAssets)["routes"]!["guide_group_team"]!;
+        Expect((bool)teamRoute["keyStep"]! && (string)teamRoute["closeCharacter"]! == "fixture_char",
+            "the Team route carries its key step and current-team close condition");
+        Write(Path.Combine(guideAssets, "guide_group_team_p03.json"), teamGuide.Replace("\"nextStepId\":3", "\"nextStepId\":-1"));
+        Expect(Throws(() => EndfieldServerAssets.QuestGuideRoutes(missions, guideAssets)), "a step graph cannot bypass its exported key step");
+        File.Delete(Path.Combine(missions, "e1m1.json"));
     }
 
     internal static void WriteFixture(string platform)
