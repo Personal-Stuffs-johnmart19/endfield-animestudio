@@ -18,6 +18,7 @@ internal static class EndfieldServerAssetsTests
             TestQuestGuideRoutes(root, platform);
             TestValleyMapGuideRoute(root);
             TestDoodadHarvest(root);
+            TestQuestArrivals(root);
             Write(Path.Combine(server, "assets", "tables", "FixtureTable.json"), "[]");
             Write(Path.Combine(server, "assets", "configs", "HandMade.json"), "{\"keep\":true}");
             // The server's code declares StageTable (a root struct with one field it lacks) and FixtureConst (a config).
@@ -501,6 +502,48 @@ internal static class EndfieldServerAssetsTests
             actor["entityDataIdKey"] = template;
             return actor;
         }
+    }
+
+    private static void TestQuestArrivals(string root)
+    {
+        var json = Path.Combine(root, "arrival-json");
+        Expect(EndfieldServerAssets.QuestArrivals(json)["routes"] is JObject { Count: 0 }, "a version without e1m3 exports no arrivals");
+        var mission = JObject.Parse("""{"missionId":"e1m3","levelId":"map01_lv001","questDic":{}}""");
+        var bounds = JObject.Parse("""{"m_areas":{"21":{}}}""");
+        foreach (var (quest, previous, area, kind) in new[] { (51, 40, "e1m3_001", 1), (2, 3, "e1m3_007", 2) })
+        {
+            var id = $"e1m3_q#{quest}";
+            var definition = JObject.Parse("""
+                {"overrideLevelId":false,"rewardId":"","objectiveConditionNum":1,"objectiveList":[{"condition":{
+                  "$type":"Beyond.Gameplay.ReachDestination, Gameplay.Beyond","scopeMask":1,"useGraphScope":true,
+                  "useCurrentScope":false,"_mapId":{"constValue":"map01_lv001"},"_areaId":{}}}]}
+                """);
+            definition["questId"] = id;
+            definition["prevQuestIdList"] = new JArray($"e1m3_q#{previous}");
+            definition["objectiveList"]![0]!["condition"]!["uniqueId"] = $"test_{quest}";
+            definition["objectiveList"]![0]!["condition"]!["_areaId"]!["constValue"] = area;
+            mission["questDic"]![id] = definition;
+            var placed = JObject.Parse("""
+                {"subDataParentId":2100130000,"activeOnTravelLine":false,"shape":{"position":{"x":1,"y":2,"z":3},
+                 "eulerAngles":{"x":0,"y":0,"z":0},"size":{"x":2,"y":4,"z":6},"radius":8}}
+                """);
+            placed["missionAreaId"] = area;
+            placed["shape"]!["type"] = kind;
+            bounds["m_areas"]!["21"]![area] = placed;
+        }
+        Write(Path.Combine(json, "MissionRuntimeAsset", "e1m3.json"), mission.ToString());
+        Write(Path.Combine(json, "LevelConfig", "map01_lv001.json"),
+            """{"m_id":"map01_lv001","m_scope":1,"m_isDimensionLevel":false,"m_idNum":21}""");
+        Write(Path.Combine(json, "LevelData", "map01_lv001", "map01_lv001_lv_data_sub_e1m3.json"),
+            """{"sceneId":"map01_lv001","levelIdNum":21}""");
+        var table = Path.Combine(json, "GameplayConfig", "MissionAreaTable.json");
+        Write(table, bounds.ToString());
+        var routes = EndfieldServerAssets.QuestArrivals(json)["routes"]!;
+        Expect(routes["e1m3_q#51"]!["bounds"]!["box"]!.Values<float>().SequenceEqual(new[] { 1f, 2f, 3f }) &&
+            (float?)routes["e1m3_q#2"]!["bounds"]!["sphere"] == 8, "the arrival export distinguishes box half extents from sphere radius");
+        bounds["m_areas"]!["21"]!["e1m3_001"]!["shape"]!["eulerAngles"]!["y"] = 35;
+        Write(table, bounds.ToString());
+        Expect(Throws(() => EndfieldServerAssets.QuestArrivals(json)), "a rotated arrival box requires a different binding");
     }
 
     private static void Write(string path, string text)

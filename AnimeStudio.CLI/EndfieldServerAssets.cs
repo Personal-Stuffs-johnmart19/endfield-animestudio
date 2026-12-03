@@ -36,6 +36,7 @@ namespace AnimeStudio.CLI
             ["InteractiveRewards.json"] = "LevelData/**/*.json: each placed interactive's reward_id property (chests, collectibles)",
             ["DoodadHarvest.json"] = "Valley placements, interactive variants, doodad groups and rewards: standalone ore clusters",
             ["MissionDefinitions.json"] = "MissionRuntimeAsset/*.json and *_meta.json: each mission's accept mode, rewards and quest graph",
+            ["QuestArrivals.json"] = "MissionRuntimeAsset and MissionAreaTable: verified server-owned arrival areas",
             ["MissionGuideBindings.json"] = "MissionRuntimeAsset/*.json: guide actions on quest hooks and guide completion conditions",
             ["QuestGuideRoutes.json"] = "MissionRuntimeAsset and converted GuideRuntimeAsset objects: supported server-owned guide objectives",
             ["SnsDialogGraph.json"] = "SNS tables and MissionRuntimeAsset/*.json: dialog routes, choices and quest tracking IDs",
@@ -64,7 +65,7 @@ namespace AnimeStudio.CLI
                                             InteractiveRewards (each placed interactive's reward_id, from LevelData),
                                             DoodadHarvest (standalone Valley ore clusters, rewards and quest gates),
                                             MissionDefinitions (each mission's accept mode and level, rewards, main
-                                            path and quests with predecessors and objectives), DialogIds (dialog and
+                                            path and quests with predecessors and objectives), QuestArrivals (server-owned arrival areas), DialogIds (dialog and
                                             dialog option numbers, from DialogIdTable), DialogContracts (authored
                                             finishes, choices and submission references), EquipmentTurnInRoutes
                                             (equipment payments, NPC slots and quest objectives), LevelScripts (each level
@@ -373,6 +374,8 @@ namespace AnimeStudio.CLI
                     return DoodadHarvest(jsonDir, tableDir);
                 case "MissionDefinitions":
                     return MissionDefinitions(Path.Combine(jsonDir, "MissionRuntimeAsset"));
+                case "QuestArrivals":
+                    return QuestArrivals(jsonDir);
                 case "MissionGuideBindings":
                     return MissionGuideBindings(Path.Combine(jsonDir, "MissionRuntimeAsset"));
                 case "SnsDialogGraph":
