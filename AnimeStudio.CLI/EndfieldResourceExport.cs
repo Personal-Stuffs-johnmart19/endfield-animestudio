@@ -32,10 +32,10 @@ namespace AnimeStudio.CLI
         };
         /// <summary>
         /// Step outputs the local server reads, published under &lt;platform&gt;/&lt;step&gt;/ as written: the protocol
-        /// database, table schemas, feature catalogue, release identity, InjectFix patches and story (dialogue graphs,
-        /// boot configs, network mask). SQLite databases are committed like text when under the size limit.
+        /// database, table schemas, feature catalogue, release identity, InjectFix patches, story (dialogue graphs,
+        /// boot configs, network mask) and DynamicStreaming tree placements. SQLite databases are committed like text when under the size limit.
         /// </summary>
-        internal static readonly string[] StepFolders = { "protocol", "tables", "features", "release", "ifix", "story" };
+        internal static readonly string[] StepFolders = { "protocol", "tables", "features", "release", "ifix", "story", "placements" };
         private static readonly string[] BinaryJsonBlocks = { "JsonData", "JsonLipChinese", "JsonLipEnglish", "JsonLipJapanese", "JsonLipKorean" };
         private static readonly Dictionary<string, string> BundleBlocks = new(StringComparer.Ordinal)
         {
@@ -52,7 +52,7 @@ namespace AnimeStudio.CLI
               <platform>/coverage/    one status row per file, block totals, local-only outputs, run reports
               <platform>/il2cpp/      type map (per assembly), MemoryPack schema and dump manifest
               <platform>/assets/      exported bundle chunks and their asset counts
-              <platform>/protocol/, tables/, features/, release/, ifix/, story/
+              <platform>/protocol/, tables/, features/, release/, ifix/, story/, placements/
                                       the step outputs the local server reads (databases under 45 MiB included)
               <platform>/export-manifest.json, README.md and .gitattributes at the repository root
             Media, binary and oversized outputs stay in the decompile output and are listed in coverage/local-only.
@@ -576,7 +576,9 @@ namespace AnimeStudio.CLI
                     {
                         var target = EndfieldDumpProcessors.ResolveContainedPath(destination, relative, rejectReparsePoints: true);
                         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                        if (reason == "database")
+                        // Story outputs are the game's TextAssets (dialogue graphs, boot configs) whose hashes the story
+                        // manifests record, so they are copied byte for byte like databases.
+                        if (reason == "database" || step == "story")
                             File.Copy(file, target, overwrite: true);
                         else
                             CopyNormalized(file, target);

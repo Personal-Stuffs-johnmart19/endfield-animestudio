@@ -305,7 +305,7 @@ static class Program
 
         // Step profiles: the server set has the managed dump and dialogue graphs, never the bundle asset export.
         var server = EndfieldDecompileGame.Profiles["server"];
-        if (!server.Contains("il2cpp") || !server.Contains("story") || server.Contains("assets") || !server.All(EndfieldDecompileGame.Steps.Contains)
+        if (!server.Contains("il2cpp") || !server.Contains("story") || !server.Contains("placements") || server.Contains("assets") || !server.All(EndfieldDecompileGame.Steps.Contains)
             || EndfieldDecompileGame.Profiles["full"].Length != EndfieldDecompileGame.Steps.Length - 1)
             throw new InvalidDataException("Unexpected decompile-game profiles.");
         // The server profile's vfs step writes the blocks its steps read, never media or world streaming.
@@ -599,6 +599,7 @@ static class Program
         TestEndfieldAudioAuditConditionalMissing();
         IFixPatchDecoderTests.Run();
         EndfieldIrradianceVolumeTests.Run();
+        EndfieldDynamicSceneTreeTests.Run();
         StreamExtensionsTests.Run();
         BundleFileTests.Run();
         VFSDirectoryInfoTests.Run();

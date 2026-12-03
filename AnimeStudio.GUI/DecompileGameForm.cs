@@ -23,6 +23,7 @@ namespace AnimeStudio.GUI
             ["index"] = "Game file index",
             ["memorypack"] = "Gameplay and lip-sync JSON",
             ["flatbuffers"] = "Scene and streaming data",
+            ["placements"] = "Tree placements",
             ["terrain"] = "Terrain maps",
             ["iv"] = "Irradiance volumes",
             ["ifix"] = "Gameplay hot patches (iFix)",
@@ -54,6 +55,7 @@ namespace AnimeStudio.GUI
         private readonly CheckBox _index = new() { Text = "VFS index", Checked = true, AutoSize = true };
         private readonly CheckBox _json = new() { Text = "Gameplay and lip-sync JSON", Checked = true, AutoSize = true };
         private readonly CheckBox _flatBuffers = new() { Text = "Scene and streaming data", Checked = true, AutoSize = true };
+        private readonly CheckBox _placements = new() { Text = "Tree placements", Checked = true, AutoSize = true };
         private readonly CheckBox _terrain = new() { Text = "Terrain maps", Checked = true, AutoSize = true };
         private readonly CheckBox _iv = new() { Text = "Irradiance volumes", Checked = true, AutoSize = true };
         private readonly CheckBox _ifix = new() { Text = "Gameplay hot patches (iFix)", Checked = true, AutoSize = true };
@@ -121,7 +123,7 @@ namespace AnimeStudio.GUI
             layout.Controls.Add(RowLabel("Repository"), 0, 3);
             layout.Controls.Add(_repository, 1, 3);
             layout.Controls.Add(_chooseRepository, 2, 3);
-            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _index, _json, _flatBuffers, _terrain, _iv, _ifix, _story, _cabmaps, _assets, _cs, _isil, _loose, _unity, _strict, _serverBlocks, _resources, _serverPreset });
+            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _index, _json, _flatBuffers, _placements, _terrain, _iv, _ifix, _story, _cabmaps, _assets, _cs, _isil, _loose, _unity, _strict, _serverBlocks, _resources, _serverPreset });
             layout.Controls.Add(RowLabel("Extract"), 0, 4);
             layout.Controls.Add(_selection, 1, 4);
             layout.SetColumnSpan(_selection, 2);
@@ -276,6 +278,8 @@ namespace AnimeStudio.GUI
                 selected.Add("memorypack");
             if (_flatBuffers.Checked)
                 selected.Add("flatbuffers");
+            if (_placements.Checked)
+                selected.Add("placements");
             if (_terrain.Checked)
                 selected.Add("terrain");
             if (_iv.Checked)
@@ -373,6 +377,7 @@ namespace AnimeStudio.GUI
                 _index.Checked = task.Steps.Contains("index");
                 _json.Checked = task.Steps.Contains("memorypack");
                 _flatBuffers.Checked = task.Steps.Contains("flatbuffers");
+                _placements.Checked = task.Steps.Contains("placements");
                 _terrain.Checked = task.Steps.Contains("terrain");
                 _iv.Checked = task.Steps.Contains("iv");
                 _ifix.Checked = task.Steps.Contains("ifix");
@@ -493,11 +498,11 @@ namespace AnimeStudio.GUI
 
         /// <summary>
         /// Selects what the local server reads (decompile-game --profile server): managed code, game files limited to the
-        /// server's blocks, the index, gameplay JSON, iFix and dialogue graphs; no bundle export, scene data or media.
+        /// server's blocks, the index, gameplay JSON, tree placements, iFix and dialogue graphs; no bundle export, other scene data or media.
         /// </summary>
         private void ApplyServerPreset()
         {
-            foreach (var box in new[] { _managed, _vfs, _index, _json, _ifix, _story, _serverBlocks })
+            foreach (var box in new[] { _managed, _vfs, _index, _json, _placements, _ifix, _story, _serverBlocks })
                 box.Checked = box.Enabled;
             foreach (var box in new[] { _flatBuffers, _terrain, _iv, _cabmaps, _assets, _loose, _unity, _cs, _isil })
                 box.Checked = false;

@@ -28,7 +28,7 @@ namespace AnimeStudio.CLI
     internal static class EndfieldDecompileGame
     {
         internal const string Command = "decompile-game";
-        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "release", "memorypack", "flatbuffers", "terrain", "iv", "ifix", "story", "tables", "features", "protocol", "cabmaps", "assets", "loose", "unity", "report", "resources" };
+        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "release", "memorypack", "flatbuffers", "placements", "terrain", "iv", "ifix", "story", "tables", "features", "protocol", "cabmaps", "assets", "loose", "unity", "report", "resources" };
         internal const string UnityProjectFolder = "unity-project";
 
         /// <summary>VFS blocks whose files are FlatBuffers (plain or LZ4Inv-compressed).</summary>
@@ -42,7 +42,7 @@ namespace AnimeStudio.CLI
         /// </summary>
         internal static readonly IReadOnlyDictionary<string, string[]> Profiles = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
-            ["server"] = new[] { "il2cpp", "vfs", "index", "release", "memorypack", "ifix", "story", "tables", "features", "protocol" },
+            ["server"] = new[] { "il2cpp", "vfs", "index", "release", "memorypack", "placements", "ifix", "story", "tables", "features", "protocol" },
             ["research"] = DefaultSteps,
             ["full"] = Steps.Where(step => step != "resources").ToArray(),
         };
@@ -68,6 +68,8 @@ namespace AnimeStudio.CLI
               memorypack  JsonData and JsonLip* MemoryPack binaries to JSON                  -> json-decoded/
               flatbuffers DynamicStreaming and Streaming FlatBuffers to JSON (schemas from the
                           managed dump; native-schema buffers decoded structurally)          -> flatbuffers/
+              placements  tree placements of the DynamicStreaming scene chunks: per tree root its map, grid,
+                          ordinal, tree type, hit type, model level, position and area groups  -> placements/trees.jsonl
               terrain     Terrain block tiles (TRET height, control and albedo maps) to PNG   -> terrain/
               iv          Irradiance volumes: index JSON, inflated bricks, region cells   -> iv/
               ifix        InjectFix hot patches (IFixPatchOut): VM methods, patched methods
@@ -97,7 +99,7 @@ namespace AnimeStudio.CLI
                   --resume <OUTPUT>    Resume a saved task using the options from its output folder.
                   --steps <LIST>       Comma list of steps. Defaults to decoding; loose copies and the Unity project are opt-in.
                   --profile <NAME>     A named step set instead of --steps (the last of the two wins): server (il2cpp, vfs, index, release, memorypack,
-                                       ifix, story, tables, features, protocol: what the local server reads, no bundle asset export), research (the
+                                       placements, ifix, story, tables, features, protocol: what the local server reads, no bundle asset export), research (the
                                        default) or full (every step, also loose copies and the Unity project). server also limits
                                    the vfs step to the blocks its steps read (see --vfs-blocks).
               --vfs-blocks <LIST>  Comma list of VFS block types the vfs step writes (Table, JsonData, Lua, IFixPatch, ...), or
@@ -156,6 +158,7 @@ namespace AnimeStudio.CLI
             ["index"] = null,
             ["memorypack"] = new[] { "JsonData", "JsonLipChinese", "JsonLipEnglish", "JsonLipJapanese", "JsonLipKorean" },
             ["flatbuffers"] = new[] { "Streaming", "DynamicStreaming" },
+            ["placements"] = new[] { "DynamicStreaming" },
             ["terrain"] = new[] { "Terrain" },
             ["iv"] = new[] { "IV" },
             ["ifix"] = new[] { "IFixPatchOut" },
@@ -172,6 +175,7 @@ namespace AnimeStudio.CLI
         {
             ["memorypack"] = new[] { "JsonLipChinese", "JsonLipEnglish", "JsonLipJapanese", "JsonLipKorean" },
             ["flatbuffers"] = new[] { "Streaming", "DynamicStreaming" },
+            ["placements"] = new[] { "DynamicStreaming" },
             ["terrain"] = new[] { "Terrain" },
             ["iv"] = new[] { "IV" },
         };
@@ -512,7 +516,8 @@ namespace AnimeStudio.CLI
                 .Where(pair => steps.Contains(pair.Key)).SelectMany(pair => pair.Value).ToHashSet(StringComparer.Ordinal);
             EndfieldFileTree BlockInput(string step, string blockType, string? folder = null)
             {
-                if (!deferredBlocks.Contains(blockType))
+                // A block the vfs step did not write (a profile's --vfs-blocks leaves it out) is read from its chunks too.
+                if (!deferredBlocks.Contains(blockType) && Directory.Exists(Path.Combine(vfsDir, folder ?? blockType)))
                     return EndfieldFileTree.FromDirectory(Path.Combine(vfsDir, folder ?? blockType));
                 var entries = catalog.Where(e => e.CanonicalInfo is { } info && info.Chunks.Count > 0 && info.BlockType.ToString() == blockType).ToList();
                 if (entries.Count != 1)
@@ -657,6 +662,26 @@ namespace AnimeStudio.CLI
                         if (summary.Undecoded > 0)
                             Fail("flatbuffers", block, $"{summary.Undecoded} files are not FlatBuffers; see flatbuffers/{block}/decode-results.jsonl");
                     }
+                });
+
+            // Tree placements: the DynamicStreaming main chunks, read from the VFS chunks in memory (seconds).
+            var placementsDir = Path.Combine(output, "placements");
+            var hasDynamicStreaming = catalog.Any(e => e.CanonicalInfo is { } info && info.Chunks.Count > 0 && info.BlockType.ToString() == "DynamicStreaming");
+            if (Should("placements", !state.Failures.Any(f => f.Step == "vfs") && (!hasDynamicStreaming || File.Exists(Path.Combine(placementsDir, EndfieldDynamicSceneTrees.SummaryFile)))))
+                RunStep("placements", () =>
+                {
+                    if (!hasDynamicStreaming)
+                        return;
+                    var input = BlockInput("placements", "DynamicStreaming");
+                    if (input.Files.Count == 0)
+                    {
+                        Fail("placements", "prerequisites", "No files in the DynamicStreaming block.");
+                        return;
+                    }
+                    var summary = EndfieldDynamicSceneTrees.DecodeTree(input, placementsDir, (done, total) => Progress("placements", done, total));
+                    Console.WriteLine($"[placements] {summary.Trees} tree roots in {summary.Chunks} chunks of {summary.Maps} maps");
+                    foreach (var (map, error) in summary.Failures)
+                        Fail("placements", map, error);
                 });
 
             var terrainDir = Path.Combine(output, "terrain");
@@ -1336,7 +1361,7 @@ namespace AnimeStudio.CLI
                     return state;
                 }
             }
-            else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "flatbuffers", "terrain", "iv", "ifix", "story", "tables", "features", "release", "protocol", "cabmaps", "assets", "loose", UnityProjectFolder, "decompile-report.json", "failures.jsonl" }
+            else if (!new[] { "il2cpp", "vfs", "index", "json-decoded", "flatbuffers", "placements", "terrain", "iv", "ifix", "story", "tables", "features", "release", "protocol", "cabmaps", "assets", "loose", UnityProjectFolder, "decompile-report.json", "failures.jsonl" }
                 .Any(name => File.Exists(Path.Combine(output, name)) || Directory.Exists(Path.Combine(output, name))))
                 return new State { InputIdentity = identity };
 
