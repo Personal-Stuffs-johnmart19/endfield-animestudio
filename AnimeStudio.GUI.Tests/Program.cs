@@ -385,6 +385,10 @@ internal static class Program
             var gameplayConfig = Path.Combine(platform, "files", "JsonData", "Data", "Json", "GameplayConfig");
             Directory.CreateDirectory(gameplayConfig);
             File.WriteAllText(Path.Combine(gameplayConfig, "NpcProxyTable.json"), """{"dataTable":{}}""");
+            File.WriteAllText(Path.Combine(gameplayConfig, "DialogIdTable.json"), """{"dialogStrToNum":[],"dialogOptionStrToNum":[],"dialogBriefInfo":[]}""");
+            var storySource = Path.Combine(platform, "story");
+            Directory.CreateDirectory(storySource);
+            File.WriteAllText(Path.Combine(storySource, "dialogue-graphs.jsonl"), "");
             File.WriteAllText(Path.Combine(gameplayConfig, "NpcProxyExDataTable.json"), """
                 {"proxyNumId2Str":{"5":"simple_proxy"},"proxyInfoData":{"simple_proxy":{"npcId":"npc","mapId":"map","npcProxyType":0}},
                  "data":{"simple_proxy":[]}}
@@ -411,7 +415,7 @@ internal static class Program
             Field<TextBox>(serverAssets, "_source").Text = platform;
             Field<TextBox>(serverAssets, "_server").Text = server;
             Field<TextBox>(serverAssets, "_tables").Text = "StageTable";
-            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes";
+            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts";
             var start = Field<Button>(serverAssets, "_start");
             start.PerformClick();
             WaitFor(() => start.Enabled, 120_000);
@@ -432,6 +436,8 @@ internal static class Program
                 "the server assets window exports the SNS graph to the selected folder");
             Expect(File.Exists(Path.Combine(server, "assets", "configs", "ChapterSkipRoutes.json")),
                 "the server assets window exports chapter skip rules to the selected folder");
+            Expect(File.Exists(Path.Combine(server, "assets", "configs", "DialogContracts.json")),
+                "the server assets window exports dialogue contracts to the selected folder");
             Capture(serverAssets, "export-server-assets-done");
             Close(serverAssets);
         }

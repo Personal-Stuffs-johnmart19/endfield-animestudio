@@ -26,7 +26,7 @@ internal static class EndfieldServerAssetsTests
             Expect(declarations.Select(d => (d.Name, d.IsConfig)).SequenceEqual(new[] { ("FixtureConst", true), ("StageTable", false) }), "declared tables and configs are found");
             Expect(declarations[1].Fields.SequenceEqual(new[] { "stage", "missing" }), "fields with defaults aren't required");
 
-            var result = EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "TeleportValidationDataTable", "LevelConfigTable", "NpcProxyDefinitions", "MissionGuideBindings", "LevelScriptVolumes", "SnsDialogGraph", "ChapterSkipRoutes" });
+            var result = EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "TeleportValidationDataTable", "LevelConfigTable", "NpcProxyDefinitions", "MissionGuideBindings", "LevelScriptVolumes", "SnsDialogGraph", "ChapterSkipRoutes", "DialogContracts" });
             Expect(result.Tables.SequenceEqual(new[] { "FixtureTable", "StageTable" }), "existing and declared tables are written");
             Expect(result.Added.SequenceEqual(new[] { "FixtureConst", "StageTable" }), "declared files that weren't there are reported");
 
@@ -94,6 +94,12 @@ internal static class EndfieldServerAssetsTests
                 "a nested guide condition keeps its own ID and the containing objective ID");
             var dialogs = EndfieldServerAssets.DialogIds(Path.Combine(platform, "files", "JsonData", "Data", "Json", "GameplayConfig", "DialogIdTable.json"));
             Expect((int)dialogs["dialogs"]!["dlg_x1m1_1"]! == 8 && (int)dialogs["options"]!["option_dlg_x1m1_1_1_001"]! == 3, "dialog and option numbers are kept");
+            var contracts = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "DialogContracts.json")));
+            var contract = contracts["dialogs"]!["8"]!;
+            Expect(contract["finishes"]!.Values<int>().SequenceEqual(new[] { 0, 1 }) && contract["options"]!.Values<int>().SequenceEqual(new[] { 3 }),
+                "dialog ownership includes managed default finishes and explicit nested-dialog finishes");
+            Expect((string)contract["submissions"]![0]!["submitId"]! == "submit_fixture" && (string)contract["submissions"]![0]!["questId"]! == "x1m1_q#2" &&
+                (string)contracts["unresolved"]![0]!["dialogId"]! == "dlg_missing", "the manifest binds submissions and exposes missing graph coverage");
             var scripts = (JObject)EndfieldServerAssets.LevelScripts(levelData)["scripts"]!;
             Expect(scripts.Count == 1 && (int)scripts["100010002"]!["levelIdNum"]! == 1 && (int)scripts["100010002"]!["maxStage"]! == 2 && (int)scripts["100010002"]!["properties"]!["is_open"]! == 6,
                 "level scripts keep their level, stages and property ids");
@@ -255,9 +261,24 @@ internal static class EndfieldServerAssetsTests
              "data":{"npc_identity":[],"npc_placed":[{"dialogId":"dlg_second","missionId":"x1m1"},{"dialogId":"dlg_first"}]}}
             """);
         Write(Path.Combine(json, "GameplayConfig", "DialogIdTable.json"), """
-            {"$root": "Beyond_Gameplay_DialogIdTable", "data": {"dialogBriefInfo": [], "dialogStrToNum": [["dlg_x1m1_1", 8]],
+            {"$root": "Beyond_Gameplay_DialogIdTable", "data": {"dialogBriefInfo": [["dlg_x1m1_1",{"dialogType":1}]], "dialogStrToNum": [["dlg_x1m1_1", 8],["dlg_missing",9]],
              "dialogOptionStrToNum": [["option_dlg_x1m1_1_1_001", 3]], "dialogNumToStr": [], "dialogOptionNumToStr": []}}
             """);
+        const string relativeDialog = "decoded-dialogue/chunk/dlg_x1m1_1.json";
+        var graphFile = Path.Combine(platform, "story", relativeDialog);
+        Write(graphFile, """
+            {"type":"Beyond.Gameplay.DialogTree","derivedData":{"_dialogType":1},"nodes":[
+             {"$type":"Beyond.Gameplay.DialogTreeFinishNode"},{"$type":"Beyond.Gameplay.DialogTreeDialogNode","finishId":1},
+             {"$type":"Beyond.Gameplay.DialogTreeOptionNode","_normalOptions":[{"_optionId":"option_dlg_x1m1_1_1_001"}]},
+             {"$type":"Beyond.Gameplay.DialogTreeOpenUINode","$id":"4","_actionData":{"$type":"Beyond.Gameplay.DialogOpenUIAction",
+               "param":"{\"submitId\":\"submit_fixture\",\"questId\":\"x1m1_q#2\"}"}}]}
+            """);
+        var bytes = File.ReadAllBytes(graphFile);
+        Write(Path.Combine(platform, "story", "dialogue-graphs.jsonl"), new JObject
+        {
+            ["asset_name"] = "dlg_x1m1_1", ["graph"] = relativeDialog, ["graph_bytes"] = bytes.Length, ["node_count"] = 4,
+            ["graph_sha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)),
+        }.ToString(Newtonsoft.Json.Formatting.None) + "\n");
         Write(Path.Combine(json, "LevelConfig", "b.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map02\", \"m_idNum\": 2}}");
         Write(Path.Combine(json, "LevelConfig", "a.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map01\", \"m_idNum\": 1}}");
     }

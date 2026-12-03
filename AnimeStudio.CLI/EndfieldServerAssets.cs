@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json;
@@ -38,6 +39,7 @@ namespace AnimeStudio.CLI
             ["SnsDialogGraph.json"] = "SNS tables and MissionRuntimeAsset/*.json: dialog routes, choices and quest tracking IDs",
             ["ChapterSkipRoutes.json"] = "SkipChapter, Activity, TimeRange and mission data: gates, destination and facility grants",
             ["DialogIds.json"] = "GameplayConfig/DialogIdTable.json: dialog and dialog option ids and their numbers",
+            ["DialogContracts.json"] = "DialogIdTable and story/dialogue-graphs.jsonl: finish and choice IDs, and pending submissions",
             ["LevelScripts.json"] = "LevelData/**/*.json: each level script's level, type, stage count and property ids",
             ["LevelScriptVolumes.json"] = "LevelScriptData/**/*.json: trigger-volume slots and authored entry limits",
             ["NpcProxyDefinitions.json"] = "GameplayConfig/NpcProxy{,ExData}Table.json: proxy numbers, placements and ordered dialogue variants",
@@ -57,7 +59,8 @@ namespace AnimeStudio.CLI
                                             InteractiveRewards (each placed interactive's reward_id, from LevelData),
                                             MissionDefinitions (each mission's accept mode and level, rewards, main
                                             path and quests with predecessors and objectives), DialogIds (dialog and
-                                            dialog option numbers, from DialogIdTable), LevelScripts (each level
+                                            dialog option numbers, from DialogIdTable), DialogContracts (authored
+                                            finishes, choices and submission references), LevelScripts (each level
                                             script's level, type, stage count and property ids), LevelScriptVolumes
                                             (trigger-volume slots and entry limits), NpcProxyDefinitions
                                             (proxy IDs, optional placements and dialogue variants), MissionGuideBindings
@@ -177,7 +180,7 @@ namespace AnimeStudio.CLI
             foreach (var name in tableNames)
                 outputs.Add((Path.Combine(tablesOut, name + ".json"), Table(tableDir, schemaDir, name, text), 2));
             foreach (var name in configNames)
-                outputs.Add((Path.Combine(configsOut, name + ".json"), Config(tableDir, schemaDir, jsonDir, name, text), 2));
+                outputs.Add((Path.Combine(configsOut, name + ".json"), Config(tableDir, schemaDir, jsonDir, Path.Combine(platform, "story"), name, text), 2));
 
             // Everything is converted before the first file is replaced, so a failure leaves the server unchanged.
             Directory.CreateDirectory(tablesOut);
@@ -319,7 +322,7 @@ namespace AnimeStudio.CLI
                 : schema.Convert(data, (string)root["value"]!, text, name);
         }
 
-        private static JToken Config(string tableDir, string schemaDir, string jsonDir, string name, Lazy<IReadOnlyDictionary<string, string>> text)
+        private static JToken Config(string tableDir, string schemaDir, string jsonDir, string storyDir, string name, Lazy<IReadOnlyDictionary<string, string>> text)
         {
             switch (name)
             {
@@ -357,6 +360,8 @@ namespace AnimeStudio.CLI
                     return LevelScriptVolumes(Path.Combine(jsonDir, "LevelScriptData"));
                 case "DialogIds":
                     return DialogIds(Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json"));
+                case "DialogContracts":
+                    return DialogContracts(Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json"), storyDir);
                 case "NpcProxyDefinitions":
                     return NpcProxyDefinitions(Path.Combine(jsonDir, "GameplayConfig"));
                 case "TeleportValidationDataTable":
@@ -774,6 +779,91 @@ namespace AnimeStudio.CLI
                 return new JObject(ids.Select(i => new JProperty(i.Key, i.Value)));
             }
             return new JObject(new JProperty("dialogs", Numbers("dialogStrToNum")), new JProperty("options", Numbers("dialogOptionStrToNum")));
+        }
+
+        internal static JObject DialogContracts(string registryPath, string storyDir)
+        {
+            var registry = DialogIds(registryPath);
+            var brief = Pairs(Data(registryPath)["dialogBriefInfo"], registryPath).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+            var dialogs = (JObject)registry["dialogs"]!;
+            var options = (JObject)registry["options"]!;
+            var sources = File.ReadLines(Path.Combine(storyDir, EndfieldStoryGraphs.IndexFile)).Where(line => !string.IsNullOrWhiteSpace(line))
+                .Select(JObject.Parse).ToLookup(row => (string?)row["asset_name"], StringComparer.Ordinal);
+            var verified = new JObject();
+            var unresolved = new JArray();
+            foreach (var identity in dialogs.Properties().OrderBy(item => (int)item.Value))
+            {
+                var matches = sources[identity.Name].Take(2).ToArray();
+                string? reason = matches.Length switch { 0 => "missing_graph", 1 => null, _ => "ambiguous_graph" };
+                var finishes = new SortedSet<int>();
+                var choices = new SortedSet<int>();
+                var submissions = new JArray();
+                if (reason == null)
+                {
+                    var source = matches[0];
+                    var relative = (string)source["graph"]!;
+                    var path = Path.GetFullPath(Path.Combine(storyDir, relative));
+                    var underStory = Path.GetRelativePath(storyDir, path).Replace('\\', '/');
+                    if (!underStory.StartsWith(EndfieldStoryGraphs.DialogueFolder + "/", StringComparison.Ordinal))
+                        throw new InvalidDataException($"Dialogue graph path is outside the decoded dialogue folder: {relative}.");
+                    var raw = File.ReadAllBytes(path);
+                    var digest = Convert.ToHexString(SHA256.HashData(raw));
+                    if (raw.Length != (long)source["graph_bytes"]! || !string.Equals(digest, (string?)source["graph_sha256"], StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException($"Dialogue graph {relative} differs from its AnimeStudio manifest.");
+                    var graph = JObject.Parse(Encoding.UTF8.GetString(raw).TrimStart('\uFEFF'));
+                    if ((string?)graph["type"] != EndfieldStoryGraphs.DialogTreeType || graph["nodes"] is not JArray nodes || nodes.Count != (int)source["node_count"]!)
+                        throw new InvalidDataException($"Dialogue graph {relative} has an invalid manifest identity.");
+                    if (!brief.TryGetValue(identity.Name, out var info) ||
+                        (graph["derivedData"] as JObject)?["_dialogType"] is not { Type: JTokenType.Integer } graphType || (int)graphType != (int?)info["dialogType"])
+                        reason = "dialog_type_mismatch";
+                    foreach (var node in nodes.OfType<JObject>())
+                    {
+                        if (node.ContainsKey("finishNum")) reason = "unresolved_finish_number";
+                        switch ((string?)node["$type"])
+                        {
+                            case "Beyond.Gameplay.DialogTreeFinishNode":
+                                // The client's managed finish node defaults both fields to zero.
+                                if (((int?)node["dialogFinishType"] ?? 0) != 0) reason = "nondefault_finish_type";
+                                finishes.Add((int?)node["finishId"] ?? 0);
+                                break;
+                            case "Beyond.Gameplay.DialogTreeDialogNode" when (int?)node["finishId"] is int finish:
+                                finishes.Add(finish);
+                                break;
+                            case "Beyond.Gameplay.DialogTreeOptionNode":
+                                foreach (var option in (JArray?)node["_normalOptions"] ?? new JArray())
+                                {
+                                    var optionId = (string?)option["_optionId"] ?? "";
+                                    if ((int?)options[optionId] is int number)
+                                        choices.Add(number);
+                                    else
+                                        reason = "unregistered_choice";
+                                }
+                                break;
+                            case "Beyond.Gameplay.DialogTreeOpenUINode":
+                                if (node["_actionData"] is not JObject action || (string?)action["$type"] != "Beyond.Gameplay.DialogOpenUIAction" ||
+                                    (string?)action["param"] is not string parameter || !parameter.Contains("\"submitId\"", StringComparison.Ordinal)) break;
+                                var payload = JObject.Parse(parameter);
+                                submissions.Add(new JObject
+                                {
+                                    ["nodeId"] = (string)node["$id"]!,
+                                    ["submitId"] = (string)payload["submitId"]!,
+                                    ["questId"] = (string?)payload["questId"] ?? "",
+                                    ["objectId"] = payload["objId"]?.DeepClone() ?? JValue.CreateNull(),
+                                });
+                                break;
+                        }
+                    }
+                    if (finishes.Count == 0) reason ??= "missing_finish";
+                }
+                if (reason != null)
+                    unresolved.Add(new JObject { ["dialogId"] = identity.Name, ["reason"] = reason });
+                else
+                    verified.Add(identity.Value.ToString(), new JObject
+                    {
+                        ["finishes"] = new JArray(finishes), ["options"] = new JArray(choices), ["submissions"] = submissions,
+                    });
+            }
+            return new JObject { ["dialogs"] = verified, ["unresolved"] = unresolved };
         }
 
         /// <summary>
