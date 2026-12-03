@@ -339,6 +339,8 @@ Use `--config ValleyPacPlacement` or enter `ValleyPacPlacement` in **Add configs
 
 The commissioning binding also uses the story dialogue manifest and the level-script paths for the film and teleport callbacks. The exporter checks the matching PAC and Relay Tower guide poses across device variants. It selects a pose inside the commissioning area that clears the PAC footprint.
 
+Select `ValleyRelayTutorial` under **Add configs**, or pass `--config ValleyRelayTutorial`. Supply the converted PAC power guide through **Guide assets** or `--guide-assets`. The recipe verifies the three device variants, the first two power-transmission objectives, the script callbacks and task conditions, and the PAC interaction area.
+
 Use `--config SnsDialogGraph` or add `SnsDialogGraph` in the server export window to export SNS routing to the selected destination. The graph keeps content and option IDs, branch targets, flags for server-side effects, and mission tracking references. Dialogue text and media stay in the client. A reference to a dialogue absent from this release stays visible in the binding list so it can be audited.
 
 Use `--config ChapterSkipRoutes` or add `ChapterSkipRoutes` in the same window to export Chapter Early Unlock. The recipe checks that the activity and skip IDs agree, then joins the destination chapter, authored time ranges, mission prerequisites and facility restrictions. The activity's preview reward and the skip's actual grant appear as separate fields.

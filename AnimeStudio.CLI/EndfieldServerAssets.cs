@@ -45,6 +45,7 @@ namespace AnimeStudio.CLI
             ["LevelScripts.json"] = "LevelData/**/*.json: each level script's level, type, stage count and property ids",
             ["LevelScriptVolumes.json"] = "LevelScriptData/**/*.json: trigger-volume slots and authored entry limits",
             ["ValleyPacPlacement.json"] = "Valley mission, script and factory data: the authored Place PAC prompt and hub",
+            ["ValleyRelayTutorial.json"] = "Valley mission, tutorial script, areas and converted PAC power guide",
             ["NpcProxyDefinitions.json"] = "GameplayConfig/NpcProxy{,ExData}Table.json: proxy numbers, placements and ordered dialogue variants",
         };
 
@@ -67,7 +68,7 @@ namespace AnimeStudio.CLI
                                             (equipment payments, NPC slots and quest objectives), LevelScripts (each level
                                             script's level, type, stage count and property ids), LevelScriptVolumes
                                             (trigger-volume slots and entry limits), ValleyPacPlacement
-                                            (story prompt and hub), NpcProxyDefinitions
+                                            (story prompt and hub), ValleyRelayTutorial (start of power transmission), NpcProxyDefinitions
                                             (proxy IDs, optional placements and dialogue variants), MissionGuideBindings
                                             (quest guide hooks and completion conditions), SnsDialogGraph (SNS
                                             routes and mission tracking), ChapterSkipRoutes (activity gates, mission
@@ -82,7 +83,7 @@ namespace AnimeStudio.CLI
               -o, --output <SERVER_REPOSITORY>   Server repository root (required).
                   --table <NAME>                 Also write this table (repeatable), for example CharGrowthTable.
                   --config <NAME>                Also write this config (repeatable), for example LevelConfigTable.
-                  --guide-assets <FOLDER>        Converted guide MonoBehaviour JSON for QuestGuideRoutes.
+                  --guide-assets <FOLDER>        Converted guide MonoBehaviour JSON for QuestGuideRoutes and ValleyRelayTutorial.
                                                  Defaults to the guides directory in the platform folder.
                   --no-declared                  Don't add the tables and configs the server's code declares.
                   --check                        After writing, check every field a declared struct requires (a
@@ -192,9 +193,13 @@ namespace AnimeStudio.CLI
                 outputs.Add((Path.Combine(tablesOut, name + ".json"), Table(tableDir, schemaDir, name, text), 2));
             foreach (var name in configNames)
             {
-                var value = name == "QuestGuideRoutes"
-                    ? QuestGuideRoutes(Path.Combine(jsonDir, "MissionRuntimeAsset"), guideAssets ?? Path.Combine(platform, "guides"))
-                    : Config(tableDir, schemaDir, jsonDir, Path.Combine(platform, "story"), name, text);
+                var guideFolder = guideAssets ?? Path.Combine(platform, "guides");
+                var value = name switch
+                {
+                    "QuestGuideRoutes" => QuestGuideRoutes(Path.Combine(jsonDir, "MissionRuntimeAsset"), guideFolder),
+                    "ValleyRelayTutorial" => ValleyRelayTutorial(jsonDir, guideFolder),
+                    _ => Config(tableDir, schemaDir, jsonDir, Path.Combine(platform, "story"), name, text),
+                };
                 outputs.Add((Path.Combine(configsOut, name + ".json"), value, 2));
             }
 
