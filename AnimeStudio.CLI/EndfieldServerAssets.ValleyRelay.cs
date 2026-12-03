@@ -87,6 +87,19 @@ namespace AnimeStudio.CLI
             var placeCondition = Checkpoint(quests[placeQuest], linkQuest, relayArea, 3);
             var wireCondition = Checkpoint(quests[wireQuest], placeQuest, null, 1);
             var resonanceCondition = Checkpoint(quests[resonanceQuest], wireQuest, null, 1);
+            const string transmissionPredecessor = "e1m2_q#8";
+            const string transmissionQuest = "e1m2_q#11";
+            var transmissionCondition = Checkpoint(quests[transmissionQuest], transmissionPredecessor, null, 1);
+            var bridge = quests[transmissionPredecessor];
+            var transmission = quests[transmissionQuest]["objectiveList"]![0]!;
+            var transmissionTracking = ((JArray)transmission["trackingInfoList"]!).Single();
+            Require((int?)bridge["objectiveConditionNum"] == 0 && (string?)bridge["rewardId"] == "" &&
+                bridge["objectiveList"] is JArray { Count: 0 } &&
+                ((JArray)bridge["prevQuestIdList"]!).Values<string>().SequenceEqual(new[] { resonanceQuest }) &&
+                (int?)Value(transmission["condition"]!, "_comparer") == 0 &&
+                (string?)transmissionTracking["sceneId"] == levelId && transmissionTracking["trackingPos"] is JObject &&
+                (string?)transmission["description"]?["key"] == (string?)quests[resonanceQuest]["objectiveList"]![0]!["description"]?["key"],
+                "Resonance Tower transmission sequence");
             var wireTracking = ((JArray)quests[wireQuest]["objectiveList"]![0]!["trackingInfoList"]!).Single();
             Require((string?)wireTracking["sceneId"] == levelId && wireTracking["trackingPos"] is JObject, "first wire tracking point");
             var placeTask = Task(tasks[placeTaskId], "Beyond_Gameplay_CheckGuideGroupComplete");
@@ -177,6 +190,11 @@ namespace AnimeStudio.CLI
                         ["connectedEvent"] = Callback(connectedCallback),
                         ["resonanceQuest"] = resonanceQuest, ["resonanceCondition"] = resonanceCondition,
                         ["resonance"] = resonance,
+                        ["transmission"] = new JObject
+                        {
+                            ["predecessor"] = transmissionPredecessor, ["questId"] = transmissionQuest,
+                            ["conditionId"] = transmissionCondition, ["target"] = 1,
+                        },
                     },
                 },
             } };

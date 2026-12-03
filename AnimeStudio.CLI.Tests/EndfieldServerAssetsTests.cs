@@ -16,6 +16,7 @@ internal static class EndfieldServerAssetsTests
             var server = Path.Combine(root, "server");
             WriteFixture(platform);
             TestQuestGuideRoutes(root, platform);
+            TestValleyMapGuideRoute(root);
             Write(Path.Combine(server, "assets", "tables", "FixtureTable.json"), "[]");
             Write(Path.Combine(server, "assets", "configs", "HandMade.json"), "{\"keep\":true}");
             // The server's code declares StageTable (a root struct with one field it lacks) and FixtureConst (a config).
@@ -226,6 +227,66 @@ internal static class EndfieldServerAssetsTests
         Write(Path.Combine(guideAssets, "guide_group_team_p03.json"), teamGuide.Replace("\"nextStepId\":3", "\"nextStepId\":-1"));
         Expect(Throws(() => EndfieldServerAssets.QuestGuideRoutes(missions, guideAssets)), "a step graph cannot bypass its exported key step");
         File.Delete(Path.Combine(missions, "e1m1.json"));
+    }
+
+    private static void TestValleyMapGuideRoute(string root)
+    {
+        var missions = Path.Combine(root, "valley-map-missions");
+        var guideAssets = Path.Combine(root, "valley-map-guides");
+        Write(Path.Combine(missions, "e1m2.json"), """
+            {"missionId":"e1m2","levelId":"map01_lv001","mainPathQuests":["e1m2_q#15","e1m2_q#24"],
+              "questDic":{"e1m2_q#15":{},"e1m2_q#24":{"prevQuestIdList":["e1m2_q#15"],"rewardId":"","objectiveConditionNum":1,
+                "objectiveList":[{"condition":{"$type":"Beyond.Gameplay.CheckGuideGroupComplete, Gameplay.Beyond",
+                "uniqueId":"e65bd433","_guideGroupId":{"constValue":"guide_group_map"},"_completeType":{"constValue":0}}}]}}}
+            """);
+        const string guide = """
+            {"m_Name":"guide_group_map","guideScope":1,
+              "groupInfo":{"id":"guide_group_map","type":1,"clientOnly":0,"autoAcceptWhenComplete":0,"startStepNodeId":2,
+                "startCondition":{"rid":1},"closeCondition":{"rid":2},"autoCloseCondition":{"rid":-2}},
+              "stepInfos":{"_keyData":[2,3,4,5,6,7,8,10,11,12,14,15],"_valueData":[
+                {"id":2,"nextStepId":3,"isKeyStep":0},
+                {"id":3,"nextStepId":4,"isKeyStep":0,"waitPanelOpenName":"Watch"},
+                {"id":4,"nextStepId":5,"isKeyStep":0},
+                {"id":5,"nextStepId":6,"isKeyStep":0},
+                {"id":6,"nextStepId":7,"isKeyStep":0},
+                {"id":7,"nextStepId":8,"isKeyStep":0,"waitPanelOpenName":"RegionMap3D"},
+                {"id":8,"nextStepId":9,"isKeyStep":1,"waitPanelOpenName":"Map"},
+                {"id":10,"nextStepId":11,"isKeyStep":0},
+                {"id":11,"nextStepId":12,"isKeyStep":0,"startActionId":13},
+                {"id":12,"nextStepId":-1,"isKeyStep":0,"uiHighlightInfos":[
+                  {"path":"MapMarkDetailHubPanel/MapMarkDetailCommon/RightNode/Layout/BtnGroup/BigBtn"}]},
+                {"id":14,"nextStepId":15,"isKeyStep":0,"startActionId":16},
+                {"id":15,"nextStepId":-1,"isKeyStep":0,"uiHighlightInfos":[
+                  {"path":"MapMarkDetailHubPanel/MapMarkDetailCommon/RightNode/Layout/BtnGroup/BigBtn"}]}]},
+              "branchInfos":{"_keyData":[9],"_valueData":[{"id":9,"nextStepIfTrueId":10,"nextStepIfFalseId":14,"branchCondition":{"rid":3}}]},
+              "dataMap":{"actionList":[{"rid":4},{"rid":5}]},
+              "references":{"RefIds":[
+                {"rid":1,"type":{"class":"InMainHud","ns":"Beyond.Gameplay","asm":"Gameplay.Beyond"},"data":{"exactTypeTreeDecoded":true}},
+                {"rid":2,"type":{"class":"CheckMissionState","ns":"Beyond.Gameplay","asm":"Gameplay.Beyond"},
+                  "data":{"exactTypeTreeDecoded":true,"_missionId":{"paramSource":0,"constValue":"e1m2"},
+                    "_comparer":{"paramSource":0,"constValue":0},"_targetMissionState":{"paramSource":0,"constValue":3}}},
+                {"rid":3,"type":{"class":"CheckMapMissionTrackingState","ns":"Beyond.Gameplay.Conditions","asm":"Gameplay.Beyond"},
+                  "data":{"exactTypeTreeDecoded":true,"_targetLevelId":{"paramSource":0,"constValue":"map01_lv001"}}},
+                {"rid":4,"type":{"class":"SelectMapMark","ns":"Beyond.Gameplay.Actions","asm":"Gameplay.Beyond"},
+                  "data":{"exactTypeTreeDecoded":true,"_ID":13,"_nextID":-1,"_markInstId":{"paramSource":0,"constValue":"fac_mark_domain_1_hub"}}},
+                {"rid":5,"type":{"class":"SelectMapMark","ns":"Beyond.Gameplay.Actions","asm":"Gameplay.Beyond"},
+                  "data":{"exactTypeTreeDecoded":true,"_ID":16,"_nextID":-1,"_markInstId":{"paramSource":0,"constValue":"fac_mark_domain_1_hub"}}}]}}
+            """;
+        foreach (var variant in new[] { "", "_ct", "_mb" })
+            Write(Path.Combine(guideAssets, $"guide_group_map{variant}_p01.json"),
+                guide.Replace("\"m_Name\":\"guide_group_map\"", $"\"m_Name\":\"guide_group_map{variant}\""));
+        var route = EndfieldServerAssets.QuestGuideRoutes(missions, guideAssets)["routes"]!["guide_group_map"]!;
+        Expect((string?)route["conditionId"] == "e65bd433" && (string?)route["predecessor"] == "e1m2_q#15" &&
+            (bool?)route["keyStep"] == true && route["requiredSystems"]!.Values<int>().SequenceEqual(new[] { 0, 2 }) &&
+            (string?)route["closeCharacter"] == null, "the Map route has the authored quest, UI gates, and key step");
+
+        var variantPath = Path.Combine(guideAssets, "guide_group_map_p01.json");
+        Write(variantPath, guide.Replace("\"nextStepId\":8", "\"nextStepId\":9"));
+        Expect(Throws(() => EndfieldServerAssets.QuestGuideRoutes(missions, guideAssets)), "Map cannot bypass its key step");
+        Write(variantPath, guide.Replace("\"startActionId\":16", "\"startActionId\":-1"));
+        Expect(Throws(() => EndfieldServerAssets.QuestGuideRoutes(missions, guideAssets)), "both Map branches select the PAC marker");
+        Write(variantPath, guide.Replace("\"constValue\":3", "\"constValue\":2"));
+        Expect(Throws(() => EndfieldServerAssets.QuestGuideRoutes(missions, guideAssets)), "Map cannot close while Valley reboot is processing");
     }
 
     internal static void WriteFixture(string platform)
