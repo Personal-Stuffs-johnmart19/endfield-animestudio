@@ -335,6 +335,8 @@ Use `--config MissionGuideBindings` or add `MissionGuideBindings` in the same wi
 
 Use `--config LevelScriptVolumes` or add `LevelScriptVolumes` in the server export window to export trigger volumes from concrete `LevelScriptData` payloads. The file maps script and slot IDs to entry limits. A limit of zero allows repeat entries.
 
+Use `--config SnsDialogGraph` or add `SnsDialogGraph` in the server export window to export SNS routing to the selected destination. The graph keeps content and option IDs, branch targets, flags for server-side effects, and mission tracking references. Dialogue text and media stay in the client. A reference to a dialogue absent from this release stays visible in the binding list so it can be audited.
+
 What `endfield-server` and its research tools read, and where it comes from (checked 2026-12-02):
 
 | Server input (corpus path) | AnimeStudio output | State |

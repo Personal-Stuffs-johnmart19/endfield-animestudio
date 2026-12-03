@@ -35,6 +35,7 @@ namespace AnimeStudio.CLI
             ["InteractiveRewards.json"] = "LevelData/**/*.json: each placed interactive's reward_id property (chests, collectibles)",
             ["MissionDefinitions.json"] = "MissionRuntimeAsset/*.json and *_meta.json: each mission's accept mode, rewards and quest graph",
             ["MissionGuideBindings.json"] = "MissionRuntimeAsset/*.json: guide actions on quest hooks and guide completion conditions",
+            ["SnsDialogGraph.json"] = "SNS tables and MissionRuntimeAsset/*.json: dialog routes, choices and quest tracking IDs",
             ["DialogIds.json"] = "GameplayConfig/DialogIdTable.json: dialog and dialog option ids and their numbers",
             ["LevelScripts.json"] = "LevelData/**/*.json: each level script's level, type, stage count and property ids",
             ["LevelScriptVolumes.json"] = "LevelScriptData/**/*.json: trigger-volume slots and authored entry limits",
@@ -59,7 +60,8 @@ namespace AnimeStudio.CLI
                                             script's level, type, stage count and property ids), LevelScriptVolumes
                                             (trigger-volume slots and entry limits), NpcProxyDefinitions
                                             (proxy IDs, optional placements and dialogue variants), MissionGuideBindings
-                                            (quest guide hooks and completion conditions), and any table
+                                            (quest guide hooks and completion conditions), SnsDialogGraph (SNS
+                                            routes and mission tracking), and any table
                                             whose root is one bean (ActivityConst, GlobalConst, ...)
             Every table and config already in the server's folders is rewritten from this release, and so is every
             one the server's code declares (a "<Name>.json" in gamesv/src/Assets.zig or gamesv/src/Assets/**/*.zig:
@@ -343,6 +345,8 @@ namespace AnimeStudio.CLI
                     return MissionDefinitions(Path.Combine(jsonDir, "MissionRuntimeAsset"));
                 case "MissionGuideBindings":
                     return MissionGuideBindings(Path.Combine(jsonDir, "MissionRuntimeAsset"));
+                case "SnsDialogGraph":
+                    return SnsDialogGraph(tableDir, Path.Combine(jsonDir, "MissionRuntimeAsset"));
                 case "LevelScripts":
                     return LevelScripts(Path.Combine(jsonDir, "LevelData"));
                 case "LevelScriptVolumes":
@@ -513,6 +517,101 @@ namespace AnimeStudio.CLI
 
         private static IEnumerable<string> MissionFiles(string directory) => Directory.EnumerateFiles(directory, "*.json")
             .Where(file => !file.EndsWith("_meta.json", StringComparison.Ordinal)).OrderBy(file => file, StringComparer.Ordinal);
+
+        /// <summary>Conversation graph for the server; presentation stays in the client.</summary>
+        internal static JObject SnsDialogGraph(string tableDir, string missionDir)
+        {
+            JObject TableObject(string name) => Read(Path.Combine(tableDir, name + ".json")) as JObject
+                ?? throw new InvalidDataException($"{name} is not a table object.");
+            static string Key(int id) => id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var start = (int)TableObject("SNSConst")["snsDialogStartContentId"]!;
+            var numbers = (JObject)TableObject("StrIdNumTable")["sns_dialog_option_id"]!["dic"]!;
+            var optionRows = TableObject("SNSDialogOptionTable");
+            var options = new Dictionary<string, (int Number, int Target, bool HasNpcCondition)>(StringComparer.Ordinal);
+            var seen = new HashSet<int>();
+            foreach (var row in optionRows.Properties())
+            {
+                var number = (int?)numbers[row.Name] ?? 0;
+                if (number <= 0 || !seen.Add(number) || (string?)row.Value["optionId"] != row.Name)
+                    throw new InvalidDataException($"SNS option {row.Name} has an invalid numeric identity.");
+                options.Add(row.Name, (number, (int)row.Value["optionNextContentId"]!,
+                    (int)row.Value["optionNPCCount"]! != 0 || row.Value["optionNPCIds"] is JArray { Count: > 0 }));
+            }
+
+            var chats = TableObject("SNSChatTable");
+            var mapGates = TableObject("SNSDialogValidMapTable");
+            var dialogs = new JObject();
+            foreach (var row in TableObject("SNSDialogTable").Properties().OrderBy(p => p.Name, StringComparer.Ordinal))
+            {
+                var dialog = row.Value;
+                var chatId = (string)dialog["chatId"]!;
+                if ((string?)dialog["dialogId"] != row.Name || chats[chatId] is not JObject chat || (string?)chat["chatId"] != chatId)
+                    throw new InvalidDataException($"SNS dialog {row.Name} has an invalid dialog or chat ID.");
+                var content = (JObject)dialog["dialogContentData"]!;
+                if (!content.ContainsKey(Key(start)))
+                    throw new InvalidDataException($"SNS dialog {row.Name} has no start node {start}.");
+                var nodes = new JObject();
+                foreach (var entry in content.Properties())
+                {
+                    var node = entry.Value;
+                    var terminal = (bool)node["isEnd"]!;
+                    var next = (int)node["nextContentId"]!;
+                    var choiceIds = (JArray)node["dialogOptionIds"]!;
+                    if (entry.Name != Key((int)node["contentId"]!) || (!terminal && choiceIds.Count == 0 && !content.ContainsKey(Key(next))))
+                        throw new InvalidDataException($"SNS dialog {row.Name} has an invalid node or destination at {entry.Name}.");
+                    var choices = new JObject();
+                    var restricted = false;
+                    foreach (var id in choiceIds.Values<string>())
+                    {
+                        if (id == null || !options.TryGetValue(id, out var option) || !content.ContainsKey(Key(option.Target)) ||
+                            !choices.TryAdd(Key(option.Number), new JValue(option.Target)))
+                            throw new InvalidDataException($"SNS dialog {row.Name} has an invalid choice at {entry.Name}.");
+                        restricted |= option.HasNpcCondition;
+                    }
+                    var linkMission = (string)node["linkMissionId"]!;
+                    var parameters = (JArray)node["contentParam"]!;
+                    var missionLinkOnly = linkMission.Length != 0 && parameters.Count == 1 &&
+                        parameters[0].Type == JTokenType.String && (string?)parameters[0] == linkMission;
+                    nodes.Add(entry.Name, new JObject
+                    {
+                        ["contentType"] = (int)node["contentType"]!, ["next"] = next, ["terminal"] = terminal,
+                        ["optionType"] = (int)node["optionType"]!, ["choices"] = choices, ["restrictedChoices"] = restricted,
+                        ["hasExtraParameters"] = ((string)node["contentParams"]!).Length != 0 || (parameters.Count != 0 && !missionLinkOnly),
+                        ["linkMissionId"] = linkMission, ["linkRewardId"] = (string)node["linkRewardId"]!,
+                        ["missionLinkOnly"] = missionLinkOnly,
+                    });
+                }
+                dialogs.Add(row.Name, new JObject
+                {
+                    ["chatId"] = chatId, ["chatType"] = (int)chat["chatType"]!, ["dialogType"] = (int)dialog["dialogType"]!,
+                    ["noticeType"] = (int)dialog["noticeType"]!, ["relatedMissionId"] = (string)dialog["relatedMissionId"]!,
+                    ["topicId"] = (string)dialog["topicId"]!, ["skipToFirstOption"] = (bool)dialog["skipToFirstOption"]!,
+                    ["hasMapGate"] = mapGates.ContainsKey(row.Name), ["nodes"] = nodes,
+                });
+            }
+
+            var bindings = new JArray();
+            foreach (var file in MissionFiles(missionDir))
+            {
+                var mission = (JObject)Data(file);
+                foreach (var (questId, quest) in Pairs(mission["questDic"], file))
+                foreach (var objective in quest["objectiveList"] as JArray ?? new JArray())
+                foreach (var tracked in objective["trackingInfoList"] as JArray ?? new JArray())
+                {
+                    if ((string?)tracked["$type"] != "Beyond.Gameplay.SnsTrackingInfo, Gameplay.Beyond")
+                        continue;
+                    var condition = (JObject)objective["condition"]!;
+                    var overrideLevel = (bool?)quest["overrideLevelId"] == true;
+                    bindings.Add(new JObject
+                    {
+                        ["missionId"] = (string)mission["missionId"]!, ["questId"] = questId,
+                        ["conditionId"] = (string)condition["uniqueId"]!, ["dialogId"] = (string)tracked["snsDialogId"]!,
+                        ["levelId"] = (string?) (overrideLevel ? quest["levelIdOverride"] : mission["levelId"]) ?? "",
+                    });
+                }
+            }
+            return new JObject { ["startContentId"] = start, ["dialogs"] = dialogs, ["bindings"] = bindings };
+        }
 
         /// <summary>Authoritative quest hooks and conditions involving guides. Keeps action IDs and condition IDs to trace them to the mission.</summary>
         internal static JObject MissionGuideBindings(string missionDir)

@@ -26,7 +26,7 @@ internal static class EndfieldServerAssetsTests
             Expect(declarations.Select(d => (d.Name, d.IsConfig)).SequenceEqual(new[] { ("FixtureConst", true), ("StageTable", false) }), "declared tables and configs are found");
             Expect(declarations[1].Fields.SequenceEqual(new[] { "stage", "missing" }), "fields with defaults aren't required");
 
-            var result = EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "TeleportValidationDataTable", "LevelConfigTable", "NpcProxyDefinitions", "MissionGuideBindings", "LevelScriptVolumes" });
+            var result = EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "TeleportValidationDataTable", "LevelConfigTable", "NpcProxyDefinitions", "MissionGuideBindings", "LevelScriptVolumes", "SnsDialogGraph" });
             Expect(result.Tables.SequenceEqual(new[] { "FixtureTable", "StageTable" }), "existing and declared tables are written");
             Expect(result.Added.SequenceEqual(new[] { "FixtureConst", "StageTable" }), "declared files that weren't there are reported");
 
@@ -100,6 +100,13 @@ internal static class EndfieldServerAssetsTests
             var volumes = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "LevelScriptVolumes.json")));
             Expect((int)volumes["scripts"]!["100010002"]!["80001"]! == 0 && (int)volumes["scripts"]!["100010002"]!["80002"]! == 1,
                 "level-script volumes keep both unlimited and one-time entries in the same script");
+            var sns = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "SnsDialogGraph.json")));
+            var node = sns["dialogs"]!["sns_fixture"]!["nodes"]!["1"]!;
+            Expect((int)sns["startContentId"]! == 1 && (int)node["choices"]!["5"]! == -1 && node["content"] == null,
+                "SNS branch targets use numeric choices and omit presentation text");
+            var binding = sns["bindings"]!.Single();
+            Expect((string)binding["questId"]! == "x1m1_q#1" && (string)binding["conditionId"]! == "aa" &&
+                (string)binding["levelId"]! == "map01" && (string)binding["dialogId"]! == "sns_fixture", "SNS objective attribution is preserved");
             var constant = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "FixtureConst.json")));
             Expect((int)constant["totalBagSlotNum"]! == 35 && (string)constant["title"]! == "Alpha", "a root-bean table is written as a config object");
 
@@ -155,6 +162,17 @@ internal static class EndfieldServerAssetsTests
             """);
         Write(Path.Combine(tables, "StageTable.json"), "{\"7\": {\"stage\": 7}}");
         Write(Path.Combine(tables, "FixtureConst.json"), "{\"title\": {\"id\": 11, \"text\": \"\"}, \"totalBagSlotNum\": 35}");
+        Write(Path.Combine(tables, "SNSConst.json"), """{"snsDialogStartContentId":1}""");
+        Write(Path.Combine(tables, "SNSDialogValidMapTable.json"), "{}");
+        Write(Path.Combine(tables, "SNSChatTable.json"), """{"chat":{"chatId":"chat","chatType":1}}""");
+        Write(Path.Combine(tables, "StrIdNumTable.json"), """{"sns_dialog_option_id":{"dic":{"choose":5}}}""");
+        Write(Path.Combine(tables, "SNSDialogOptionTable.json"), """{"choose":{"optionId":"choose","optionNextContentId":-1,"optionNPCCount":0,"optionNPCIds":[]}}""");
+        Write(Path.Combine(tables, "SNSDialogTable.json"), """
+            {"sns_fixture":{"dialogId":"sns_fixture","chatId":"chat","dialogType":1,"noticeType":1,"relatedMissionId":"x1m1","topicId":"","skipToFirstOption":false,
+             "dialogContentData":{"1":{"content":"example","contentId":1,"nextContentId":0,"isEnd":false,"dialogOptionIds":["choose"],"optionType":1,"contentType":1,
+             "linkMissionId":"","linkRewardId":"","contentParams":"","contentParam":[]},"-1":{"contentId":-1,"nextContentId":0,"isEnd":true,
+             "dialogOptionIds":[],"optionType":0,"contentType":1,"linkMissionId":"","linkRewardId":"","contentParams":"","contentParam":[]}}}}
+            """);
         Write(Path.Combine(schemas, "FixtureConst.json"), """
             {"table": "FixtureConst", "root": {"name": "FixtureConst", "type": "bean", "value": "FixtureConst"},
              "beans": [{"name": "FixtureConst", "fields": [{"name": "title", "type": "I18nText"}, {"name": "totalBagSlotNum", "type": "int"}]}], "enums": []}
@@ -193,7 +211,8 @@ internal static class EndfieldServerAssetsTests
              "actionMapRaw": {"dataMap":{"actionList":[{"_ID":8,"_nextID":9},{"_ID":9,
                "$type":"Beyond.Gameplay.Actions.ManuallyStartGuideGroup, Gameplay.Beyond","_groupId":{"constValue":"guide_fixture"}}]}}, "questDic": {
               "x1m1_q#1": {"questId": "x1m1_q#1", "prevQuestIdList": [], "objectiveConditionNum": 1, "rewardId": "",
-                "objectiveList": [{"condition": {"$type": "Beyond.Gameplay.GameConditionServerPlaceHolder, Gameplay.Beyond", "uniqueId": "aa", "_progressToCompare": {"constValue": 3}}}]},
+                "objectiveList": [{"condition": {"$type": "Beyond.Gameplay.GameConditionServerPlaceHolder, Gameplay.Beyond", "uniqueId": "aa", "_progressToCompare": {"constValue": 3}},
+                  "trackingInfoList":[{"$type":"Beyond.Gameplay.SnsTrackingInfo, Gameplay.Beyond","snsDialogId":"sns_fixture"}]}]},
               "x1m1_q#2": {"questId": "x1m1_q#2", "prevQuestIdList": ["x1m1_q#1"], "objectiveConditionNum": 1, "rewardId": "reward_q2",
                 "objectiveList": [{"condition": {"$type": "Beyond.Gameplay.CombineCondition, Gameplay.Beyond", "uniqueId": "bb",
                   "subConditions": [{"$type": "Beyond.Gameplay.CheckGuideGroupComplete, Gameplay.Beyond", "uniqueId": "cc",

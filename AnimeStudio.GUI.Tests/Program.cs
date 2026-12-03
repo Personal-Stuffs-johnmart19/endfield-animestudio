@@ -401,11 +401,16 @@ internal static class Program
             File.WriteAllText(Path.Combine(scripts, "100010002.json"), """
                 {"scriptId":100010002,"triggerVolumes":[[80001,{"slotId":80001,"triggerCountLimit":1}]]}
                 """);
+            var tableSource = Path.Combine(platform, "files", "Table", "Table");
+            File.WriteAllText(Path.Combine(tableSource, "SNSConst.json"), """{"snsDialogStartContentId":1}""");
+            File.WriteAllText(Path.Combine(tableSource, "StrIdNumTable.json"), """{"sns_dialog_option_id":{"dic":{}}}""");
+            foreach (var name in new[] { "SNSDialogOptionTable", "SNSChatTable", "SNSDialogValidMapTable", "SNSDialogTable" })
+                File.WriteAllText(Path.Combine(tableSource, name + ".json"), "{}");
             Directory.CreateDirectory(server);
             Field<TextBox>(serverAssets, "_source").Text = platform;
             Field<TextBox>(serverAssets, "_server").Text = server;
             Field<TextBox>(serverAssets, "_tables").Text = "StageTable";
-            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes";
+            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph";
             var start = Field<Button>(serverAssets, "_start");
             start.PerformClick();
             WaitFor(() => start.Enabled, 120_000);
@@ -421,6 +426,9 @@ internal static class Program
             var writtenVolumes = Path.Combine(server, "assets", "configs", "LevelScriptVolumes.json");
             Expect(File.Exists(writtenVolumes) && File.ReadAllText(writtenVolumes).Contains("80001", StringComparison.Ordinal),
                 "the server assets window exports authored trigger-volume slots to the selected folder");
+            var writtenSns = Path.Combine(server, "assets", "configs", "SnsDialogGraph.json");
+            Expect(File.Exists(writtenSns) && File.ReadAllText(writtenSns).Contains("startContentId", StringComparison.Ordinal),
+                "the server assets window exports the SNS graph to the selected folder");
             Capture(serverAssets, "export-server-assets-done");
             Close(serverAssets);
         }
