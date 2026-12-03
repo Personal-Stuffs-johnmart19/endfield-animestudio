@@ -1,0 +1,336 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace AnimeStudio.CLI
+{
+    /// <summary>
+    /// <c>export-server-assets</c>: writes the client data a LR-S style server reads, in that server's layout, from a
+    /// published resources platform folder (<c>export-resources</c> output). Tables become
+    /// <c>assets/tables/&lt;Table&gt;.json</c>: maps as <c>[{"Key": …, "Value": …}]</c> lists with the declared key type,
+    /// <c>I18nText</c> as its English string, <c>float</c> fields as their shortest binary32 text. Configs become
+    /// <c>assets/configs/&lt;Name&gt;.json</c> from the MemoryPack JSON they are built from. Types come from the table
+    /// schemas the export carries, not from the values.
+    /// </summary>
+    internal static class EndfieldServerAssets
+    {
+        internal const string Command = "export-server-assets";
+        internal const string TablesFolder = "assets/tables";
+        internal const string ConfigsFolder = "assets/configs";
+
+        /// <summary>Server configs this command builds and the JSON data they come from (paths under files/JsonData/Data/Json).</summary>
+        internal static readonly IReadOnlyDictionary<string, string> Configs = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["ActivityConst.json"] = "the ActivityConst table",
+            ["LevelConfigTable.json"] = "LevelConfig/*.json, keyed by m_id",
+            ["MapMarkDataTable.json"] = "GameplayConfig/LevelMapMark.json",
+            ["TeleportValidationDataTable.json"] = "GameplayConfig/*TeleportValidationDataTable.json, merged",
+            ["WorldEntityRegistry.json"] = "GameplayConfig/WorldEntityRegistry.json",
+        };
+
+        internal const string Help = """
+            Usage: AnimeStudio.CLI.exe export-server-assets <PLATFORM_FOLDER> -o <SERVER_REPOSITORY> [OPTIONS]
+
+            Write the client tables and configs a LR-S style server reads, in its layout, from a resources platform
+            folder written by export-resources (for example endfield-resources/pc):
+              assets/tables/<Table>.json    a config table; maps as [{"Key": ..., "Value": ...}] lists (declared key
+                                            type), I18nText as English text, float fields as shortest binary32 text
+              assets/configs/<Name>.json    ActivityConst, LevelConfigTable (LevelConfig/*), MapMarkDataTable
+                                            (LevelMapMark), TeleportValidationDataTable (all *TeleportValidationDataTable
+                                            files merged) and WorldEntityRegistry
+            Every table and config already in the server's folders is rewritten from this release, so the server's
+            file list stays the list of what it reads. Other files are left alone and listed.
+
+            Options:
+              -o, --output <SERVER_REPOSITORY>   Server repository root (required).
+                  --table <NAME>                 Also write this table (repeatable), for example CharGrowthTable.
+                  --config <NAME>                Also write this config (repeatable), for example LevelConfigTable.
+            """;
+
+        internal sealed record Result(IReadOnlyList<string> Tables, IReadOnlyList<string> Configs, IReadOnlyList<string> Kept);
+
+        public static int Run(string[] args)
+        {
+            string? source = null, server = null;
+            var tables = new List<string>();
+            var configs = new List<string>();
+            for (var i = 1; i < args.Length; i++)
+            {
+                switch (args[i])
+                {
+                    case "-o":
+                    case "--output":
+                        server = Next(args, ref i);
+                        break;
+                    case "--table":
+                        tables.Add(Next(args, ref i));
+                        break;
+                    case "--config":
+                        configs.Add(Next(args, ref i));
+                        break;
+                    default:
+                        if (args[i].StartsWith('-') || source != null)
+                            throw new ArgumentException($"Unexpected argument '{args[i]}'. See export-server-assets --help.");
+                        source = args[i];
+                        break;
+                }
+            }
+            if (source == null || server == null)
+                throw new ArgumentException("export-server-assets needs a platform folder and -o <SERVER_REPOSITORY>.");
+
+            var result = Export(source, server, tables, configs);
+            Console.WriteLine($"Wrote {result.Tables.Count} tables to {TablesFolder}: {string.Join(", ", result.Tables)}");
+            Console.WriteLine($"Wrote {result.Configs.Count} configs to {ConfigsFolder}: {string.Join(", ", result.Configs)}");
+            foreach (var kept in result.Kept)
+                Console.WriteLine($"Kept {kept}: no AnimeStudio source for it in this export.");
+            return 0;
+        }
+
+        private static string Next(string[] args, ref int i)
+        {
+            if (i + 1 >= args.Length)
+                throw new ArgumentException($"{args[i]} needs a value.");
+            return args[++i];
+        }
+
+        internal static Result Export(string platform, string server, IEnumerable<string> extraTables, IEnumerable<string> extraConfigs)
+        {
+            var tableDir = Path.Combine(platform, "files", "Table", "Table");
+            var schemaDir = Path.Combine(platform, "tables", "schemas");
+            var jsonDir = Path.Combine(platform, "files", "JsonData", "Data", "Json");
+            if (!Directory.Exists(tableDir) || !Directory.Exists(schemaDir))
+                throw new DirectoryNotFoundException($"{platform} is not an export-resources platform folder (files/Table/Table and tables/schemas are needed).");
+
+            var tablesOut = Path.Combine(server, TablesFolder);
+            var configsOut = Path.Combine(server, ConfigsFolder);
+            var tableNames = Listed(tablesOut).Concat(extraTables.Select(Bare)).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList();
+            var configNames = Listed(configsOut).Concat(extraConfigs.Select(Bare)).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList();
+            var kept = configNames.Where(n => !Configs.ContainsKey(n + ".json")).Select(n => $"{ConfigsFolder}/{n}.json").ToList();
+            configNames.RemoveAll(n => !Configs.ContainsKey(n + ".json"));
+
+            var text = new Lazy<IReadOnlyDictionary<string, string>>(() => English(tableDir));
+            var outputs = new List<(string Path, JToken Value, int Indent)>();
+            foreach (var name in tableNames)
+                outputs.Add((Path.Combine(tablesOut, name + ".json"), Table(tableDir, schemaDir, name, text), 2));
+            foreach (var name in configNames)
+                outputs.Add((Path.Combine(configsOut, name + ".json"), Config(tableDir, schemaDir, jsonDir, name, text), 2));
+
+            // Everything is converted before the first file is replaced, so a failure leaves the server unchanged.
+            Directory.CreateDirectory(tablesOut);
+            Directory.CreateDirectory(configsOut);
+            foreach (var (path, value, indent) in outputs)
+                File.WriteAllText(path, Serialize(value, indent), new UTF8Encoding(false));
+            return new Result(tableNames, configNames, kept);
+        }
+
+        private static IEnumerable<string> Listed(string folder) => Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)!)
+            : Enumerable.Empty<string>();
+
+        private static string Bare(string name) => name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? name[..^5] : name;
+
+        internal static string Serialize(JToken value, int indent)
+        {
+            var output = new StringWriter { NewLine = "\n" };
+            using (var writer = new JsonTextWriter(output) { CloseOutput = false, Formatting = Formatting.Indented, Indentation = indent })
+                value.WriteTo(writer);
+            output.Write('\n');
+            return output.ToString();
+        }
+
+        private static JToken Read(string path)
+        {
+            using var reader = new JsonTextReader(new StreamReader(path, Encoding.UTF8)) { DateParseHandling = DateParseHandling.None, FloatParseHandling = FloatParseHandling.Double };
+            return JToken.ReadFrom(reader);
+        }
+
+        /// <summary>I18nTextTable_EN: text id -> English text.</summary>
+        private static IReadOnlyDictionary<string, string> English(string tableDir)
+        {
+            var path = Path.Combine(tableDir, "I18nTextTable_EN.json");
+            if (!File.Exists(path))
+                throw new FileNotFoundException("I18nText fields need the English text table.", path);
+            return ((JObject)Read(path)).Properties().ToDictionary(p => p.Name, p => (string?)p.Value ?? "", StringComparer.Ordinal);
+        }
+
+        internal static JToken Table(string tableDir, string schemaDir, string name, Lazy<IReadOnlyDictionary<string, string>> text)
+        {
+            var dataPath = Path.Combine(tableDir, name + ".json");
+            var schemaPath = Path.Combine(schemaDir, name + ".json");
+            if (!File.Exists(dataPath) || !File.Exists(schemaPath))
+                throw new FileNotFoundException($"Table {name} is not in this export (needs files/Table/Table/{name}.json and tables/schemas/{name}.json).");
+            var schema = new Schema((JObject)Read(schemaPath));
+            var root = (JObject)schema.Json["root"]!;
+            var data = Read(dataPath);
+            return (string?)root["type"] == "map"
+                ? schema.Convert(data, $"map<{(string)root["key"]!},{(string)root["value"]!}>", text, name)
+                : schema.Convert(data, (string)root["value"]!, text, name);
+        }
+
+        private static JToken Config(string tableDir, string schemaDir, string jsonDir, string name, Lazy<IReadOnlyDictionary<string, string>> text)
+        {
+            switch (name)
+            {
+                case "ActivityConst":
+                    return Table(tableDir, schemaDir, name, text);
+                case "LevelConfigTable":
+                {
+                    var levels = new SortedDictionary<string, JToken>(StringComparer.Ordinal);
+                    foreach (var file in Directory.EnumerateFiles(Path.Combine(jsonDir, "LevelConfig"), "*.json"))
+                    {
+                        var level = Data(file);
+                        var id = (string?)level["m_id"] ?? throw new InvalidDataException($"{file} has no m_id.");
+                        if (!levels.TryAdd(id, level))
+                            throw new InvalidDataException($"Level {id} is defined twice.");
+                    }
+                    return new JObject(levels.Select(l => new JProperty(l.Key, l.Value)));
+                }
+                case "MapMarkDataTable":
+                    return Data(Path.Combine(jsonDir, "GameplayConfig", "LevelMapMark.json"));
+                case "WorldEntityRegistry":
+                    return Data(Path.Combine(jsonDir, "GameplayConfig", "WorldEntityRegistry.json"));
+                case "TeleportValidationDataTable":
+                {
+                    var merged = new JObject();
+                    foreach (var file in Directory.EnumerateFiles(Path.Combine(jsonDir, "GameplayConfig"), "*TeleportValidationDataTable.json").OrderBy(f => f, StringComparer.Ordinal))
+                    {
+                        foreach (var (id, entry) in Pairs(Data(file)["teleportValidationDatas"], file))
+                        {
+                            if (merged.ContainsKey(id))
+                                throw new InvalidDataException($"Teleport validation {id} is defined twice ({Path.GetFileName(file)}).");
+                            merged.Add(id, entry);
+                        }
+                    }
+                    return new JObject(new JProperty("teleportValidationDatas", merged));
+                }
+                default:
+                    throw new ArgumentException($"No recipe for config {name}.");
+            }
+        }
+
+        /// <summary>A MemoryPack JSON file's value: the <c>data</c> of a <c>{"$root": type, "data": …}</c> wrapper, or the file itself.</summary>
+        private static JToken Data(string path)
+        {
+            var token = Read(path);
+            return token is JObject o && o.ContainsKey("$root") ? o["data"]! : token;
+        }
+
+        /// <summary>A dictionary written either as an object or as MemoryPack's list of [key, value] pairs.</summary>
+        private static IEnumerable<(string Key, JToken Value)> Pairs(JToken? token, string file)
+        {
+            switch (token)
+            {
+                case JObject o:
+                    foreach (var p in o.Properties())
+                        yield return (p.Name, p.Value);
+                    break;
+                case JArray a when a.All(pair => pair is JArray { Count: 2 } p && p[0].Type == JTokenType.String):
+                    foreach (var pair in a)
+                        yield return ((string)pair[0]!, pair[1]!);
+                    break;
+                default:
+                    throw new InvalidDataException($"{file}: teleportValidationDatas is neither an object nor a key/value list.");
+            }
+        }
+
+        /// <summary>One table's declared beans and enums, and the conversion of its values by declared type.</summary>
+        private sealed class Schema
+        {
+            private static readonly HashSet<string> Integers = new(StringComparer.Ordinal) { "int", "long", "short", "byte", "sbyte", "uint", "ulong", "ushort" };
+            private readonly Dictionary<string, Dictionary<string, string>> _beans = new(StringComparer.Ordinal);
+            internal JObject Json { get; }
+
+            internal Schema(JObject json)
+            {
+                Json = json;
+                foreach (var bean in json["beans"]!.Cast<JObject>())
+                    _beans[(string)bean["name"]!] = bean["fields"]!.Cast<JObject>().ToDictionary(f => (string)f["name"]!, f => (string)f["type"]!, StringComparer.Ordinal);
+            }
+
+            internal JToken Convert(JToken value, string type, Lazy<IReadOnlyDictionary<string, string>> text, string path)
+            {
+                if (value.Type == JTokenType.Null)
+                    return value;
+                var (outer, args) = Split(type);
+                switch (outer)
+                {
+                    case "map":
+                    {
+                        var keyType = args[0];
+                        var result = new JArray();
+                        foreach (var (key, item) in Entries(value, path))
+                        {
+                            JToken typedKey = Integers.Contains(keyType) ? new JValue(long.Parse(key, System.Globalization.CultureInfo.InvariantCulture)) : new JValue(key);
+                            result.Add(new JObject(new JProperty("Key", typedKey), new JProperty("Value", Convert(item, args[1], text, $"{path}/{key}"))));
+                        }
+                        return result;
+                    }
+                    case "array" or "list" or "set":
+                        return value is JArray items
+                            ? new JArray(items.Select((item, i) => Convert(item, args[0], text, $"{path}[{i}]")))
+                            : throw new InvalidDataException($"{path}: expected a list for {type}.");
+                    case "float":
+                        return value.Type is JTokenType.Float or JTokenType.Integer ? new JValue((float)value.Value<double>()) : value;
+                    case "I18nText":
+                        return new JValue(Text(value, text));
+                }
+                if (value is JObject obj && _beans.TryGetValue(type, out var fields))
+                {
+                    var result = new JObject();
+                    foreach (var property in obj.Properties())
+                        result.Add(property.Name, fields.TryGetValue(property.Name, out var fieldType)
+                            ? Convert(property.Value, fieldType, text, $"{path}/{property.Name}")
+                            : property.Value.DeepClone());
+                    return result;
+                }
+                return value.DeepClone();
+            }
+
+            private static string Text(JToken value, Lazy<IReadOnlyDictionary<string, string>> text)
+            {
+                if (value is not JObject o)
+                    return (string?)value ?? "";
+                if ((string?)o["text"] is { Length: > 0 } inline)
+                    return inline;
+                var id = o["id"]?.ToString(Formatting.None) ?? "0";
+                return id == "0" ? "" : text.Value.TryGetValue(id, out var english) ? english : "";
+            }
+
+            private static IEnumerable<(string Key, JToken Value)> Entries(JToken value, string path) => value switch
+            {
+                JObject o => o.Properties().Select(p => (p.Name, p.Value)),
+                JArray { Count: 0 } => Enumerable.Empty<(string, JToken)>(),
+                _ => throw new InvalidDataException($"{path}: expected a map."),
+            };
+
+            /// <summary>"map&lt;int,array&lt;X&gt;&gt;" -> ("map", ["int", "array&lt;X&gt;"]); a plain name has no arguments.</summary>
+            internal static (string Outer, string[] Args) Split(string type)
+            {
+                var open = type.IndexOf('<');
+                if (open < 0 || !type.EndsWith('>'))
+                    return (type, Array.Empty<string>());
+                var inner = type[(open + 1)..^1];
+                var args = new List<string>();
+                var depth = 0;
+                var start = 0;
+                for (var i = 0; i < inner.Length; i++)
+                {
+                    if (inner[i] == '<') depth++;
+                    else if (inner[i] == '>') depth--;
+                    else if (inner[i] == ',' && depth == 0)
+                    {
+                        args.Add(inner[start..i].Trim());
+                        start = i + 1;
+                    }
+                }
+                args.Add(inner[start..].Trim());
+                return (type[..open], args.ToArray());
+            }
+        }
+    }
+}

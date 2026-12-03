@@ -372,6 +372,30 @@ internal static class Program
             Close(resources);
         }
 
+        using (var serverAssets = new ServerAssetsForm(null))
+        {
+            Show(serverAssets, "export-server-assets", 400);
+            var platform = Path.Combine(_shots, "server-assets-platform");
+            var server = Path.Combine(_shots, "server-assets-server");
+            Directory.CreateDirectory(Path.Combine(platform, "files", "Table", "Table"));
+            Directory.CreateDirectory(Path.Combine(platform, "tables", "schemas"));
+            File.WriteAllText(Path.Combine(platform, "files", "Table", "Table", "StageTable.json"), "{\"7\": {\"stage\": 7}}");
+            File.WriteAllText(Path.Combine(platform, "tables", "schemas", "StageTable.json"),
+                "{\"root\": {\"type\": \"map\", \"key\": \"int\", \"value\": \"Stage\"}, \"beans\": [{\"name\": \"Stage\", \"fields\": [{\"name\": \"stage\", \"type\": \"int\"}]}]}");
+            Directory.CreateDirectory(server);
+            Field<TextBox>(serverAssets, "_source").Text = platform;
+            Field<TextBox>(serverAssets, "_server").Text = server;
+            Field<TextBox>(serverAssets, "_tables").Text = "StageTable";
+            var start = Field<Button>(serverAssets, "_start");
+            start.PerformClick();
+            WaitFor(() => start.Enabled, 120_000);
+            var written = Path.Combine(server, "assets", "tables", "StageTable.json");
+            Expect(File.Exists(written) && File.ReadAllText(written).Contains("\"Key\": 7", StringComparison.Ordinal),
+                "the server assets window writes a requested table in the server layout");
+            Capture(serverAssets, "export-server-assets-done");
+            Close(serverAssets);
+        }
+
         using (var viewer = new AnimeStudio.GUI.Viewer.ModelViewerForm(Array.Empty<AssetItem>(), _ => null))
         {
             Show(viewer, "model-viewer", 600);

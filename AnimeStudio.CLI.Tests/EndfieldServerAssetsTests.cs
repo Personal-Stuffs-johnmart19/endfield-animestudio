@@ -1,0 +1,116 @@
+using System;
+using System.IO;
+using System.Linq;
+using AnimeStudio.CLI;
+using Newtonsoft.Json.Linq;
+
+/// <summary>export-server-assets on a synthetic platform folder: declared types drive the conversion, configs merge.</summary>
+internal static class EndfieldServerAssetsTests
+{
+    public static void Run()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "animestudio-server-assets-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var platform = Path.Combine(root, "pc");
+            var server = Path.Combine(root, "server");
+            WriteFixture(platform);
+            Write(Path.Combine(server, "assets", "tables", "FixtureTable.json"), "[]");
+            Write(Path.Combine(server, "assets", "configs", "HandMade.json"), "{\"keep\":true}");
+
+            var result = EndfieldServerAssets.Export(platform, server, new[] { "StageTable" }, new[] { "TeleportValidationDataTable", "LevelConfigTable" });
+            Expect(result.Tables.SequenceEqual(new[] { "FixtureTable", "StageTable" }), "existing and requested tables are written");
+            Expect(result.Kept.SequenceEqual(new[] { "assets/configs/HandMade.json" }), "a config without a recipe is kept and reported");
+
+            var table = JArray.Parse(File.ReadAllText(Path.Combine(server, "assets", "tables", "FixtureTable.json")));
+            var row = (JObject)table.Single();
+            Expect((string)row["Key"]! == "chr_a", "a string-keyed root map becomes a Key/Value list");
+            var value = (JObject)row["Value"]!;
+            Expect((string)value["name"]! == "Alpha" && (string)value["noName"]! == "", "I18nText resolves to English; id 0 is empty");
+            Expect(value["scale"]!.ToString(Newtonsoft.Json.Formatting.None) == "0.33", "float fields are written as shortest binary32 text");
+            Expect(value["precise"]!.ToString(Newtonsoft.Json.Formatting.None) == "0.33000001311302185", "double fields keep their value");
+            var levels = (JArray)value["levels"]!;
+            Expect(levels[0]["Key"]!.Type == JTokenType.Integer && (int)levels[0]["Key"]! == 2 && (string)levels[0]["Value"]![0]! == "Beta",
+                "a map<int,array<I18nText>> field keeps integer keys and converts its values");
+            Expect(((JArray)value["empty"]!).Count == 0, "an empty map is an empty list");
+            Expect((string)value["extra"]! == "kept", "an undeclared field is copied");
+
+            var stages = JArray.Parse(File.ReadAllText(Path.Combine(server, "assets", "tables", "StageTable.json")));
+            Expect(stages[0]["Key"]!.Type == JTokenType.Integer, "an int-keyed root map keeps integer keys");
+
+            var teleports = (JObject)JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "TeleportValidationDataTable.json")))["teleportValidationDatas"]!;
+            Expect(teleports.Properties().Select(p => p.Name).SequenceEqual(new[] { "TpForGd_a", "TpForLs_b" }), "object and pair-list teleport tables merge");
+            var levelsConfig = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "LevelConfigTable.json")));
+            Expect(levelsConfig.Properties().Select(p => p.Name).SequenceEqual(new[] { "map01", "map02" }) && (int)levelsConfig["map02"]!["m_idNum"]! == 2,
+                "level configs are unwrapped and keyed by m_id");
+            Expect(File.ReadAllText(Path.Combine(server, "assets", "configs", "HandMade.json")) == "{\"keep\":true}", "the kept config is untouched");
+
+            // A table the export does not have fails the run before anything is replaced.
+            var before = File.ReadAllText(Path.Combine(server, "assets", "tables", "FixtureTable.json"));
+            File.Delete(Path.Combine(platform, "files", "Table", "Table", "StageTable.json"));
+            Expect(Throws(() => EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), Array.Empty<string>())), "a missing table fails");
+            Expect(File.ReadAllText(Path.Combine(server, "assets", "tables", "FixtureTable.json")) == before, "a failed run replaces nothing");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, true);
+        }
+    }
+
+    /// <summary>A platform folder with two tables, their schemas, the English text table and three JsonData configs.</summary>
+    internal static void WriteFixture(string platform)
+    {
+        var tables = Path.Combine(platform, "files", "Table", "Table");
+        var schemas = Path.Combine(platform, "tables", "schemas");
+        var json = Path.Combine(platform, "files", "JsonData", "Data", "Json");
+        Write(Path.Combine(tables, "I18nTextTable_EN.json"), "{\"11\":\"Alpha\",\"-12\":\"Beta\"}");
+        Write(Path.Combine(tables, "FixtureTable.json"), """
+            {"chr_a": {"empty": {}, "extra": "kept", "levels": {"2": [{"id": -12, "text": ""}]}, "name": {"id": 11, "text": ""},
+              "noName": {"id": 0, "text": ""}, "precise": 0.33000001311302185, "scale": 0.33000001311302185}}
+            """);
+        Write(Path.Combine(schemas, "FixtureTable.json"), """
+            {"table": "FixtureTable", "root": {"name": "FixtureTable", "type": "map", "key": "string", "value": "Row"},
+             "beans": [{"name": "I18nText", "fields": [{"name": "id", "type": "long"}, {"name": "text", "type": "string"}]},
+                       {"name": "Row", "fields": [{"name": "empty", "type": "map<string,int>"}, {"name": "levels", "type": "map<int,array<I18nText>>"},
+                        {"name": "name", "type": "I18nText"}, {"name": "noName", "type": "I18nText"}, {"name": "precise", "type": "double"},
+                        {"name": "scale", "type": "float"}]}], "enums": []}
+            """);
+        Write(Path.Combine(tables, "StageTable.json"), "{\"7\": {\"stage\": 7}}");
+        Write(Path.Combine(schemas, "StageTable.json"), """
+            {"table": "StageTable", "root": {"name": "StageTable", "type": "map", "key": "int", "value": "Stage"},
+             "beans": [{"name": "Stage", "fields": [{"name": "stage", "type": "int"}]}], "enums": []}
+            """);
+        Write(Path.Combine(json, "GameplayConfig", "GuideTeleportValidationDataTable.json"),
+            "{\"$root\": \"Beyond_Gameplay_TeleportValidationDataTable\", \"data\": {\"teleportValidationDatas\": [[\"TpForGd_a\", {\"id\": \"TpForGd_a\"}]]}}");
+        Write(Path.Combine(json, "GameplayConfig", "LevelScriptTeleportValidationDataTable.json"),
+            "{\"teleportValidationDatas\": {\"TpForLs_b\": {\"id\": \"TpForLs_b\"}}}");
+        Write(Path.Combine(json, "LevelConfig", "b.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map02\", \"m_idNum\": 2}}");
+        Write(Path.Combine(json, "LevelConfig", "a.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map01\", \"m_idNum\": 1}}");
+    }
+
+    private static void Write(string path, string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
+    }
+
+    private static bool Throws(Action action)
+    {
+        try
+        {
+            action();
+            return false;
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or ArgumentException)
+        {
+            return true;
+        }
+    }
+
+    private static void Expect(bool condition, string what)
+    {
+        if (!condition)
+            throw new InvalidDataException("export-server-assets: expected " + what);
+    }
+}

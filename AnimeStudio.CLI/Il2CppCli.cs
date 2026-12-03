@@ -18,7 +18,7 @@ namespace AnimeStudio.CLI
                 return false;
 
             var command = args[0].ToLowerInvariant();
-            if (command is not ("il2cpp-dump" or "memorypack-decode" or EndfieldDecompileGame.Command or EndfieldResourceExport.Command or EndfieldVideoExport.Command or EndfieldInspectExtraction.Command or EndfieldGameVersionCli.Command or EndfieldReleaseInfo.Command or EndfieldMissingFiles.Command or EndfieldFlatBuffersCli.Command or EndfieldTerrainCli.Command or IFixCli.Command or EndfieldIrradianceVolumeCli.Command))
+            if (command is not ("il2cpp-dump" or "memorypack-decode" or EndfieldDecompileGame.Command or EndfieldResourceExport.Command or EndfieldServerAssets.Command or EndfieldVideoExport.Command or EndfieldInspectExtraction.Command or EndfieldGameVersionCli.Command or EndfieldReleaseInfo.Command or EndfieldMissingFiles.Command or EndfieldFlatBuffersCli.Command or EndfieldTerrainCli.Command or IFixCli.Command or EndfieldIrradianceVolumeCli.Command))
                 return false;
 
             try
@@ -30,6 +30,7 @@ namespace AnimeStudio.CLI
                         "il2cpp-dump" => DumpHelp,
                         "memorypack-decode" => DecodeHelp,
                         EndfieldResourceExport.Command => EndfieldResourceExport.Help,
+                        EndfieldServerAssets.Command => EndfieldServerAssets.Help,
                         EndfieldVideoExport.Command => EndfieldVideoExport.Help,
                         EndfieldInspectExtraction.Command => EndfieldInspectExtraction.Help,
                         EndfieldGameVersionCli.Command => EndfieldGameVersionCli.Help,
@@ -48,6 +49,7 @@ namespace AnimeStudio.CLI
                     "il2cpp-dump" => RunDump(args),
                     "memorypack-decode" => RunDecode(args),
                     EndfieldResourceExport.Command => EndfieldResourceExport.Run(args),
+                    EndfieldServerAssets.Command => EndfieldServerAssets.Run(args),
                     EndfieldVideoExport.Command => EndfieldVideoExport.Run(args),
                     EndfieldInspectExtraction.Command => EndfieldInspectExtraction.Run(args),
                     EndfieldGameVersionCli.Command => EndfieldGameVersionCli.Run(args),

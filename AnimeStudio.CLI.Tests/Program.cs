@@ -600,6 +600,7 @@ static class Program
         IFixPatchDecoderTests.Run();
         EndfieldIrradianceVolumeTests.Run();
         EndfieldDynamicSceneTreeTests.Run();
+        EndfieldServerAssetsTests.Run();
         StreamExtensionsTests.Run();
         BundleFileTests.Run();
         VFSDirectoryInfoTests.Run();
