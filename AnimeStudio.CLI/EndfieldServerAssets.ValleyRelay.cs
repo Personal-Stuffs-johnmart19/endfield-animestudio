@@ -142,6 +142,19 @@ namespace AnimeStudio.CLI
             var building = Read(Path.Combine(tables, "FactoryBuildingTable.json"))[relay]!;
             var buildingItem = Read(Path.Combine(tables, "FactoryBuildingItemReverseTable.json"))[relay]!;
             var itemId = (string)buildingItem["itemId"]!;
+            const string extensionReward = "reward_quest_e1m2_pole";
+            var reward = Read(Path.Combine(tables, "RewardTable.json"))[extensionReward]!;
+            var pack = ((JArray)reward["itemBundles"]!).Single();
+            var chain = Data(Path.Combine(json, "LevelScriptData", levelId, "2100060010.json"));
+            var chainTasks = Pairs(chain["taskMap"], "Valley relay-chain tasks").ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+            var firstExtension = Task(chainTasks["3e9763ad"], "Beyond_Gameplay_CheckBuildingStateInArea");
+            var secondExtension = Task(chainTasks["5a867ea3"], "Beyond_Gameplay_CheckBuildingStateInArea");
+            Require((string?)reward["rewardId"] == extensionReward && (string?)pack["id"] == itemId && (int?)pack["count"] == 2 &&
+                reward["probItemBundles"] is JArray { Count: 0 } &&
+                new[] { firstExtension, secondExtension }.All(task => (string?)Value(task, "_facBuildingId") == relay &&
+                    (string?)Value(task, "_targetMapId") == levelId && (int?)Value(task, "_facStateType") == 10) &&
+                (int?)Value(firstExtension, "_targetCount") == 2 && (int?)Value(secondExtension, "_targetCount") == 3,
+                "three-tower route and two-kit story bundle");
             var range = building["range"]!;
             var size = new[] { "width", "height", "depth" }.Select(key => (int)range[key]!).ToArray();
             Require((string?)building["id"] == relay && (string?)buildingItem["buildingId"] == relay &&
@@ -177,6 +190,7 @@ namespace AnimeStudio.CLI
                     ["taskId"] = placeTaskId, ["taskCondition"] = (string)placeTask["uniqueId"]!,
                     ["stage"] = (int)Value(wiring, "_newStageFilter")!, ["stageEvent"] = Callback(wireCallback),
                     ["templateId"] = relay, ["itemId"] = itemId, ["size"] = new JArray(size),
+                    ["extensionReward"] = extensionReward,
                     ["needPower"] = (bool)building["needPower"]!, ["powerCost"] = (long)building["powerConsume"]!,
                     ["center"] = new JArray(center), ["radius"] = radius,
                     ["wire"] = new JObject
