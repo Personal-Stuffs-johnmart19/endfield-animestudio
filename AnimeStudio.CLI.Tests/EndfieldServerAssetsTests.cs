@@ -85,6 +85,9 @@ internal static class EndfieldServerAssetsTests
             Expect((string)mission["acceptDialogId"]! == "dlg_x1m1_1" && (int)mission["acceptFinishId"]! == 2, "an NPC mission keeps its accept dialog");
             var dialogs = EndfieldServerAssets.DialogIds(Path.Combine(platform, "files", "JsonData", "Data", "Json", "GameplayConfig", "DialogIdTable.json"));
             Expect((int)dialogs["dialogs"]!["dlg_x1m1_1"]! == 8 && (int)dialogs["options"]!["option_dlg_x1m1_1_1_001"]! == 3, "dialog and option numbers are kept");
+            var scripts = (JObject)EndfieldServerAssets.LevelScripts(levelData)["scripts"]!;
+            Expect(scripts.Count == 1 && (int)scripts["100010002"]!["levelIdNum"]! == 1 && (int)scripts["100010002"]!["maxStage"]! == 2 && (int)scripts["100010002"]!["properties"]!["is_open"]! == 6,
+                "level scripts keep their level, stages and property ids");
             var constant = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "FixtureConst.json")));
             Expect((int)constant["totalBagSlotNum"]! == 35 && (string)constant["title"]! == "Alpha", "a root-bean table is written as a config object");
 
@@ -143,7 +146,9 @@ internal static class EndfieldServerAssetsTests
               "saveProperties": [{"key": "opened", "value": {"type": 1, "valueArray": [{"valueBit64": 1, "valueString": null}]}}], "templateVariant": []}}
             """);
         Write(Path.Combine(json, "LevelData", "map01", "map01_lv_data.json"), """
-            {"$root": "Beyond_Gameplay_LevelData", "data": {"interactives": [
+            {"$root": "Beyond_Gameplay_LevelData", "data": {"levelIdNum": 1,
+              "levelScriptBriefDataDict": [[100010002, {"levelScriptType": 1, "maxStage": 2, "propertyIdToKeyMap": [[6, "is_open"]], "scriptId": 100010002}]],
+              "interactives": [
               {"levelLogicId": 100000031, "entityDataIdKey": "int_camp", "properties": [{"key": "position", "value": {"type": 11, "valueArray": []}}]},
               {"levelLogicId": 100010036, "entityDataIdKey": "int_chest", "properties": [{"key": "reward_id", "value": {"type": 7, "valueArray": [{"valueBit64": 0, "valueString": "reward_chest_36"}]}}]}]}}
             """);

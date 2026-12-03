@@ -35,6 +35,7 @@ namespace AnimeStudio.CLI
             ["InteractiveRewards.json"] = "LevelData/**/*.json: each placed interactive's reward_id property (chests, collectibles)",
             ["MissionDefinitions.json"] = "MissionRuntimeAsset/*.json and *_meta.json: each mission's accept mode, rewards and quest graph",
             ["DialogIds.json"] = "GameplayConfig/DialogIdTable.json: dialog and dialog option ids and their numbers",
+            ["LevelScripts.json"] = "LevelData/**/*.json: each level script's level, type, stage count and property ids",
         };
 
         internal const string Help = """
@@ -51,7 +52,8 @@ namespace AnimeStudio.CLI
                                             InteractiveRewards (each placed interactive's reward_id, from LevelData),
                                             MissionDefinitions (each mission's accept mode and level, rewards, main
                                             path and quests with predecessors and objectives), DialogIds (dialog and
-                                            dialog option numbers, from DialogIdTable), and any table whose root is one bean (ActivityConst, GlobalConst, ...)
+                                            dialog option numbers, from DialogIdTable), LevelScripts (each level
+                                            script's level, type, stage count and property ids), and any table whose root is one bean (ActivityConst, GlobalConst, ...)
             Every table and config already in the server's folders is rewritten from this release, and so is every
             one the server's code declares (a "<Name>.json" in gamesv/src/Assets.zig or gamesv/src/Assets/**/*.zig:
             under Assets/Tables a table, elsewhere a config), so adding a table to the server is adding its Zig file.
@@ -332,6 +334,8 @@ namespace AnimeStudio.CLI
                     return InteractiveRewards(Path.Combine(jsonDir, "LevelData"));
                 case "MissionDefinitions":
                     return MissionDefinitions(Path.Combine(jsonDir, "MissionRuntimeAsset"));
+                case "LevelScripts":
+                    return LevelScripts(Path.Combine(jsonDir, "LevelData"));
                 case "DialogIds":
                     return DialogIds(Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json"));
                 case "TeleportValidationDataTable":
@@ -513,6 +517,39 @@ namespace AnimeStudio.CLI
                 return new JObject(ids.Select(i => new JProperty(i.Key, i.Value)));
             }
             return new JObject(new JProperty("dialogs", Numbers("dialogStrToNum")), new JProperty("options", Numbers("dialogOptionStrToNum")));
+        }
+
+        /// <summary>
+        /// Every level script the levels declare (<c>levelScriptBriefDataDict</c> of <c>LevelData/**</c>), keyed by script
+        /// id: <c>{"scripts": {"2100010002": {"levelIdNum", "levelScriptType", "maxStage", "properties": {"key": id}}}}</c>.
+        /// A script declared twice must be declared the same way.
+        /// </summary>
+        internal static JObject LevelScripts(string levelDataDir)
+        {
+            var scripts = new SortedDictionary<ulong, JObject>();
+            foreach (var file in Directory.EnumerateFiles(levelDataDir, "*.json", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal))
+            {
+                var level = Data(file) as JObject ?? throw new InvalidDataException($"{file} is not a level.");
+                foreach (var entry in (JArray?)level["levelScriptBriefDataDict"] ?? new JArray())
+                {
+                    var levelNum = (int?)level["levelIdNum"] ?? throw new InvalidDataException($"{file} declares level scripts but has no levelIdNum.");
+                    if (entry is not JArray { Count: 2 } pair || pair[1] is not JObject brief)
+                        throw new InvalidDataException($"{file}: a level script entry isn't a [id, data] pair.");
+                    var id = (ulong)pair[0];
+                    var properties = new JObject();
+                    foreach (var mapping in (JArray?)brief["propertyIdToKeyMap"] ?? new JArray())
+                        properties[(string)mapping[1]!] = (int)mapping[0]!;
+                    var script = new JObject(
+                        new JProperty("levelIdNum", levelNum),
+                        new JProperty("levelScriptType", (int?)brief["levelScriptType"] ?? 0),
+                        new JProperty("maxStage", (int?)brief["maxStage"] ?? 0),
+                        new JProperty("properties", properties));
+                    if (scripts.TryGetValue(id, out var known) && !JToken.DeepEquals(known, script))
+                        throw new InvalidDataException($"Level script {id} is declared differently in {file}.");
+                    scripts[id] = script;
+                }
+            }
+            return new JObject(new JProperty("scripts", new JObject(scripts.Select(s => new JProperty(s.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), s.Value)))));
         }
 
         /// <summary>The conditions nested in a combined condition, depth first.</summary>
