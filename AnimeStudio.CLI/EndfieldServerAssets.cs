@@ -45,7 +45,7 @@ namespace AnimeStudio.CLI
             ["LevelScripts.json"] = "LevelData/**/*.json: each level script's level, type, stage count and property ids",
             ["LevelScriptVolumes.json"] = "LevelScriptData/**/*.json: trigger-volume slots and authored entry limits",
             ["ValleyPacPlacement.json"] = "Valley mission, script and factory data: the authored Place PAC prompt and hub",
-            ["ValleyRelayTutorial.json"] = "Valley mission, relay building and converted PAC power and Relay Tower guides",
+            ["ValleyRelayTutorial.json"] = "Valley mission, relay placement, wire rules and PAC power guides",
             ["NpcProxyDefinitions.json"] = "GameplayConfig/NpcProxy{,ExData}Table.json: proxy numbers, placements and ordered dialogue variants",
         };
 

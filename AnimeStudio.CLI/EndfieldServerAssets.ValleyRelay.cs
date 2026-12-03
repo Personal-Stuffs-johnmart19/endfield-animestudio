@@ -79,12 +79,14 @@ namespace AnimeStudio.CLI
             const string relay = "power_pole_2";
             const string placeQuest = "e1m2_q#21";
             const string wireQuest = "e1m2_q#14";
+            const string resonanceQuest = "e1m2_q#22";
             const string relayArea = "FirstPolePosition";
             const string quickbarGroup = "guide_group_ppole_qkbar";
             const string placeGroup = "guide_group_ppole_place";
             const string placeTaskId = "60c9c839";
             var placeCondition = Checkpoint(quests[placeQuest], linkQuest, relayArea, 3);
             var wireCondition = Checkpoint(quests[wireQuest], placeQuest, null, 1);
+            var resonanceCondition = Checkpoint(quests[resonanceQuest], wireQuest, null, 1);
             var wireTracking = ((JArray)quests[wireQuest]["objectiveList"]![0]!["trackingInfoList"]!).Single();
             Require((string?)wireTracking["sceneId"] == levelId && wireTracking["trackingPos"] is JObject, "first wire tracking point");
             var placeTask = Task(tasks[placeTaskId], "Beyond_Gameplay_CheckGuideGroupComplete");
@@ -94,6 +96,34 @@ namespace AnimeStudio.CLI
             var wireCallback = wireBranches.Single(a => IsAction(a, "CallServer"));
             var light = wireBranches.Single(a => IsAction(a, "FacHighlightBuilding"));
             Require((string?)Value(list[(int)light["_nextID"]!], "_buildingId") == relay, "highlighted relay");
+            var connected = headers.Single(h => IsAction(h, "ScriptEvent_OnScriptStageChanged") && (int?)Value(h, "_newStageFilter") == 3);
+            var connectedCallback = list[(int)connected["_nextID"]!];
+            const string modeTaskId = "fc8e828d";
+            const string idleTaskId = "90e8fc78";
+            var wireMode = Task(tasks[modeTaskId], "Beyond_Gameplay_Conditions_CheckIsInFacLinkingMode", manualCheck: true);
+            var idleTask = Task(tasks[idleTaskId], "Beyond_Gameplay_CheckBuildingStateInArea");
+            Require((bool?)Value(wireMode, "_isInFacLinkingMode") == true && (int?)Value(wireMode, "_targetFacLinkingModeType") == 1, "wire linking mode");
+            // FCBuildingStateShowType.Idle = 1. A connected relay has no active production recipe.
+            Require((int?)Value(idleTask, "_facStateType") == 1 && (int?)Value(idleTask, "_targetCount") == 1 &&
+                (string?)Value(idleTask, "_facBuildingId") == relay && (string?)Value(idleTask, "_targetMapId") == levelId &&
+                (string?)Value(idleTask, "_targetAreaId") == "FactoryWholeArea", "relay idle task");
+            var custom = headers.Where(h => IsAction(h, "ScriptEvent_OnCustomEvent")).ToArray();
+            var highlightHeader = custom.Single(h => IsAction(list[(int)h["_nextID"]!], "IfElseAction"));
+            var checkMode = list[(int)highlightHeader["_nextID"]!];
+            var taskGetter = ((JArray)actions["getterList"]!).Single(g => (int?)g["_ID"] == (int?)checkMode["_condition"]?["idRef"]);
+            Require(IsAction(taskGetter, "GetScriptTaskObjectiveIsCompleted") &&
+                (string?)Value(taskGetter, "_taskKey")?["key"] == modeTaskId && (int?)Value(taskGetter, "_objectiveEnum") == 0, "linking highlight condition");
+            var highlightRelay = list[(int)list[(int)checkMode["_onTrueID"]!]["_nextID"]!];
+            var acceptHint = list[(int)highlightRelay["_nextID"]!];
+            var clearHeader = custom.Single(h => IsAction(list[(int)h["_nextID"]!], "FacHighlightBuildingInArea"));
+            var clearRelay = list[(int)clearHeader["_nextID"]!];
+            var clearPac = list[(int)clearRelay["_nextID"]!];
+            Require(IsAction(highlightRelay, "FacHighlightBuildingInArea") && (string?)Value(highlightRelay, "_buildingId") == relay &&
+                (bool?)Value(highlightRelay, "_active") == true && IsAction(acceptHint, "ManuallyAcceptClientGuideGroup") &&
+                (string?)Value(acceptHint, "_groupId") == "guide_group_hub_link_hint_2" &&
+                (string?)Value(clearRelay, "_buildingId") == relay && (bool?)Value(clearRelay, "_active") == false &&
+                IsAction(clearPac, "FacHighlightBuilding") && (bool?)Value(clearPac, "_active") == false, "wire guide events");
+            var maxLength = ReadRelayWireLimit(json, tables, "sp_hub_1", relay);
 
             var building = Read(Path.Combine(tables, "FactoryBuildingTable.json"))[relay]!;
             var buildingItem = Read(Path.Combine(tables, "FactoryBuildingItemReverseTable.json"))[relay]!;
@@ -132,6 +162,17 @@ namespace AnimeStudio.CLI
                     ["templateId"] = relay, ["itemId"] = itemId, ["size"] = new JArray(size),
                     ["needPower"] = (bool)building["needPower"]!, ["powerCost"] = (long)building["powerConsume"]!,
                     ["center"] = new JArray(center), ["radius"] = radius,
+                    ["wire"] = new JObject
+                    {
+                        ["target"] = 1, ["maxLength"] = maxLength,
+                        ["modeTaskId"] = modeTaskId, ["modeCondition"] = (string)wireMode["uniqueId"]!,
+                        ["idleTaskId"] = idleTaskId, ["idleCondition"] = (string)idleTask["uniqueId"]!,
+                        ["highlightEvent"] = (string)Value(highlightHeader, "_eventKey")!,
+                        ["clearEvent"] = (string)Value(clearHeader, "_eventKey")!,
+                        ["connectedStage"] = (int)Value(connected, "_newStageFilter")!,
+                        ["connectedEvent"] = Callback(connectedCallback),
+                        ["resonanceQuest"] = resonanceQuest, ["resonanceCondition"] = resonanceCondition,
+                    },
                 },
             } };
 
@@ -153,11 +194,11 @@ namespace AnimeStudio.CLI
                     "power transmission objective");
                 return (string)condition["uniqueId"]!;
             }
-            static JToken Task(JToken task, string type)
+            static JToken Task(JToken task, string type, bool manualCheck = false)
             {
                 var entry = ((JArray)task["conditionDict"]!).Cast<JArray>().Single();
                 var condition = entry[1]["condition"]!;
-                Require((bool?)task["needManualCheck"] == false && (bool?)entry[1]["isMainObjective"] == true &&
+                Require((bool?)task["needManualCheck"] == manualCheck && (bool?)entry[1]["isMainObjective"] == true &&
                     (string?)condition["$type"] == type && (string?)condition["uniqueId"] == (string?)entry[0], "task condition");
                 return condition;
             }
@@ -178,6 +219,37 @@ namespace AnimeStudio.CLI
                 Require(IsAction(action, "CallServer") && (bool?)action["_waitForCallback"] == true &&
                     (bool?)action["_withEventArgs"] == false && (string?)Value(action, "_eventName") is { Length: > 1 }, "server callback");
                 return (string)Value(action, "_eventName")!;
+            }
+        }
+
+        private static float ReadRelayWireLimit(string json, string tables, string source, string target)
+        {
+            var wrappers = Read(Path.Combine(tables, "InteractiveFacWrapperTable.json"));
+            var sourceLength = Endpoint(source);
+            _ = Endpoint(target);
+            return sourceLength;
+
+            float Endpoint(string building)
+            {
+                var template = (string?)wrappers[building]?["interactiveTemplateId"];
+                if (string.IsNullOrEmpty(template) || Path.GetFileName(template) != template)
+                    throw new InvalidDataException($"Missing factory wrapper for {building}.");
+                var data = Data(Path.Combine(json, "Interactive", "InteractiveData", "data_" + template + ".json"));
+                var properties = ((JArray)data["configProperties"]!).ToDictionary(p => (string)p["key"]!, p => p["value"]!);
+                if ((string?)data["id"] != template || Bits("allow_output", 1) != 1 || Bits("ignore_in_power_net", 1) != 1)
+                    throw new InvalidDataException($"Factory wrapper {template} changed its wire flags.");
+                var length = BitConverter.Int32BitsToSingle(checked((int)Bits("max_length", 5)));
+                if (!float.IsFinite(length) || length <= 0)
+                    throw new InvalidDataException($"Factory wrapper {template} has an invalid wire limit.");
+                return length;
+
+                long Bits(string key, int type)
+                {
+                    var value = properties[key];
+                    if ((int?)value["type"] != type || value["valueArray"] is not JArray values || values.Count != 1)
+                        throw new InvalidDataException($"Factory wrapper {template} changed property {key}.");
+                    return (long)values[0]["valueBit64"]!;
+                }
             }
         }
 
