@@ -396,11 +396,16 @@ internal static class Program
                  "questDic":{"x1m1_q#1":{}}, "actionMapRaw":{"dataMap":{"actionList":[{"_ID":5,
                  "$type":"Beyond.Gameplay.Actions.ManuallyAcceptClientGuideGroup, Gameplay.Beyond","_groupId":{"constValue":"guide_fixture"}}]}}}
                 """);
+            var scripts = Path.Combine(platform, "files", "JsonData", "Data", "Json", "LevelScriptData", "map01");
+            Directory.CreateDirectory(scripts);
+            File.WriteAllText(Path.Combine(scripts, "100010002.json"), """
+                {"scriptId":100010002,"triggerVolumes":[[80001,{"slotId":80001,"triggerCountLimit":1}]]}
+                """);
             Directory.CreateDirectory(server);
             Field<TextBox>(serverAssets, "_source").Text = platform;
             Field<TextBox>(serverAssets, "_server").Text = server;
             Field<TextBox>(serverAssets, "_tables").Text = "StageTable";
-            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings";
+            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes";
             var start = Field<Button>(serverAssets, "_start");
             start.PerformClick();
             WaitFor(() => start.Enabled, 120_000);
@@ -413,6 +418,9 @@ internal static class Program
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");
+            var writtenVolumes = Path.Combine(server, "assets", "configs", "LevelScriptVolumes.json");
+            Expect(File.Exists(writtenVolumes) && File.ReadAllText(writtenVolumes).Contains("80001", StringComparison.Ordinal),
+                "the server assets window exports authored trigger-volume slots to the selected folder");
             Capture(serverAssets, "export-server-assets-done");
             Close(serverAssets);
         }

@@ -37,6 +37,7 @@ namespace AnimeStudio.CLI
             ["MissionGuideBindings.json"] = "MissionRuntimeAsset/*.json: guide actions on quest hooks and guide completion conditions",
             ["DialogIds.json"] = "GameplayConfig/DialogIdTable.json: dialog and dialog option ids and their numbers",
             ["LevelScripts.json"] = "LevelData/**/*.json: each level script's level, type, stage count and property ids",
+            ["LevelScriptVolumes.json"] = "LevelScriptData/**/*.json: trigger-volume slots and authored entry limits",
             ["NpcProxyDefinitions.json"] = "GameplayConfig/NpcProxy{,ExData}Table.json: proxy numbers, placements and ordered dialogue variants",
         };
 
@@ -55,7 +56,8 @@ namespace AnimeStudio.CLI
                                             MissionDefinitions (each mission's accept mode and level, rewards, main
                                             path and quests with predecessors and objectives), DialogIds (dialog and
                                             dialog option numbers, from DialogIdTable), LevelScripts (each level
-                                            script's level, type, stage count and property ids), NpcProxyDefinitions
+                                            script's level, type, stage count and property ids), LevelScriptVolumes
+                                            (trigger-volume slots and entry limits), NpcProxyDefinitions
                                             (proxy IDs, optional placements and dialogue variants), MissionGuideBindings
                                             (quest guide hooks and completion conditions), and any table
                                             whose root is one bean (ActivityConst, GlobalConst, ...)
@@ -343,6 +345,8 @@ namespace AnimeStudio.CLI
                     return MissionGuideBindings(Path.Combine(jsonDir, "MissionRuntimeAsset"));
                 case "LevelScripts":
                     return LevelScripts(Path.Combine(jsonDir, "LevelData"));
+                case "LevelScriptVolumes":
+                    return LevelScriptVolumes(Path.Combine(jsonDir, "LevelScriptData"));
                 case "DialogIds":
                     return DialogIds(Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json"));
                 case "NpcProxyDefinitions":
@@ -643,6 +647,39 @@ namespace AnimeStudio.CLI
                 }
             }
             return new JObject(new JProperty("scripts", new JObject(scripts.Select(s => new JProperty(s.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), s.Value)))));
+        }
+
+        /// <summary>Trigger slots declared by concrete level scripts. Zero is an unlimited count.</summary>
+        internal static JObject LevelScriptVolumes(string directory)
+        {
+            var scripts = new SortedDictionary<ulong, JObject>();
+            foreach (var file in Directory.EnumerateFiles(directory, "*.json", SearchOption.AllDirectories).OrderBy(file => file, StringComparer.Ordinal))
+            {
+                if (Data(file) is not JObject script || script["scriptId"] is not { Type: JTokenType.Integer } scriptId)
+                    throw new InvalidDataException($"{file} is not a level script with a numeric script ID.");
+                var id = (ulong)scriptId;
+                if (script["triggerVolumes"] is not JArray volumes)
+                {
+                    if (script["triggerVolumes"] is { Type: not JTokenType.Null })
+                        throw new InvalidDataException($"{file}: triggerVolumes must be a [slot, data] list.");
+                    continue;
+                }
+                var slots = new JObject();
+                foreach (var entry in volumes)
+                {
+                    if (entry is not JArray { Count: 2 } pair || pair[0] is not { Type: JTokenType.Integer } slot ||
+                        pair[1] is not JObject volume || (ulong?)volume["slotId"] != (ulong)slot ||
+                        volume["triggerCountLimit"] is not { Type: JTokenType.Integer } count || (int)count < 0)
+                        throw new InvalidDataException($"{file}: invalid trigger-volume slot or limit.");
+                    var key = ((ulong)slot).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if (!slots.TryAdd(key, count.DeepClone()))
+                        throw new InvalidDataException($"{file}: trigger-volume slot {key} is declared twice.");
+                }
+                if (!scripts.TryAdd(id, slots) && !JToken.DeepEquals(scripts[id], slots))
+                    throw new InvalidDataException($"{file}: script {id} has conflicting trigger-volume declarations.");
+            }
+            return new JObject { ["scripts"] = new JObject(scripts.Select(s => new JProperty(
+                s.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), s.Value))) };
         }
 
         /// <summary>Joins authored proxy identities and their dialogue arrays. Some identities have no runtime placement.</summary>

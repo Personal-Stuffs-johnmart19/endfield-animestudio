@@ -26,7 +26,7 @@ internal static class EndfieldServerAssetsTests
             Expect(declarations.Select(d => (d.Name, d.IsConfig)).SequenceEqual(new[] { ("FixtureConst", true), ("StageTable", false) }), "declared tables and configs are found");
             Expect(declarations[1].Fields.SequenceEqual(new[] { "stage", "missing" }), "fields with defaults aren't required");
 
-            var result = EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "TeleportValidationDataTable", "LevelConfigTable", "NpcProxyDefinitions", "MissionGuideBindings" });
+            var result = EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "TeleportValidationDataTable", "LevelConfigTable", "NpcProxyDefinitions", "MissionGuideBindings", "LevelScriptVolumes" });
             Expect(result.Tables.SequenceEqual(new[] { "FixtureTable", "StageTable" }), "existing and declared tables are written");
             Expect(result.Added.SequenceEqual(new[] { "FixtureConst", "StageTable" }), "declared files that weren't there are reported");
 
@@ -97,6 +97,9 @@ internal static class EndfieldServerAssetsTests
             var scripts = (JObject)EndfieldServerAssets.LevelScripts(levelData)["scripts"]!;
             Expect(scripts.Count == 1 && (int)scripts["100010002"]!["levelIdNum"]! == 1 && (int)scripts["100010002"]!["maxStage"]! == 2 && (int)scripts["100010002"]!["properties"]!["is_open"]! == 6,
                 "level scripts keep their level, stages and property ids");
+            var volumes = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "LevelScriptVolumes.json")));
+            Expect((int)volumes["scripts"]!["100010002"]!["80001"]! == 0 && (int)volumes["scripts"]!["100010002"]!["80002"]! == 1,
+                "level-script volumes keep both unlimited and one-time entries in the same script");
             var constant = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "FixtureConst.json")));
             Expect((int)constant["totalBagSlotNum"]! == 35 && (string)constant["title"]! == "Alpha", "a root-bean table is written as a config object");
 
@@ -198,6 +201,10 @@ internal static class EndfieldServerAssetsTests
             """);
         Write(Path.Combine(json, "MissionRuntimeAsset", "x1m1_meta.json"), """
             {"missionId": "x1m1", "acceptMode": {"mode": 3, "modeInfo": {"levelId": "map02", "dialogId": "dlg_x1m1_1", "finishId": 2}, "levelId": "map01", "missionType": 7}}
+            """);
+        Write(Path.Combine(json, "LevelScriptData", "map01", "100010002.json"), """
+            {"$root":"Beyond_Gameplay_LevelScriptData","data":{"scriptId":100010002,
+             "triggerVolumes":[[80001,{"slotId":80001,"triggerCountLimit":0}],[80002,{"slotId":80002,"triggerCountLimit":1}]]}}
             """);
         Write(Path.Combine(json, "GameplayConfig", "NpcProxyTable.json"), """
             {"dataTable": {"npc_placed": {"proxyId": "npc_placed", "levelId": "map01", "levelLogicId": 0,

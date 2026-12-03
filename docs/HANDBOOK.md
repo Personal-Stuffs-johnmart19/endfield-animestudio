@@ -333,6 +333,8 @@ Use `--config NpcProxyDefinitions` or enter `NpcProxyDefinitions` in **Add confi
 
 Use `--config MissionGuideBindings` or add `MissionGuideBindings` in the same window to export quest hooks that start or accept guide groups and objectives that check guide completion. The file includes the authored group ID, quest and action trigger, action-chain IDs, and the objective and condition IDs. Guide actions with a broken chain or a group ID that the exporter cannot resolve fail the export with the source file in the error.
 
+Use `--config LevelScriptVolumes` or add `LevelScriptVolumes` in the server export window to export trigger volumes from concrete `LevelScriptData` payloads. The file maps script and slot IDs to entry limits. A limit of zero allows repeat entries.
+
 What `endfield-server` and its research tools read, and where it comes from (checked 2026-12-02):
 
 | Server input (corpus path) | AnimeStudio output | State |
