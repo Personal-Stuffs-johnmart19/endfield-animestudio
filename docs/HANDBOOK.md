@@ -337,6 +337,8 @@ Use `--config LevelScriptVolumes` or add `LevelScriptVolumes` in the server expo
 
 Use `--config ValleyPacPlacement` or enter `ValleyPacPlacement` in **Add configs**. This recipe joins the Valley quest with its scripted prompt, world-entity identity, map and factory definitions. It exports the authored marker, interaction radius, hub ports and power, and a local grid position centered on the marker within the first-tier panel bounds.
 
+The commissioning binding also uses the story dialogue manifest and the level-script paths for the film and teleport callbacks. The exporter checks the matching PAC and Relay Tower guide poses across device variants. It selects a pose inside the commissioning area that clears the PAC footprint.
+
 Use `--config SnsDialogGraph` or add `SnsDialogGraph` in the server export window to export SNS routing to the selected destination. The graph keeps content and option IDs, branch targets, flags for server-side effects, and mission tracking references. Dialogue text and media stay in the client. A reference to a dialogue absent from this release stays visible in the binding list so it can be audited.
 
 Use `--config ChapterSkipRoutes` or add `ChapterSkipRoutes` in the same window to export Chapter Early Unlock. The recipe checks that the activity and skip IDs agree, then joins the destination chapter, authored time ranges, mission prerequisites and facility restrictions. The activity's preview reward and the skip's actual grant appear as separate fields.

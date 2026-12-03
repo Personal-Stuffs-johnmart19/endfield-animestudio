@@ -375,7 +375,7 @@ namespace AnimeStudio.CLI
                 case "LevelScriptVolumes":
                     return LevelScriptVolumes(Path.Combine(jsonDir, "LevelScriptData"));
                 case "ValleyPacPlacement":
-                    return ValleyPacPlacement(tableDir, jsonDir);
+                    return ValleyPacPlacement(tableDir, jsonDir, storyDir);
                 case "DialogIds":
                     return DialogIds(Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json"));
                 case "DialogContracts":

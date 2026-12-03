@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json.Linq;
@@ -8,7 +9,7 @@ namespace AnimeStudio.CLI
 {
     internal static partial class EndfieldServerAssets
     {
-        internal static JObject ValleyPacPlacement(string tables, string json)
+        internal static JObject ValleyPacPlacement(string tables, string json, string storyDir)
         {
             const string missionId = "e1m2";
             const string questId = "e1m2_q#6";
@@ -116,10 +117,123 @@ namespace AnimeStudio.CLI
                 ["actorTemplate"] = template, ["actorPosition"] = new JArray(actorPosition), ["radius"] = radius,
                 ["chapterId"] = chapterId, ["mapId"] = (int)map["mapId"]!,
                 ["templateId"] = buildingId, ["instKey"] = instanceKey, ["position"] = new JArray(position),
+                ["size"] = new JArray(size),
                 ["needPower"] = (bool)building["needPower"]!, ["powerCost"] = (long)building["powerConsume"]!,
                 ["powerGenerate"] = (long)hub["powerGenerate"]!, ["powerStorageCapacity"] = (long)hub["powerStorageCapacity"]!,
                 ["inputPorts"] = PortIndices(building["inputPorts"]), ["outputPorts"] = PortIndices(building["outputPorts"]),
+                ["commissioning"] = Commissioning(actions, trigger, graph, script, position, size),
             } };
+
+            JObject Commissioning(JToken actionMap, JToken start, JToken owner, JToken brief, int[] origin, int[] dimensions)
+            {
+                var byId = ((JArray)actionMap["actionList"]!).ToDictionary(action => (int)action["_ID"]!);
+                var headers = (JArray)actionMap["headerList"]!;
+                var film = Follow(new[] { (int)start["_nextID"]! }).ToArray();
+                var dialogue = film.Single(action => Is(action, "StartDialogAction"));
+                var movie = film.Single(action => Is(action, "PlayFmvAction"));
+                var filmCallback = film.Single(action => Is(action, "CallServer"));
+                Require(Array.IndexOf(film, dialogue) < Array.IndexOf(film, movie) &&
+                    Array.IndexOf(film, movie) < Array.IndexOf(film, filmCallback) &&
+                    (bool?)Constant(dialogue, "_shouldWaitForFinish") == true &&
+                    (bool?)Constant(movie, "_shouldWaitForFinish") == true &&
+                    (string?)Constant(movie, "_moviePath") == "cs_video_e1m3_1", "commissioning dialogue and film order");
+                var dialogName = (string)Constant(dialogue, "_dialogId")!;
+                var dialogRegistry = Path.Combine(json, "GameplayConfig", "DialogIdTable.json");
+                var dialogId = (int)DialogIds(dialogRegistry)["dialogs"]![dialogName]!;
+                var sources = File.ReadLines(Path.Combine(storyDir, EndfieldStoryGraphs.IndexFile)).Where(line => !string.IsNullOrWhiteSpace(line))
+                    .Select(JObject.Parse);
+                var dialogGraph = ReadDialogueGraph(storyDir, sources.Single(source => (string?)source["asset_name"] == dialogName));
+                var dialogueNodes = (JArray)dialogGraph["nodes"]!;
+                var finish = dialogueNodes.Single(node => (string?)node["$type"] == "Beyond.Gameplay.DialogTreeFinishNode");
+                Require(((int?)finish["dialogFinishType"] ?? 0) == 0 &&
+                    !dialogueNodes.Any(node => (string?)node["$type"] == "Beyond.Gameplay.DialogTreeOptionNode" || node["finishNum"] != null),
+                    "commissioning dialogue finish");
+
+                var afterTeleport = headers.Single(header => Is(header, "LevelEvent_OnTeleportFinish"));
+                var arrival = Follow(new[] { (int)afterTeleport["_nextID"]! }).ToArray();
+                var arrivalCallback = arrival.Single(action => Is(action, "CallServer"));
+                var movement = arrival.Single(action => Is(action, "MainCharMoveTo"));
+                var movementPoint = (string)movement["_endPos"]!["path"]!;
+                var walkEnd = ((JArray)Property(brief["properties"], movementPoint)["valueArray"]!).Select(FloatingBits).ToArray();
+                Require((int?)movement["_endPos"]?["paramSource"] == 200 && walkEnd.Length == 3 && walkEnd.All(float.IsFinite), "commissioning walk destination");
+                var stage = headers.Single(header => Is(header, "ScriptEvent_OnScriptStageChanged"));
+                var airWall = byId[(int)stage["_nextID"]!];
+                Require(Is(airWall, "AirWallEnable") && (bool?)Constant(airWall, "_enable") == false, "commissioning stage opens the air wall");
+                var actionId = (string)Constant(afterTeleport, "actionId")!;
+                Require(!string.IsNullOrWhiteSpace(actionId), "commissioning teleport action");
+
+                const string relayGuide = "guide_group_ppole_place";
+                const string hubGuide = "guide_group_hub_power_hint_1";
+                var tutorial = Data(Path.Combine(json, "LevelScriptData", levelId, "2100060006.json"));
+                var tutorialTasks = Pairs(tutorial["taskMap"], "factory tutorial").SelectMany(task =>
+                    Pairs(task.Value["conditionDict"], "factory tutorial conditions"));
+                var guides = tutorialTasks.Select(condition => (string?)Constant(condition.Value["condition"]!, "_guideGroupId"))
+                    .Where(guide => guide != null).ToHashSet(StringComparer.Ordinal);
+                var highlight = ((JArray)tutorial["actionMap"]!["dataMap"]!["actionList"]!).Any(action =>
+                    Is(action, "FacHighlightBuilding") && (string?)Constant(action, "_instKey") == instanceKey);
+                Require(guides.Contains(relayGuide) && guides.Contains(hubGuide) && highlight, "guide poses belong to the commissioned PAC tutorial");
+                var gameplay = Path.Combine(json, "GameplayConfig");
+                var validation = Directory.EnumerateFiles(gameplay, "*TeleportValidationDataTable.json").SelectMany(file =>
+                    Pairs(Data(file)["teleportValidationDatas"], file)).ToLookup(pair => pair.Key, StringComparer.Ordinal);
+                var volume = Pair(owner["triggerVolumes"], 80002);
+                var box = ((JArray)volume["shapeList"]!).Single();
+                var areaCenter = Vector(box["position"], "commissioning area center");
+                var areaSize = Vector(box["size"], "commissioning area size");
+                Require((int?)box["shapeType"] == 1 && areaSize.All(value => float.IsFinite(value) && value > 0) &&
+                    Vector(box["rotation"], "commissioning area rotation").All(value => value == 0), "commissioning volume");
+
+                var hubPose = GuidePose(hubGuide, new[] { "08eec02d", "1f16dcda", "411e3205" });
+                var relayPose = GuidePose(relayGuide, new[] { "aba51aa1", "e06950d7", "e68a30f3" });
+                // The story callback has no exact authored landing row. Use a pose from the same PAC tutorial.
+                var landing = Fits(hubPose.Position) ? hubPose : relayPose;
+                Require(Fits(landing.Position), "commissioning landing outside the placed PAC");
+                return new JObject
+                {
+                    ["dialogId"] = dialogId, ["finishId"] = (int?)finish["finishId"] ?? 0,
+                    ["filmEvent"] = Event(filmCallback), ["arrivalEvent"] = Event(arrivalCallback),
+                    ["actionId"] = actionId, ["completeStage"] = (int)Constant(stage, "_newStageFilter")!,
+                    ["areaCenter"] = new JArray(areaCenter), ["areaSize"] = new JArray(areaSize),
+                    ["landing"] = new JArray(landing.Position), ["rotation"] = new JArray(landing.Rotation),
+                };
+
+                IEnumerable<JToken> Follow(IEnumerable<int> starts)
+                {
+                    var pending = new Queue<int>(starts);
+                    var seen = new HashSet<int>();
+                    while (pending.TryDequeue(out var id))
+                    {
+                        if (id < 0 || !seen.Add(id)) continue;
+                        var action = byId[id];
+                        yield return action;
+                        if ((int?)action["_nextID"] is int next && next >= 0) pending.Enqueue(next);
+                        if (action["_idList"] is JArray children)
+                            foreach (var child in children.Values<int>()) pending.Enqueue(child);
+                    }
+                }
+                (float[] Position, float[] Rotation) GuidePose(string guide, string[] suffixes)
+                {
+                    var rows = suffixes.Select(suffix => "TpForGd_" + guide + "_" + suffix).Select(id => validation[id].Single().Value).ToArray();
+                    var pose = Vector(rows[0]["position"], "guide landing");
+                    var rotation = Vector(rows[0]["rotationEuler"], "guide facing");
+                    Require(rows.All(row => (string?)row["sceneId"] == levelId && (int?)row["teleportReason"] == 1003 &&
+                        Vector(row["position"], "guide landing").SequenceEqual(pose) &&
+                        Vector(row["rotationEuler"], "guide facing").SequenceEqual(rotation)), "guide device variants have a shared pose");
+                    return (pose, rotation);
+                }
+                bool Fits(float[] pose) => pose.Select((value, axis) => Math.Abs(value - areaCenter[axis]) <= areaSize[axis] * .5f).All(inside => inside) &&
+                    !(pose[0] >= origin[0] && pose[0] < origin[0] + dimensions[0] &&
+                      pose[2] >= origin[2] && pose[2] < origin[2] + dimensions[2] &&
+                      pose[1] + 1.8f > origin[1] && pose[1] < origin[1] + dimensions[1]);
+                static bool Is(JToken action, string type) => (string?)action["$type"] == "Beyond_Gameplay_Actions_" + type;
+                static JToken? Constant(JToken action, string key) => action[key]?["constValue"];
+                static string Event(JToken action)
+                {
+                    var name = (string)Constant(action, "_eventName")!;
+                    Require(name.StartsWith('#') && (bool?)action["_waitForCallback"] == true &&
+                        (bool?)action["_withEventArgs"] == false, "commissioning server callback");
+                    return name;
+                }
+            }
 
             static void Require(bool valid, string source)
             {
