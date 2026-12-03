@@ -34,6 +34,7 @@ namespace AnimeStudio.CLI
             ["InteractiveTemplates.json"] = "Interactive/InteractiveData/*.json: each template's (and variant's) saved properties",
             ["InteractiveRewards.json"] = "LevelData/**/*.json: each placed interactive's reward_id property (chests, collectibles)",
             ["MissionDefinitions.json"] = "MissionRuntimeAsset/*.json and *_meta.json: each mission's accept mode, rewards and quest graph",
+            ["DialogIds.json"] = "GameplayConfig/DialogIdTable.json: dialog and dialog option ids and their numbers",
         };
 
         internal const string Help = """
@@ -49,7 +50,8 @@ namespace AnimeStudio.CLI
                                             template's and variant's saved properties: name, id, type, default),
                                             InteractiveRewards (each placed interactive's reward_id, from LevelData),
                                             MissionDefinitions (each mission's accept mode and level, rewards, main
-                                            path and quests with predecessors and objectives), and any table whose root is one bean (ActivityConst, GlobalConst, ...)
+                                            path and quests with predecessors and objectives), DialogIds (dialog and
+                                            dialog option numbers, from DialogIdTable), and any table whose root is one bean (ActivityConst, GlobalConst, ...)
             Every table and config already in the server's folders is rewritten from this release, and so is every
             one the server's code declares (a "<Name>.json" in gamesv/src/Assets.zig or gamesv/src/Assets/**/*.zig:
             under Assets/Tables a table, elsewhere a config), so adding a table to the server is adding its Zig file.
@@ -330,6 +332,8 @@ namespace AnimeStudio.CLI
                     return InteractiveRewards(Path.Combine(jsonDir, "LevelData"));
                 case "MissionDefinitions":
                     return MissionDefinitions(Path.Combine(jsonDir, "MissionRuntimeAsset"));
+                case "DialogIds":
+                    return DialogIds(Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json"));
                 case "TeleportValidationDataTable":
                 {
                     var merged = new JObject();
@@ -434,7 +438,8 @@ namespace AnimeStudio.CLI
         /// mission id: <c>{"missions": {"a1m1": {"missionType", "acceptMode", "acceptLevelId", "levelId", "rewardId",
         /// "mainPathQuests", "quests": [{"id", "prev", "objectiveConditionNum", "rewardId", "objectives": [{"id",
         /// "target", "server", "subIds"}]}]}}}</c>. <c>acceptMode</c> is the meta's <c>MissionAcceptMode</c> number and
-        /// <c>acceptLevelId</c> the level its accept trigger lives in. An objective's <c>id</c> is its condition's
+        /// <c>acceptLevelId</c> the level its accept trigger lives in, <c>acceptDialogId</c>
+        /// and <c>acceptFinishId</c> the NPC dialog that accepts it and its finish (-1 any). An objective's <c>id</c> is its condition's
         /// <c>uniqueId</c>, <c>target</c> its constant <c>_progressToCompare</c> (1 when it has none), <c>server</c> whether
         /// the condition is a server placeholder the client data doesn't define, <c>subIds</c> the nested conditions' ids.
         /// </summary>
@@ -479,12 +484,35 @@ namespace AnimeStudio.CLI
                     new JProperty("missionType", (int?)mission["missionType"] ?? 0),
                     new JProperty("acceptMode", (int?)accept?["mode"] ?? 0),
                     new JProperty("acceptLevelId", acceptLevel),
+                    new JProperty("acceptDialogId", (string?)accept?["modeInfo"]?["dialogId"] ?? ""),
+                    new JProperty("acceptFinishId", (int?)accept?["modeInfo"]?["finishId"] ?? -1),
                     new JProperty("levelId", (string?)mission["levelId"] ?? ""),
                     new JProperty("rewardId", (string?)mission["rewardId"] ?? ""),
                     new JProperty("mainPathQuests", mission["mainPathQuests"] ?? new JArray()),
                     new JProperty("quests", quests)));
             }
             return new JObject(new JProperty("missions", new JObject(missions.Select(m => new JProperty(m.Key, m.Value)))));
+        }
+
+        /// <summary>
+        /// The dialog and dialog option numbers the client sends, from DialogIdTable:
+        /// <c>{"dialogs": {"dlg_a1m10_1": 3589}, "options": {"option_dlg_a1m10_1_1_001": 6790}}</c>. A number names one id.
+        /// </summary>
+        internal static JObject DialogIds(string path)
+        {
+            var table = Data(path) as JObject ?? throw new InvalidDataException($"{path} is not a dialog id table.");
+            JObject Numbers(string field)
+            {
+                var ids = new SortedDictionary<string, int>(StringComparer.Ordinal);
+                var numbers = new HashSet<int>();
+                foreach (var (id, number) in Pairs(table[field], path))
+                {
+                    if (!ids.TryAdd(id, (int)number) || !numbers.Add((int)number))
+                        throw new InvalidDataException($"{path}: {field} repeats {id} or its number {number}.");
+                }
+                return new JObject(ids.Select(i => new JProperty(i.Key, i.Value)));
+            }
+            return new JObject(new JProperty("dialogs", Numbers("dialogStrToNum")), new JProperty("options", Numbers("dialogOptionStrToNum")));
         }
 
         /// <summary>The conditions nested in a combined condition, depth first.</summary>
@@ -520,7 +548,7 @@ namespace AnimeStudio.CLI
                         yield return ((string)pair[0]!, pair[1]!);
                     break;
                 default:
-                    throw new InvalidDataException($"{file}: teleportValidationDatas is neither an object nor a key/value list.");
+                    throw new InvalidDataException($"{file}: a map is neither an object nor a key/value list.");
             }
         }
 

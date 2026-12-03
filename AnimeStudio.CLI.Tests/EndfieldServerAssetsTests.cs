@@ -82,6 +82,9 @@ internal static class EndfieldServerAssetsTests
             var second = (JObject)quests[1]!["objectives"]![0]!;
             Expect((string)quests[1]!["prev"]![0]! == "x1m1_q#1" && (long)second["target"]! == 1 && !(bool)second["server"]! && (string)second["subIds"]![0]! == "cc",
                 "a combined objective lists its nested conditions and defaults to target 1");
+            Expect((string)mission["acceptDialogId"]! == "dlg_x1m1_1" && (int)mission["acceptFinishId"]! == 2, "an NPC mission keeps its accept dialog");
+            var dialogs = EndfieldServerAssets.DialogIds(Path.Combine(platform, "files", "JsonData", "Data", "Json", "GameplayConfig", "DialogIdTable.json"));
+            Expect((int)dialogs["dialogs"]!["dlg_x1m1_1"]! == 8 && (int)dialogs["options"]!["option_dlg_x1m1_1_1_001"]! == 3, "dialog and option numbers are kept");
             var constant = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "FixtureConst.json")));
             Expect((int)constant["totalBagSlotNum"]! == 35 && (string)constant["title"]! == "Alpha", "a root-bean table is written as a config object");
 
@@ -158,7 +161,11 @@ internal static class EndfieldServerAssetsTests
                   "subConditions": [{"$type": "Beyond.Gameplay.ReachDestination, Gameplay.Beyond", "uniqueId": "cc"}]}}]}}}
             """);
         Write(Path.Combine(json, "MissionRuntimeAsset", "x1m1_meta.json"), """
-            {"missionId": "x1m1", "acceptMode": {"mode": 3, "modeInfo": {"levelId": "map02"}, "levelId": "map01", "missionType": 7}}
+            {"missionId": "x1m1", "acceptMode": {"mode": 3, "modeInfo": {"levelId": "map02", "dialogId": "dlg_x1m1_1", "finishId": 2}, "levelId": "map01", "missionType": 7}}
+            """);
+        Write(Path.Combine(json, "GameplayConfig", "DialogIdTable.json"), """
+            {"$root": "Beyond_Gameplay_DialogIdTable", "data": {"dialogBriefInfo": [], "dialogStrToNum": [["dlg_x1m1_1", 8]],
+             "dialogOptionStrToNum": [["option_dlg_x1m1_1_1_001", 3]], "dialogNumToStr": [], "dialogOptionNumToStr": []}}
             """);
         Write(Path.Combine(json, "LevelConfig", "b.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map02\", \"m_idNum\": 2}}");
         Write(Path.Combine(json, "LevelConfig", "a.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map01\", \"m_idNum\": 1}}");
