@@ -71,6 +71,17 @@ internal static class EndfieldServerAssetsTests
                 """);
             Expect(Throws(() => EndfieldServerAssets.InteractiveRewards(levelData)), "an instance naming two rewards fails");
             File.Delete(Path.Combine(levelData, "map01", "map01_lv_data_sub_02.json"));
+            var missions = (JObject)EndfieldServerAssets.MissionDefinitions(Path.Combine(platform, "files", "JsonData", "Data", "Json", "MissionRuntimeAsset"))["missions"]!;
+            var mission = (JObject)missions["x1m1"]!;
+            Expect(missions.Count == 1 && (int)mission["acceptMode"]! == 3 && (string)mission["acceptLevelId"]! == "map02" && (string)mission["rewardId"]! == "reward_mission_x1m1",
+                "a mission takes its accept mode and accept level from its meta file");
+            var quests = (JArray)mission["quests"]!;
+            var first = (JObject)quests[0]!["objectives"]![0]!;
+            Expect((string)quests[0]!["id"]! == "x1m1_q#1" && (string)first["id"]! == "aa" && (long)first["target"]! == 3 && (bool)first["server"]!,
+                "a server placeholder objective keeps its id and target");
+            var second = (JObject)quests[1]!["objectives"]![0]!;
+            Expect((string)quests[1]!["prev"]![0]! == "x1m1_q#1" && (long)second["target"]! == 1 && !(bool)second["server"]! && (string)second["subIds"]![0]! == "cc",
+                "a combined objective lists its nested conditions and defaults to target 1");
             var constant = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "FixtureConst.json")));
             Expect((int)constant["totalBagSlotNum"]! == 35 && (string)constant["title"]! == "Alpha", "a root-bean table is written as a config object");
 
@@ -136,6 +147,18 @@ internal static class EndfieldServerAssetsTests
         Write(Path.Combine(json, "LevelData", "map01", "map01_lv_data_sub_01.json"), """
             {"$root": "Beyond_Gameplay_LevelData", "data": {"interactives": [
               {"levelLogicId": 100010036, "entityDataIdKey": "int_chest", "properties": [{"key": "reward_id", "value": {"type": 7, "valueArray": [{"valueBit64": 0, "valueString": "reward_chest_36"}]}}]}]}}
+            """);
+        Write(Path.Combine(json, "MissionRuntimeAsset", "x1m1.json"), """
+            {"missionId": "x1m1", "missionType": 7, "levelId": "map01", "rewardId": "reward_mission_x1m1", "mainPathQuests": ["x1m1_q#1", "x1m1_q#2"],
+             "questDic": {
+              "x1m1_q#1": {"questId": "x1m1_q#1", "prevQuestIdList": [], "objectiveConditionNum": 1, "rewardId": "",
+                "objectiveList": [{"condition": {"$type": "Beyond.Gameplay.GameConditionServerPlaceHolder, Gameplay.Beyond", "uniqueId": "aa", "_progressToCompare": {"constValue": 3}}}]},
+              "x1m1_q#2": {"questId": "x1m1_q#2", "prevQuestIdList": ["x1m1_q#1"], "objectiveConditionNum": 1, "rewardId": "reward_q2",
+                "objectiveList": [{"condition": {"$type": "Beyond.Gameplay.CombineCondition, Gameplay.Beyond", "uniqueId": "bb",
+                  "subConditions": [{"$type": "Beyond.Gameplay.ReachDestination, Gameplay.Beyond", "uniqueId": "cc"}]}}]}}}
+            """);
+        Write(Path.Combine(json, "MissionRuntimeAsset", "x1m1_meta.json"), """
+            {"missionId": "x1m1", "acceptMode": {"mode": 3, "modeInfo": {"levelId": "map02"}, "levelId": "map01", "missionType": 7}}
             """);
         Write(Path.Combine(json, "LevelConfig", "b.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map02\", \"m_idNum\": 2}}");
         Write(Path.Combine(json, "LevelConfig", "a.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map01\", \"m_idNum\": 1}}");

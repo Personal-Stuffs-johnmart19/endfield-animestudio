@@ -33,6 +33,7 @@ namespace AnimeStudio.CLI
             ["WorldEntityRegistry.json"] = "GameplayConfig/WorldEntityRegistry.json",
             ["InteractiveTemplates.json"] = "Interactive/InteractiveData/*.json: each template's (and variant's) saved properties",
             ["InteractiveRewards.json"] = "LevelData/**/*.json: each placed interactive's reward_id property (chests, collectibles)",
+            ["MissionDefinitions.json"] = "MissionRuntimeAsset/*.json and *_meta.json: each mission's accept mode, rewards and quest graph",
         };
 
         internal const string Help = """
@@ -47,7 +48,8 @@ namespace AnimeStudio.CLI
                                             merged), WorldEntityRegistry, InteractiveTemplates (each interactive
                                             template's and variant's saved properties: name, id, type, default),
                                             InteractiveRewards (each placed interactive's reward_id, from LevelData),
-                                            and any table whose root is one bean (ActivityConst, GlobalConst, ...)
+                                            MissionDefinitions (each mission's accept mode and level, rewards, main
+                                            path and quests with predecessors and objectives), and any table whose root is one bean (ActivityConst, GlobalConst, ...)
             Every table and config already in the server's folders is rewritten from this release, and so is every
             one the server's code declares (a "<Name>.json" in gamesv/src/Assets.zig or gamesv/src/Assets/**/*.zig:
             under Assets/Tables a table, elsewhere a config), so adding a table to the server is adding its Zig file.
@@ -326,6 +328,8 @@ namespace AnimeStudio.CLI
                     return InteractiveTemplates(Path.Combine(jsonDir, "Interactive", "InteractiveData"));
                 case "InteractiveRewards":
                     return InteractiveRewards(Path.Combine(jsonDir, "LevelData"));
+                case "MissionDefinitions":
+                    return MissionDefinitions(Path.Combine(jsonDir, "MissionRuntimeAsset"));
                 case "TeleportValidationDataTable":
                 {
                     var merged = new JObject();
@@ -421,6 +425,78 @@ namespace AnimeStudio.CLI
                 }
             }
             return new JObject(new JProperty("rewardIds", new JObject(rewards.Select(r => new JProperty(r.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), r.Value)))));
+        }
+
+        private const string ServerPlaceholder = "Beyond.Gameplay.GameConditionServerPlaceHolder, Gameplay.Beyond";
+
+        /// <summary>
+        /// Every mission of <c>MissionRuntimeAsset</c> (a <c>&lt;id&gt;.json</c> with its <c>&lt;id&gt;_meta.json</c>), keyed by
+        /// mission id: <c>{"missions": {"a1m1": {"missionType", "acceptMode", "acceptLevelId", "levelId", "rewardId",
+        /// "mainPathQuests", "quests": [{"id", "prev", "objectiveConditionNum", "rewardId", "objectives": [{"id",
+        /// "target", "server", "subIds"}]}]}}}</c>. <c>acceptMode</c> is the meta's <c>MissionAcceptMode</c> number and
+        /// <c>acceptLevelId</c> the level its accept trigger lives in. An objective's <c>id</c> is its condition's
+        /// <c>uniqueId</c>, <c>target</c> its constant <c>_progressToCompare</c> (1 when it has none), <c>server</c> whether
+        /// the condition is a server placeholder the client data doesn't define, <c>subIds</c> the nested conditions' ids.
+        /// </summary>
+        internal static JObject MissionDefinitions(string missionDir)
+        {
+            var missions = new SortedDictionary<string, JToken>(StringComparer.Ordinal);
+            foreach (var file in Directory.EnumerateFiles(missionDir, "*.json").Where(f => !f.EndsWith("_meta.json", StringComparison.Ordinal)).OrderBy(f => f, StringComparer.Ordinal))
+            {
+                var mission = Data(file) as JObject ?? throw new InvalidDataException($"{file} is not a mission.");
+                var id = (string?)mission["missionId"] ?? throw new InvalidDataException($"{file} has no missionId.");
+                var metaFile = Path.Combine(missionDir, id + "_meta.json");
+                var meta = File.Exists(metaFile) ? Data(metaFile) as JObject : null;
+                var accept = meta?["acceptMode"] as JObject;
+                var acceptLevel = (string?)accept?["modeInfo"]?["levelId"] ?? (string?)accept?["levelId"] ?? (string?)mission["levelId"] ?? "";
+
+                var quests = new JArray();
+                foreach (var (questId, quest) in Pairs(mission["questDic"], file))
+                {
+                    var objectives = new JArray();
+                    foreach (var objective in (JArray?)quest["objectiveList"] ?? new JArray())
+                    {
+                        var condition = objective["condition"] as JObject ?? throw new InvalidDataException($"{file}: {questId} has an objective without a condition.");
+                        var target = condition["_progressToCompare"]?["constValue"];
+                        var subIds = new JArray();
+                        foreach (var sub in NestedConditions(condition))
+                            subIds.Add((string)sub["uniqueId"]!);
+                        objectives.Add(new JObject(
+                            new JProperty("id", (string?)condition["uniqueId"] ?? throw new InvalidDataException($"{file}: {questId} has a condition without uniqueId.")),
+                            new JProperty("target", target is { Type: JTokenType.Integer } ? (long)target : 1L),
+                            new JProperty("server", (string?)condition["$type"] == ServerPlaceholder),
+                            new JProperty("subIds", subIds)));
+                    }
+                    quests.Add(new JObject(
+                        new JProperty("id", questId),
+                        new JProperty("prev", quest["prevQuestIdList"] ?? new JArray()),
+                        new JProperty("objectiveConditionNum", (int?)quest["objectiveConditionNum"] ?? 0),
+                        new JProperty("rewardId", (string?)quest["rewardId"] ?? ""),
+                        new JProperty("objectives", objectives)));
+                }
+
+                missions.Add(id, new JObject(
+                    new JProperty("missionType", (int?)mission["missionType"] ?? 0),
+                    new JProperty("acceptMode", (int?)accept?["mode"] ?? 0),
+                    new JProperty("acceptLevelId", acceptLevel),
+                    new JProperty("levelId", (string?)mission["levelId"] ?? ""),
+                    new JProperty("rewardId", (string?)mission["rewardId"] ?? ""),
+                    new JProperty("mainPathQuests", mission["mainPathQuests"] ?? new JArray()),
+                    new JProperty("quests", quests)));
+            }
+            return new JObject(new JProperty("missions", new JObject(missions.Select(m => new JProperty(m.Key, m.Value)))));
+        }
+
+        /// <summary>The conditions nested in a combined condition, depth first.</summary>
+        private static IEnumerable<JObject> NestedConditions(JObject condition)
+        {
+            foreach (var sub in (condition["subConditions"] as JArray ?? new JArray()).OfType<JObject>())
+            {
+                if (sub["uniqueId"] != null)
+                    yield return sub;
+                foreach (var nested in NestedConditions(sub))
+                    yield return nested;
+            }
         }
 
         /// <summary>A MemoryPack JSON file's value: the <c>data</c> of a <c>{"$root": type, "data": …}</c> wrapper, or the file itself.</summary>
