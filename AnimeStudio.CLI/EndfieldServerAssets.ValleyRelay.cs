@@ -123,7 +123,8 @@ namespace AnimeStudio.CLI
                 (string?)Value(acceptHint, "_groupId") == "guide_group_hub_link_hint_2" &&
                 (string?)Value(clearRelay, "_buildingId") == relay && (bool?)Value(clearRelay, "_active") == false &&
                 IsAction(clearPac, "FacHighlightBuilding") && (bool?)Value(clearPac, "_active") == false, "wire guide events");
-            var maxLength = ReadRelayWireLimit(json, tables, "sp_hub_1", relay);
+            var relayLimits = ReadRelayWireLimits(json, tables, "sp_hub_1", relay);
+            var resonance = ReadResonanceLinkPoint(json, levelId, sceneId, wireQuest);
 
             var building = Read(Path.Combine(tables, "FactoryBuildingTable.json"))[relay]!;
             var buildingItem = Read(Path.Combine(tables, "FactoryBuildingItemReverseTable.json"))[relay]!;
@@ -132,6 +133,9 @@ namespace AnimeStudio.CLI
             var size = new[] { "width", "height", "depth" }.Select(key => (int)range[key]!).ToArray();
             Require((string?)building["id"] == relay && (string?)buildingItem["buildingId"] == relay &&
                 (int?)building["type"] == 2 && (bool?)building["needPower"] == true && RangeOriginIsZero(range) &&
+                (int?)building["limitType"] == 0 &&
+                ((JArray)building["placeDomains"]!).Values<string>().Contains("domain_1") &&
+                ((JArray)building["placeLevels"]!).Count == 0 &&
                 size.All(n => n is > 0 and <= 32), "relay definition");
             var (center, radius) = ValidateRelayGuides(guides, quickbarGroup, placeGroup, relay, itemId);
             var area = areas[sceneId.ToString(CultureInfo.InvariantCulture)]![relayArea]!;
@@ -164,7 +168,7 @@ namespace AnimeStudio.CLI
                     ["center"] = new JArray(center), ["radius"] = radius,
                     ["wire"] = new JObject
                     {
-                        ["target"] = 1, ["maxLength"] = maxLength,
+                        ["target"] = 1, ["maxLength"] = relayLimits.Source, ["relayMaxLength"] = relayLimits.Relay,
                         ["modeTaskId"] = modeTaskId, ["modeCondition"] = (string)wireMode["uniqueId"]!,
                         ["idleTaskId"] = idleTaskId, ["idleCondition"] = (string)idleTask["uniqueId"]!,
                         ["highlightEvent"] = (string)Value(highlightHeader, "_eventKey")!,
@@ -172,6 +176,7 @@ namespace AnimeStudio.CLI
                         ["connectedStage"] = (int)Value(connected, "_newStageFilter")!,
                         ["connectedEvent"] = Callback(connectedCallback),
                         ["resonanceQuest"] = resonanceQuest, ["resonanceCondition"] = resonanceCondition,
+                        ["resonance"] = resonance,
                     },
                 },
             } };
@@ -222,12 +227,10 @@ namespace AnimeStudio.CLI
             }
         }
 
-        private static float ReadRelayWireLimit(string json, string tables, string source, string target)
+        private static (float Source, float Relay) ReadRelayWireLimits(string json, string tables, string source, string target)
         {
             var wrappers = Read(Path.Combine(tables, "InteractiveFacWrapperTable.json"));
-            var sourceLength = Endpoint(source);
-            _ = Endpoint(target);
-            return sourceLength;
+            return (Endpoint(source), Endpoint(target));
 
             float Endpoint(string building)
             {
@@ -251,6 +254,54 @@ namespace AnimeStudio.CLI
                     return (long)values[0]["valueBit64"]!;
                 }
             }
+        }
+
+        private static JObject ReadResonanceLinkPoint(string json, string level, int scene, string prerequisite)
+        {
+            const ulong actor = 2100060084;
+            const string template = "int_power_pole_link_point";
+            var layer = Data(Path.Combine(json, "LevelData", level, level + "_lv_data_sub_e1m2.json"));
+            var entry = ((JArray)layer["interactives"]!).Single(row => (ulong?)row["levelLogicId"] == actor);
+            var gate = entry["progressLockCondition"]!;
+            var init = ((JArray)entry["properties"]!).Single(p => (string?)p["key"] == "state")["value"]!;
+            var wrapper = Data(Path.Combine(json, "Interactive", "InteractiveData", "data_" + template + ".json"));
+            var prop = ((JArray)wrapper["propertyKeyToIdMap"]!).Single(p => (string?)p[0] == "state");
+            if ((int?)layer["levelIdNum"] != scene || (string?)layer["sceneId"] != level ||
+                (string?)entry["entityDataIdKey"] != template || (bool?)entry["isClientOnly"] != false ||
+                (bool?)entry["isLocked"] != false || (int?)entry["createState"] != 0 ||
+                (ulong?)entry["belongLevelScriptId"] != 0 || (string?)gate["questId"] != prerequisite ||
+                (int?)gate["compareOperator"] != 0 || (int?)gate["compareTarget"] != 3 ||
+                (int?)init["type"] != 3 || (long?)((JArray)init["valueArray"]!).Single()["valueBit64"] != 0 ||
+                (string?)wrapper["id"] != template || (int?)prop[1] <= 0)
+                throw new InvalidDataException("The decoded Resonance Tower changed its actor, gate or state.");
+
+            var observer = ((JArray)entry["componentProperties"]!).Single(c => (int?)c[0] == 0)[1]!;
+            var shape = Property("shape", 3, 1).Single();
+            var offset = Property("center", 11, 3).Select(BitsToFloat).ToArray();
+            var size = Property("size", 11, 3).Select(BitsToFloat).ToArray();
+            var position = new[] { "x", "y", "z" }.Select(axis => (float)entry["position"]![axis]!).ToArray();
+            var rotation = entry["rotation"]!;
+            var yaw = (float)rotation["y"]!;
+            if (shape != 1 || (float?)rotation["x"] != 0 || (float?)rotation["z"] != 0 ||
+                !float.IsFinite(yaw) || !position.All(float.IsFinite) || !offset.All(float.IsFinite) ||
+                size.Any(value => !float.IsFinite(value) || value <= 0))
+                throw new InvalidDataException("The Resonance Tower trigger is no longer a valid yaw-rotated box.");
+            return new JObject
+            {
+                ["actorId"] = actor, ["templateId"] = template, ["questTarget"] = 1, ["stateProperty"] = (int)prop[1]!,
+                ["position"] = new JArray(position), ["yaw"] = yaw,
+                ["observerOffset"] = new JArray(offset), ["observerSize"] = new JArray(size),
+            };
+
+            long[] Property(string key, int type, int count)
+            {
+                var value = observer.Single(p => (string?)p["key"] == key)["value"]!;
+                var values = (JArray)value["valueArray"]!;
+                if ((int?)value["type"] != type || values.Count != count)
+                    throw new InvalidDataException($"The Resonance Tower changed its {key} trigger property.");
+                return values.Select(v => (long)v["valueBit64"]!).ToArray();
+            }
+            static float BitsToFloat(long bits) => BitConverter.Int32BitsToSingle(checked((int)bits));
         }
 
         private static (float[] Center, float Radius) ValidateRelayGuides(string folder, string quickbar, string place, string relay, string item)
