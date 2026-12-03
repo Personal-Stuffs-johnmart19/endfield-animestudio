@@ -19,6 +19,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyMapGuideRoute(root);
             TestDoodadHarvest(root);
             TestQuestArrivals(root);
+            TestRefiningDialogue(root);
             Write(Path.Combine(server, "assets", "tables", "FixtureTable.json"), "[]");
             Write(Path.Combine(server, "assets", "configs", "HandMade.json"), "{\"keep\":true}");
             // The server's code declares StageTable (a root struct with one field it lacks) and FixtureConst (a config).
@@ -544,6 +545,33 @@ internal static class EndfieldServerAssetsTests
         bounds["m_areas"]!["21"]!["e1m3_001"]!["shape"]!["eulerAngles"]!["y"] = 35;
         Write(table, bounds.ToString());
         Expect(Throws(() => EndfieldServerAssets.QuestArrivals(json)), "a rotated arrival box requires a different binding");
+    }
+
+    private static void TestRefiningDialogue(string root)
+    {
+        var absent = EndfieldServerAssets.RefiningTutorial(Path.Combine(root, "no-refining-mission"), root);
+        Expect(absent["tutorial"]?.Type == JTokenType.Null, "a source without e1m3 exports no Refining Unit tutorial");
+        var graph = JObject.Parse("""
+            {"nodes":[
+              {"$id":"0","$type":"Beyond.Gameplay.DialogTreeTrunkNode"},
+              {"$id":"1","$type":"Beyond.Gameplay.DialogTransitionNode"},
+              {"$id":"2","$type":"Beyond.Gameplay.DialogTreeFinishNode","finishId":1},
+              {"$id":"3","$type":"Beyond.Gameplay.DialogTreeExCameraNode"},
+              {"$type":"Beyond.Gameplay.DialogTreeIfNode"},
+              {"$id":"5","$type":"Beyond.Gameplay.DialogTreeFinishNode","finishId":2}
+            ],"connections":[
+              {"_sourceNode":{"$ref":"0"},"_targetNode":{"$ref":"1"}},
+              {"_sourceNode":{"$ref":"0"},"_targetNode":{"$ref":"3"}},
+              {"_sourceNode":{"$ref":"1"},"_targetNode":{"$ref":"2"}}
+            ]}
+            """);
+        Expect(EndfieldServerAssets.RefiningDialogueFinish(graph, "intro") == 1,
+            "decorations and detached finishes leave one playable Refining Unit dialogue finish");
+        ((JObject)graph["nodes"]![2]!).Remove("finishId");
+        Expect(EndfieldServerAssets.RefiningDialogueFinish(graph, "follow-up") == 0,
+            "an authored finish with no ID uses the native zero default");
+        ((JArray)graph["connections"]!).Add(JObject.Parse("""{"_sourceNode":{"$ref":"0"},"_targetNode":{"$ref":"5"}}"""));
+        Expect(Throws(() => EndfieldServerAssets.RefiningDialogueFinish(graph, "ambiguous")), "a second playable branch fails preflight");
     }
 
     private static void Write(string path, string text)
