@@ -32,6 +32,7 @@ namespace AnimeStudio.CLI
             ["TeleportValidationDataTable.json"] = "GameplayConfig/*TeleportValidationDataTable.json, merged",
             ["WorldEntityRegistry.json"] = "GameplayConfig/WorldEntityRegistry.json",
             ["InteractiveTemplates.json"] = "Interactive/InteractiveData/*.json: each template's (and variant's) saved properties",
+            ["InteractiveRewards.json"] = "LevelData/**/*.json: each placed interactive's reward_id property (chests, collectibles)",
         };
 
         internal const string Help = """
@@ -45,6 +46,7 @@ namespace AnimeStudio.CLI
                                             TeleportValidationDataTable (all *TeleportValidationDataTable files
                                             merged), WorldEntityRegistry, InteractiveTemplates (each interactive
                                             template's and variant's saved properties: name, id, type, default),
+                                            InteractiveRewards (each placed interactive's reward_id, from LevelData),
                                             and any table whose root is one bean (ActivityConst, GlobalConst, ...)
             Every table and config already in the server's folders is rewritten from this release, and so is every
             one the server's code declares (a "<Name>.json" in gamesv/src/Assets.zig or gamesv/src/Assets/**/*.zig:
@@ -322,6 +324,8 @@ namespace AnimeStudio.CLI
                     return Data(Path.Combine(jsonDir, "GameplayConfig", "WorldEntityRegistry.json"));
                 case "InteractiveTemplates":
                     return InteractiveTemplates(Path.Combine(jsonDir, "Interactive", "InteractiveData"));
+                case "InteractiveRewards":
+                    return InteractiveRewards(Path.Combine(jsonDir, "LevelData"));
                 case "TeleportValidationDataTable":
                 {
                     var merged = new JObject();
@@ -386,6 +390,37 @@ namespace AnimeStudio.CLI
             foreach (var (variantId, template) in variants)
                 templates.TryAdd(variantId, template.DeepClone());
             return new JObject(templates.Select(t => new JProperty(t.Key, t.Value)));
+        }
+
+        /// <summary>
+        /// The <c>reward_id</c> property of every interactive placed in the levels (treasure chests, collectibles),
+        /// keyed by the instance's <c>levelLogicId</c>: <c>{"rewardIds": {"2100010036": "reward_eco_…"}}</c>. An
+        /// instance placed twice must name the same reward.
+        /// </summary>
+        internal static JObject InteractiveRewards(string levelDataDir)
+        {
+            var rewards = new SortedDictionary<ulong, string>();
+            foreach (var file in Directory.EnumerateFiles(levelDataDir, "*.json", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal))
+            {
+                var level = Data(file) as JObject ?? throw new InvalidDataException($"{file} is not a level.");
+                foreach (var interactive in (JArray?)level["interactives"] ?? new JArray())
+                {
+                    foreach (var property in (JArray?)interactive["properties"] ?? new JArray())
+                    {
+                        if ((string?)property["key"] != "reward_id")
+                            continue;
+                        var values = (JArray?)property["value"]?["valueArray"];
+                        var reward = values is { Count: 1 } ? (string?)values[0]["valueString"] : null;
+                        var id = (ulong)interactive["levelLogicId"]!;
+                        if (string.IsNullOrEmpty(reward))
+                            throw new InvalidDataException($"{file}: interactive {id} has a reward_id that isn't one string.");
+                        if (rewards.TryGetValue(id, out var known) && known != reward)
+                            throw new InvalidDataException($"Interactive {id} names both {known} and {reward}.");
+                        rewards[id] = reward;
+                    }
+                }
+            }
+            return new JObject(new JProperty("rewardIds", new JObject(rewards.Select(r => new JProperty(r.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), r.Value)))));
         }
 
         /// <summary>A MemoryPack JSON file's value: the <c>data</c> of a <c>{"$root": type, "data": …}</c> wrapper, or the file itself.</summary>

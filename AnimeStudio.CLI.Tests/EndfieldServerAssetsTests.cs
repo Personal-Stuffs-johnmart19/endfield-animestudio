@@ -63,6 +63,14 @@ internal static class EndfieldServerAssetsTests
             var saved = (JObject)interactives["int_camp_small"]!["saveProperties"]![0]!;
             Expect((string)saved["key"]! == "state" && (int)saved["id"]! == 1 && (int)saved["type"]! == 3 && (long)saved["default"]! == 0, "a variant has its base's saved properties");
             Expect((long)interactives["int_chest"]!["saveProperties"]![0]!["default"]! == 1, "saved defaults keep their raw value");
+            var levelData = Path.Combine(platform, "files", "JsonData", "Data", "Json", "LevelData");
+            var rewards = (JObject)EndfieldServerAssets.InteractiveRewards(levelData)["rewardIds"]!;
+            Expect(rewards.Count == 1 && (string)rewards["100010036"]! == "reward_chest_36", "placed interactives' reward_id are keyed by levelLogicId");
+            Write(Path.Combine(levelData, "map01", "map01_lv_data_sub_02.json"), """
+                {"$root": "Beyond_Gameplay_LevelData", "data": {"interactives": [{"levelLogicId": 100010036, "properties": [{"key": "reward_id", "value": {"type": 7, "valueArray": [{"valueString": "other"}]}}]}]}}
+                """);
+            Expect(Throws(() => EndfieldServerAssets.InteractiveRewards(levelData)), "an instance naming two rewards fails");
+            File.Delete(Path.Combine(levelData, "map01", "map01_lv_data_sub_02.json"));
             var constant = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "FixtureConst.json")));
             Expect((int)constant["totalBagSlotNum"]! == 35 && (string)constant["title"]! == "Alpha", "a root-bean table is written as a config object");
 
@@ -119,6 +127,15 @@ internal static class EndfieldServerAssetsTests
         Write(Path.Combine(json, "Interactive", "InteractiveData", "data_int_chest.json"), """
             {"$root": "Beyond_Gameplay_InteractiveTemplateData", "data": {"id": "int_chest", "propertyKeyToIdMap": [["opened", 4]],
               "saveProperties": [{"key": "opened", "value": {"type": 1, "valueArray": [{"valueBit64": 1, "valueString": null}]}}], "templateVariant": []}}
+            """);
+        Write(Path.Combine(json, "LevelData", "map01", "map01_lv_data.json"), """
+            {"$root": "Beyond_Gameplay_LevelData", "data": {"interactives": [
+              {"levelLogicId": 100000031, "entityDataIdKey": "int_camp", "properties": [{"key": "position", "value": {"type": 11, "valueArray": []}}]},
+              {"levelLogicId": 100010036, "entityDataIdKey": "int_chest", "properties": [{"key": "reward_id", "value": {"type": 7, "valueArray": [{"valueBit64": 0, "valueString": "reward_chest_36"}]}}]}]}}
+            """);
+        Write(Path.Combine(json, "LevelData", "map01", "map01_lv_data_sub_01.json"), """
+            {"$root": "Beyond_Gameplay_LevelData", "data": {"interactives": [
+              {"levelLogicId": 100010036, "entityDataIdKey": "int_chest", "properties": [{"key": "reward_id", "value": {"type": 7, "valueArray": [{"valueBit64": 0, "valueString": "reward_chest_36"}]}}]}]}}
             """);
         Write(Path.Combine(json, "LevelConfig", "b.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map02\", \"m_idNum\": 2}}");
         Write(Path.Combine(json, "LevelConfig", "a.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map01\", \"m_idNum\": 1}}");
