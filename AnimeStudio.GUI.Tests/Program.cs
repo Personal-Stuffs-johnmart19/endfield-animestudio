@@ -415,7 +415,12 @@ internal static class Program
             Field<TextBox>(serverAssets, "_source").Text = platform;
             Field<TextBox>(serverAssets, "_server").Text = server;
             Field<TextBox>(serverAssets, "_tables").Text = "StageTable";
-            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, EquipmentTurnInRoutes";
+            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, EquipmentTurnInRoutes, QuestGuideRoutes";
+            var guideAssets = Path.Combine(_shots, "converted guide assets");
+            Directory.CreateDirectory(guideAssets);
+            var guideField = Field<TextBox>(serverAssets, "_guideAssets");
+            Expect(guideField.Visible && guideField.Enabled, "the server assets window provides a guide input folder");
+            guideField.Text = guideAssets;
             var start = Field<Button>(serverAssets, "_start");
             start.PerformClick();
             WaitFor(() => start.Enabled, 120_000);
@@ -440,6 +445,8 @@ internal static class Program
                 "the server assets window exports dialogue contracts to the selected folder");
             Expect(File.Exists(Path.Combine(server, "assets", "configs", "EquipmentTurnInRoutes.json")),
                 "the server assets window exports equipment hand-in routes to the selected folder");
+            Expect(File.Exists(Path.Combine(server, "assets", "configs", "QuestGuideRoutes.json")),
+                "the server assets window exports the supported quest guide routes to the selected folder");
             Capture(serverAssets, "export-server-assets-done");
             Close(serverAssets);
         }

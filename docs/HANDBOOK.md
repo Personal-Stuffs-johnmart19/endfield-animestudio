@@ -343,6 +343,8 @@ Use `--config DialogContracts` or add `DialogContracts` in the same window after
 
 Use `--config EquipmentTurnInRoutes` or add `EquipmentTurnInRoutes` in that window to export the equipment hand-ins. The recipe joins `EquipTable` and `SubmitItem` with verified story graphs, mission objectives, and the NPC's authored dialogue slot. It checks that each term asks for a single equipment instance and that the dialogue has separate payment and cancellation outcomes.
 
+`QuestGuideRoutes` joins the supported quest objective to its converted Unity guide definitions. Extract the guide bundles from the matching install with `vfs-extract --asset-path-regex '^assets/beyond/dynamicassets/gameplay/guide/guide_group_equip_enhance(_ct)?\.asset$'` and use **Export Unity assets** with **Convert** and **MonoBehaviour**. Pass the converted folder with `--guide-assets` or select it in the **Guide assets** field in **Export server tables and configs**. The exporter checks both the base and controller definitions against the Equipment Enhancement quest before replacing the server configs.
+
 What `endfield-server` and its research tools read, and where it comes from (checked 2026-12-02):
 
 | Server input (corpus path) | AnimeStudio output | State |

@@ -21,6 +21,8 @@ namespace AnimeStudio.GUI
         private readonly TextBox _server = new() { Dock = DockStyle.Fill };
         private readonly Button _chooseSource = new() { Text = "Browse…", AutoSize = true };
         private readonly Button _chooseServer = new() { Text = "Browse…", AutoSize = true };
+        private readonly TextBox _guideAssets = new() { Dock = DockStyle.Fill, PlaceholderText = "Optional. Defaults to the platform's guides folder.", AccessibleName = "Converted guide assets" };
+        private readonly Button _chooseGuideAssets = new() { Text = "Browse…", AutoSize = true };
         private readonly TextBox _tables = new() { Dock = DockStyle.Fill, PlaceholderText = "e.g. CharGrowthTable, ItemTable", AccessibleName = "Additional tables" };
         private readonly TextBox _configs = new() { Dock = DockStyle.Fill, PlaceholderText = "e.g. NpcProxyDefinitions, SnsDialogGraph", AccessibleName = "Additional configs" };
         private readonly CheckBox _declared = new() { Text = "Also write every table and config the server's code declares", AutoSize = true, Checked = true };
@@ -50,11 +52,11 @@ namespace AnimeStudio.GUI
                 _log.AppendText(line + Environment.NewLine);
             });
 
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 10, Padding = new Padding(10) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 11, Padding = new Padding(10) };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            for (var row = 0; row < 9; row++)
+            for (var row = 0; row < 10; row++)
                 layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.Controls.Add(RowLabel("Platform folder"), 0, 0);
@@ -72,21 +74,25 @@ namespace AnimeStudio.GUI
                 AutoSize = true, ForeColor = SystemColors.GrayText,
                 Text = "Every table in assets/tables and every config in assets/configs is rewritten from this release; other files are kept.",
             };
-            layout.Controls.Add(note, 1, 4);
+            layout.Controls.Add(RowLabel("Guide assets"), 0, 4);
+            layout.Controls.Add(_guideAssets, 1, 4);
+            layout.Controls.Add(_chooseGuideAssets, 2, 4);
+            layout.Controls.Add(note, 1, 5);
             layout.SetColumnSpan(note, 2);
-            layout.Controls.Add(_declared, 1, 5);
+            layout.Controls.Add(_declared, 1, 6);
             layout.SetColumnSpan(_declared, 2);
-            layout.Controls.Add(_check, 1, 6);
+            layout.Controls.Add(_check, 1, 7);
             layout.SetColumnSpan(_check, 2);
-            layout.Controls.Add(Flow(_start, _cancel, _openServer), 1, 7);
-            layout.Controls.Add(_status, 0, 8);
+            layout.Controls.Add(Flow(_start, _cancel, _openServer), 1, 8);
+            layout.Controls.Add(_status, 0, 9);
             layout.SetColumnSpan(_status, 3);
-            layout.Controls.Add(_log, 0, 9);
+            layout.Controls.Add(_log, 0, 10);
             layout.SetColumnSpan(_log, 3);
             Controls.Add(layout);
 
             _chooseSource.Click += (_, _) => Choose(_source, "Choose a resources platform folder");
             _chooseServer.Click += (_, _) => Choose(_server, "Choose the server repository");
+            _chooseGuideAssets.Click += (_, _) => Choose(_guideAssets, "Choose the folder containing converted guide assets");
             _source.TextChanged += (_, _) => _status.Text = MissingInput(_source.Text.Trim()) ?? "Ready to export.";
             _server.TextChanged += (_, _) => _openServer.Enabled = Directory.Exists(AssetsFolder());
             _start.Click += async (_, _) => await StartAsync();
@@ -147,6 +153,8 @@ namespace AnimeStudio.GUI
                 arguments.AddRange(new[] { "--table", table });
             foreach (var config in Names(_configs.Text))
                 arguments.AddRange(new[] { "--config", config });
+            if (_guideAssets.Text.Trim() is { Length: > 0 } guideAssets)
+                arguments.AddRange(new[] { "--guide-assets", guideAssets });
             if (!_declared.Checked)
                 arguments.Add("--no-declared");
             if (_check.Checked)
@@ -171,8 +179,8 @@ namespace AnimeStudio.GUI
 
         private void SetRunning(bool running)
         {
-            _start.Enabled = _chooseSource.Enabled = _chooseServer.Enabled = !running;
-            _source.ReadOnly = _server.ReadOnly = _tables.ReadOnly = _configs.ReadOnly = running;
+            _start.Enabled = _chooseSource.Enabled = _chooseServer.Enabled = _chooseGuideAssets.Enabled = !running;
+            _source.ReadOnly = _server.ReadOnly = _tables.ReadOnly = _configs.ReadOnly = _guideAssets.ReadOnly = running;
             _declared.Enabled = _check.Enabled = !running;
             _cancel.Enabled = running;
             _openServer.Enabled = !running && Directory.Exists(AssetsFolder());

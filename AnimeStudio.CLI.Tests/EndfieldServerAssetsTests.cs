@@ -15,6 +15,7 @@ internal static class EndfieldServerAssetsTests
             var platform = Path.Combine(root, "pc");
             var server = Path.Combine(root, "server");
             WriteFixture(platform);
+            TestQuestGuideRoutes(root, platform);
             Write(Path.Combine(server, "assets", "tables", "FixtureTable.json"), "[]");
             Write(Path.Combine(server, "assets", "configs", "HandMade.json"), "{\"keep\":true}");
             // The server's code declares StageTable (a root struct with one field it lacks) and FixtureConst (a config).
@@ -158,6 +159,44 @@ internal static class EndfieldServerAssetsTests
     }
 
     /// <summary>A platform folder with two tables, their schemas, the English text table and three JsonData configs.</summary>
+    private static void TestQuestGuideRoutes(string root, string platform)
+    {
+        var source = Path.Combine(root, "mission-fixture");
+        var guideAssets = Path.Combine(root, "converted-guide-fixture");
+        var server = Path.Combine(root, "guide-server");
+        var missions = Path.Combine(platform, "files", "JsonData", "Data", "Json", "MissionRuntimeAsset");
+        Expect(EndfieldServerAssets.QuestGuideRoutes(source, guideAssets)["routes"] is JObject { Count: 0 }, "older releases can omit the guide quest");
+        Write(Path.Combine(missions, "f1m20.json"), """
+            {"missionId":"f1m20","levelId":"fixture", "questDic":{"f1m20_q#5":{},
+              "f1m20_q#3":{"prevQuestIdList":["f1m20_q#5"],"rewardId":"","objectiveConditionNum":1,"objectiveList":[{"condition":{
+                "$type":"Beyond.Gameplay.CheckGuideGroupComplete, Gameplay.Beyond","uniqueId":"guide_fixture",
+                "_guideGroupId":{"constValue":"guide_group_equip_enhance"},"_completeType":{"constValue":0}
+              }}]}}}
+            """);
+        const string guide = """
+            {"m_Name":"guide_group_equip_enhance","guideScope":1,
+              "groupInfo":{"id":"guide_group_equip_enhance","clientOnly":0,"type":1,"autoAcceptWhenComplete":0,
+                "startStepNodeId":2,"startCondition":{"rid":7},"closeCondition":{"rid":-2},"autoCloseCondition":{"rid":-2}},
+              "stepInfos":{"_valueData":[{"id":2,"isKeyStep":0,"waitPanelOpenName":"EquipTech"}]},
+              "references":{"RefIds":[{"rid":7,"type":{"class":"OnUIPanelOpen","ns":"Beyond.Gameplay.Conditions","asm":"Gameplay.Beyond"},
+                "data":{"exactTypeTreeDecoded":true,"_panelId":{"paramSource":0,"constValue":"EquipTech"}}}]}}
+            """;
+        var asset = Path.Combine(guideAssets, "guide_group_equip_enhance_p01.json");
+        Write(asset, guide);
+        var controller = Path.Combine(guideAssets, "guide_group_equip_enhance_ct_p02.json");
+        var controllerGuide = guide.Replace("\"m_Name\":\"guide_group_equip_enhance\"", "\"m_Name\":\"guide_group_equip_enhance_ct\"");
+        Expect(Throws(() => EndfieldServerAssets.QuestGuideRoutes(missions, guideAssets)), "a missing controller asset blocks guide publication");
+        Write(controller, controllerGuide);
+        EndfieldServerAssets.Export(platform, server, Array.Empty<string>(), new[] { "QuestGuideRoutes" }, guideAssets: guideAssets);
+        var result = JObject.Parse(File.ReadAllText(Path.Combine(server, "assets", "configs", "QuestGuideRoutes.json")));
+        var route = result["routes"]!["guide_group_equip_enhance"]!;
+        Expect((string)route["conditionId"]! == "guide_fixture" && (string)route["predecessor"]! == "f1m20_q#5",
+            "guide route uses the authored condition and predecessor");
+        Write(controller, controllerGuide.Replace("\"isKeyStep\":0", "\"isKeyStep\":1"));
+        Expect(Throws(() => EndfieldServerAssets.QuestGuideRoutes(missions, guideAssets)), "unsupported controller key step blocks guide publication");
+        File.Delete(Path.Combine(missions, "f1m20.json"));
+    }
+
     internal static void WriteFixture(string platform)
     {
         var tables = Path.Combine(platform, "files", "Table", "Table");

@@ -36,6 +36,7 @@ namespace AnimeStudio.CLI
             ["InteractiveRewards.json"] = "LevelData/**/*.json: each placed interactive's reward_id property (chests, collectibles)",
             ["MissionDefinitions.json"] = "MissionRuntimeAsset/*.json and *_meta.json: each mission's accept mode, rewards and quest graph",
             ["MissionGuideBindings.json"] = "MissionRuntimeAsset/*.json: guide actions on quest hooks and guide completion conditions",
+            ["QuestGuideRoutes.json"] = "MissionRuntimeAsset and converted GuideRuntimeAsset objects: supported server-owned guide objectives",
             ["SnsDialogGraph.json"] = "SNS tables and MissionRuntimeAsset/*.json: dialog routes, choices and quest tracking IDs",
             ["ChapterSkipRoutes.json"] = "SkipChapter, Activity, TimeRange and mission data: gates, destination and facility grants",
             ["DialogIds.json"] = "GameplayConfig/DialogIdTable.json: dialog and dialog option ids and their numbers",
@@ -79,6 +80,8 @@ namespace AnimeStudio.CLI
               -o, --output <SERVER_REPOSITORY>   Server repository root (required).
                   --table <NAME>                 Also write this table (repeatable), for example CharGrowthTable.
                   --config <NAME>                Also write this config (repeatable), for example LevelConfigTable.
+                  --guide-assets <FOLDER>        Converted guide MonoBehaviour JSON for QuestGuideRoutes.
+                                                 Defaults to the guides directory in the platform folder.
                   --no-declared                  Don't add the tables and configs the server's code declares.
                   --check                        After writing, check every field a declared struct requires (a
                                                  top-level field without a default in a file with
@@ -96,7 +99,7 @@ namespace AnimeStudio.CLI
 
         public static int Run(string[] args)
         {
-            string? source = null, server = null;
+            string? source = null, server = null, guideAssets = null;
             var tables = new List<string>();
             var configs = new List<string>();
             bool declared = true, check = false;
@@ -114,6 +117,9 @@ namespace AnimeStudio.CLI
                     case "--config":
                         configs.Add(Next(args, ref i));
                         break;
+                    case "--guide-assets":
+                        guideAssets = Next(args, ref i);
+                        break;
                     case "--no-declared":
                         declared = false;
                         break;
@@ -130,7 +136,7 @@ namespace AnimeStudio.CLI
             if (source == null || server == null)
                 throw new ArgumentException("export-server-assets needs a platform folder and -o <SERVER_REPOSITORY>.");
 
-            var result = Export(source, server, tables, configs, declared);
+            var result = Export(source, server, tables, configs, declared, guideAssets);
             if (result.Added.Count != 0)
                 Console.WriteLine($"Added {result.Added.Count} the server declares: {string.Join(", ", result.Added)}");
             Console.WriteLine($"Wrote {result.Tables.Count} tables to {TablesFolder}: {string.Join(", ", result.Tables)}");
@@ -156,7 +162,8 @@ namespace AnimeStudio.CLI
             return args[++i];
         }
 
-        internal static Result Export(string platform, string server, IEnumerable<string> extraTables, IEnumerable<string> extraConfigs, bool declared = true)
+        internal static Result Export(string platform, string server, IEnumerable<string> extraTables, IEnumerable<string> extraConfigs,
+            bool declared = true, string? guideAssets = null)
         {
             var tableDir = Path.Combine(platform, "files", "Table", "Table");
             var schemaDir = Path.Combine(platform, "tables", "schemas");
@@ -182,7 +189,12 @@ namespace AnimeStudio.CLI
             foreach (var name in tableNames)
                 outputs.Add((Path.Combine(tablesOut, name + ".json"), Table(tableDir, schemaDir, name, text), 2));
             foreach (var name in configNames)
-                outputs.Add((Path.Combine(configsOut, name + ".json"), Config(tableDir, schemaDir, jsonDir, Path.Combine(platform, "story"), name, text), 2));
+            {
+                var value = name == "QuestGuideRoutes"
+                    ? QuestGuideRoutes(Path.Combine(jsonDir, "MissionRuntimeAsset"), guideAssets ?? Path.Combine(platform, "guides"))
+                    : Config(tableDir, schemaDir, jsonDir, Path.Combine(platform, "story"), name, text);
+                outputs.Add((Path.Combine(configsOut, name + ".json"), value, 2));
+            }
 
             // Everything is converted before the first file is replaced, so a failure leaves the server unchanged.
             Directory.CreateDirectory(tablesOut);
