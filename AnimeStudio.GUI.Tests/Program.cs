@@ -415,7 +415,7 @@ internal static class Program
             Field<TextBox>(serverAssets, "_source").Text = platform;
             Field<TextBox>(serverAssets, "_server").Text = server;
             Field<TextBox>(serverAssets, "_tables").Text = "StageTable";
-            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, EquipmentTurnInRoutes, QuestGuideRoutes, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial";
+            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, EquipmentTurnInRoutes, QuestGuideRoutes, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement";
             var guideAssets = Path.Combine(_shots, "converted guide assets");
             Directory.CreateDirectory(guideAssets);
             var guideField = Field<TextBox>(serverAssets, "_guideAssets");
@@ -433,6 +433,9 @@ internal static class Program
             var writtenRefining = Path.Combine(server, "assets", "configs", "RefiningTutorial.json");
             Expect(File.Exists(writtenRefining) && File.ReadAllText(writtenRefining).Contains("\"tutorial\": null", StringComparison.Ordinal),
                 "the server assets window exports the Refining Unit recipe to the selected folder");
+            var writtenPlacement = Path.Combine(server, "assets", "configs", "RefiningPlacement.json");
+            Expect(File.Exists(writtenPlacement) && File.ReadAllText(writtenPlacement).Contains("\"placement\": null", StringComparison.Ordinal),
+                "the server assets window exports the Refining Unit placement recipe to the selected folder");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");

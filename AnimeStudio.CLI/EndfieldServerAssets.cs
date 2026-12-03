@@ -49,6 +49,7 @@ namespace AnimeStudio.CLI
             ["ValleyPacPlacement.json"] = "Valley mission, script and factory data: Place PAC, the hub and its tier-one panel",
             ["ValleyRelayTutorial.json"] = "Valley mission, relay placement, wire rules and PAC power guides",
             ["RefiningTutorial.json"] = "Valley mission, NPC variants and rooted dialogue graphs: Andre and the ore requirement",
+            ["RefiningPlacement.json"] = "Valley mission, mission area and starter building tables: Refining Unit placement and power",
             ["NpcProxyDefinitions.json"] = "GameplayConfig/NpcProxy{,ExData}Table.json: proxy numbers, placements and ordered dialogue variants",
         };
 
@@ -73,7 +74,8 @@ namespace AnimeStudio.CLI
                                             script's level, type, stage count and property ids), LevelScriptVolumes
                                             (trigger-volume slots and entry limits), ValleyPacPlacement
                                             (story prompt, hub and tier-one panel), ValleyRelayTutorial (start of power transmission),
-                                            RefiningTutorial (Andre's dialogue and ore requirement), NpcProxyDefinitions
+                                            RefiningTutorial (Andre's dialogue and ore requirement), RefiningPlacement
+                                            (Refining Unit and Electric Pylon placement), NpcProxyDefinitions
                                             (proxy IDs, optional placements and dialogue variants), MissionGuideBindings
                                             (quest guide hooks and completion conditions), SnsDialogGraph (SNS
                                             routes and mission tracking), ChapterSkipRoutes (activity gates, mission
@@ -392,6 +394,8 @@ namespace AnimeStudio.CLI
                     return ValleyPacPlacement(tableDir, jsonDir, storyDir);
                 case "RefiningTutorial":
                     return RefiningTutorial(jsonDir, storyDir);
+                case "RefiningPlacement":
+                    return RefiningPlacement(tableDir, jsonDir);
                 case "DialogIds":
                     return DialogIds(Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json"));
                 case "DialogContracts":

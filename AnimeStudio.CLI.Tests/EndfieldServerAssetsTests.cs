@@ -20,6 +20,7 @@ internal static class EndfieldServerAssetsTests
             TestDoodadHarvest(root);
             TestQuestArrivals(root);
             TestRefiningDialogue(root);
+            TestRefiningPlacement(root);
             Write(Path.Combine(server, "assets", "tables", "FixtureTable.json"), "[]");
             Write(Path.Combine(server, "assets", "configs", "HandMade.json"), "{\"keep\":true}");
             // The server's code declares StageTable (a root struct with one field it lacks) and FixtureConst (a config).
@@ -572,6 +573,110 @@ internal static class EndfieldServerAssetsTests
             "an authored finish with no ID uses the native zero default");
         ((JArray)graph["connections"]!).Add(JObject.Parse("""{"_sourceNode":{"$ref":"0"},"_targetNode":{"$ref":"5"}}"""));
         Expect(Throws(() => EndfieldServerAssets.RefiningDialogueFinish(graph, "ambiguous")), "a second playable branch fails preflight");
+    }
+
+    private static void TestRefiningPlacement(string root)
+    {
+        var source = Path.Combine(root, "refining-placement");
+        var json = Path.Combine(source, "json");
+        var tables = Path.Combine(source, "tables");
+        var missing = EndfieldServerAssets.RefiningPlacement(tables, json);
+        Expect(missing["placement"]?.Type == JTokenType.Null, "a source without e1m3 exports no Refining Unit placement");
+        Write(Path.Combine(json, "MissionRuntimeAsset", "e1m3.json"), """
+            {"missionId":"e1m3","levelId":"map01_lv001","questDic":{
+              "e1m3_q#6":{"questId":"e1m3_q#6","overrideLevelId":false,"objectiveConditionNum":1,"prevQuestIdList":["e1m3_q#5"],
+                "objectiveList":[{"condition":{"$type":"Beyond.Gameplay.CheckBuildingStateInArea, Gameplay.Beyond","uniqueId":"test-place",
+                "useCurrentScope":false,"scopeMask":1,"useGraphScope":true,"_facBuildingId":{"constValue":"furnance_1"},
+                "_facStateType":{"constValue":10},"_targetCount":{"constValue":1},"_targetAreaId":{"constValue":"e1m3_002"},
+                "_targetMapId":{"constValue":"map01_lv001"}}}]},
+              "e1m3_q#7":{"questId":"e1m3_q#7","overrideLevelId":false,"objectiveConditionNum":1,"prevQuestIdList":["e1m3_q#6"],
+                "objectiveList":[{"condition":{"$type":"Beyond.Gameplay.CheckBuildingStateInArea, Gameplay.Beyond","uniqueId":"test-power",
+                "useCurrentScope":false,"scopeMask":1,"useGraphScope":true,"_facBuildingId":{"constValue":"furnance_1"},
+                "_facStateType":{"constValue":1},"_targetCount":{"constValue":1},"_targetAreaId":{"constValue":"e1m3_002"},
+                "_targetMapId":{"constValue":"map01_lv001"}}}]}}}
+            """);
+        Write(Path.Combine(json, "LevelConfig", "map01_lv001.json"),
+            """{"m_id":"map01_lv001","m_idNum":21,"m_scope":1,"m_isDimensionLevel":false,"m_mapIdStr":"map01"}""");
+        var missionArea = Path.Combine(json, "GameplayConfig", "MissionAreaTable.json");
+        var area = JObject.Parse("""
+            {"m_areas":{"21":{"e1m3_002":{"missionAreaId":"e1m3_002","activeOnTravelLine":false,"subDataParentId":2100130000,
+            "shape":{"type":1,"position":{"x":-395.7,"y":118.304092,"z":-156.0},"size":{"x":70,"y":5,"z":75},
+            "eulerAngles":{"x":0,"y":359.4956,"z":0}}}}}}
+            """);
+        Write(missionArea, area.ToString());
+        var building = new JObject();
+        var items = new JObject();
+        var reverse = new JObject();
+        var craft = new JObject();
+        var machineTech = new JObject();
+        var tech = new JObject();
+        foreach (var (id, type, cost, size, bandwidth, techId) in new[]
+        {
+            ("furnance_1", 6, 5, new[] { 3, 4, 3 }, 2, "tech_tundra_1_furnance_1"),
+            ("power_diffuser_1", 23, 0, new[] { 2, 7, 2 }, 1, "tech_tundra_1_diffuser_1"),
+        })
+        {
+            var kit = "item_port_" + id;
+            var ports = type == 6 ? new JArray(new JObject { ["index"] = 0 }, new JObject { ["index"] = 1 }) : new JArray();
+            building.Add(id, new JObject
+            {
+                ["id"] = id, ["type"] = type, ["needPower"] = true, ["limitType"] = 0,
+                ["placeLevels"] = new JArray(), ["placeDomains"] = new JArray("domain_1"),
+                ["powerConsume"] = cost, ["bandwidth"] = bandwidth,
+                ["range"] = new JObject
+                {
+                    ["x"] = 0, ["y"] = 0, ["z"] = 0, ["width"] = size[0], ["height"] = size[1], ["depth"] = size[2],
+                },
+                ["inputPorts"] = ports, ["outputPorts"] = ports.DeepClone(),
+            });
+            var mapping = new JObject { ["itemId"] = kit, ["buildingId"] = id };
+            items.Add(kit, mapping);
+            reverse.Add(id, mapping.DeepClone());
+            craft.Add(id, new JObject
+            {
+                ["id"] = id, ["defaultUnlock"] = true, ["usableLevel"] = 1,
+                ["ingredients"] = new JArray(new JObject { ["id"] = "item_originium_ore", ["count"] = 5 }),
+                ["outcomes"] = new JArray(new JObject { ["id"] = kit, ["count"] = 1 }),
+            });
+            machineTech.Add(kit, new JObject { ["techId"] = techId });
+            tech.Add(techId, new JObject { ["techId"] = techId, ["alreadyUnlock"] = true, ["conditions"] = new JArray(), ["preNode"] = new JArray() });
+        }
+        building.Add("power_pole_2", new JObject { ["id"] = "power_pole_2", ["type"] = 2, ["bandwidth"] = 1 });
+        Table("FactoryBuildingTable", building);
+        Table("FactoryBuildingItemTable", items);
+        Table("FactoryBuildingItemReverseTable", reverse);
+        Table("FactoryHubCraftTable", craft);
+        Table("MachineId2MachineTechIdTable", machineTech);
+        Table("FacSTTNodeTable", tech);
+        Table("FactoryBuildingTypeToNodeType", JObject.Parse("""{"6":"ProducerWithEnv","23":"PowerDiffuser"}"""));
+        Table("FactoryPowerPoleTable", JObject.Parse("""
+            {"power_diffuser_1":{"id":"power_diffuser_1","defaultEnableDiffuser":true,"autoConnect":false,"defaultCanBeWireStart":false,
+            "rangeExtend":{"x":5,"y":5,"z":5}}}
+            """));
+        Table("DomainDataTable", JObject.Parse("""
+            {"domain_1":{"domainId":"domain_1","levelGroup":["map01_lv001"],"domainDevelopmentLevel":[
+            {"domainDevelopmentLevel":2,"domainDevelopmentLevelEffect":{"map01_lv001":{"levelId":"map01_lv001","bandwidth":110,"travelPoleLimit":12,"battleBuildingLimit":6}}},
+            {"domainDevelopmentLevel":1,"domainDevelopmentLevelEffect":{"map01_lv001":{"levelId":"map01_lv001","bandwidth":80,"travelPoleLimit":10,"battleBuildingLimit":5}}}]}}
+            """));
+        Table("FactoryMachineCrafterTable", JObject.Parse("""
+            {"furnance_1":{"modeMap":[{"modeName":"normal","groupName":"group_furnance_normal","isEnvMode":false},
+            {"modeName":"liquid","groupName":"group_furnance_liquid","isEnvMode":false}],"modeUnlockDefaultMap":{"normal":true,"liquid":false}}}
+            """));
+        var placement = EndfieldServerAssets.RefiningPlacement(tables, json)["placement"]!;
+        Expect((string?)placement["place"]?["conditionId"] == "test-place" && (string?)placement["power"]?["conditionId"] == "test-power" &&
+            (float?)placement["area"]?["yaw"] == 359.4956f &&
+            placement["furnace"]!["inputPorts"]!.Values<int>().SequenceEqual(new[] { 0, 1 }) &&
+            (int?)placement["pylon"]?["powerCost"] == 0 && placement["pylonRange"]!.Values<int>().SequenceEqual(new[] { 5, 5, 5 }),
+            "Refining Unit export keeps the distinct objectives, rotated mission box, ports and passive Pylon range");
+        Expect((int?)placement["bandwidth"]?["max"] == 80 && (int?)placement["bandwidth"]?["travelPoleMax"] == 10 &&
+            (int?)placement["bandwidth"]?["battleMax"] == 5 && (int?)placement["relayBandwidth"] == 1 &&
+            (string?)placement["normalMode"] == "normal" && (string?)placement["normalGroup"] == "group_furnance_normal",
+            "Refining Unit export selects development level one and the default normal production group");
+        tech["tech_tundra_1_diffuser_1"]!["alreadyUnlock"] = false;
+        Table("FacSTTNodeTable", tech);
+        Expect(Throws(() => EndfieldServerAssets.RefiningPlacement(tables, json)), "a new starter technology requirement fails preflight");
+
+        void Table(string name, JObject value) => Write(Path.Combine(tables, name + ".json"), value.ToString());
     }
 
     private static void Write(string path, string text)
