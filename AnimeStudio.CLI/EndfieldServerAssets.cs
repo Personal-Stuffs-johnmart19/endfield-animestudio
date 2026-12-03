@@ -45,7 +45,7 @@ namespace AnimeStudio.CLI
             ["LevelScripts.json"] = "LevelData/**/*.json: each level script's level, type, stage count and property ids",
             ["LevelScriptVolumes.json"] = "LevelScriptData/**/*.json: trigger-volume slots and authored entry limits",
             ["ValleyPacPlacement.json"] = "Valley mission, script and factory data: the authored Place PAC prompt and hub",
-            ["ValleyRelayTutorial.json"] = "Valley mission, tutorial script, areas and converted PAC power guide",
+            ["ValleyRelayTutorial.json"] = "Valley mission, relay building and converted PAC power and Relay Tower guides",
             ["NpcProxyDefinitions.json"] = "GameplayConfig/NpcProxy{,ExData}Table.json: proxy numbers, placements and ordered dialogue variants",
         };
 
@@ -197,7 +197,7 @@ namespace AnimeStudio.CLI
                 var value = name switch
                 {
                     "QuestGuideRoutes" => QuestGuideRoutes(Path.Combine(jsonDir, "MissionRuntimeAsset"), guideFolder),
-                    "ValleyRelayTutorial" => ValleyRelayTutorial(jsonDir, guideFolder),
+                    "ValleyRelayTutorial" => ValleyRelayTutorial(jsonDir, tableDir, guideFolder),
                     _ => Config(tableDir, schemaDir, jsonDir, Path.Combine(platform, "story"), name, text),
                 };
                 outputs.Add((Path.Combine(configsOut, name + ".json"), value, 2));

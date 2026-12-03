@@ -9,7 +9,7 @@ namespace AnimeStudio.CLI
 {
     internal static partial class EndfieldServerAssets
     {
-        internal static JObject ValleyRelayTutorial(string json, string guides)
+        internal static JObject ValleyRelayTutorial(string json, string tables, string guides)
         {
             const string missionId = "e1m2";
             const string levelId = "map01_lv001";
@@ -76,6 +76,41 @@ namespace AnimeStudio.CLI
             Require((ulong?)interaction["subDataParentId"] == 2100060000 && (int?)core["type"] == 2 &&
                 (bool?)interaction["activeOnTravelLine"] == false, "PAC interaction sphere");
 
+            const string relay = "power_pole_2";
+            const string placeQuest = "e1m2_q#21";
+            const string wireQuest = "e1m2_q#14";
+            const string relayArea = "FirstPolePosition";
+            const string quickbarGroup = "guide_group_ppole_qkbar";
+            const string placeGroup = "guide_group_ppole_place";
+            const string placeTaskId = "60c9c839";
+            var placeCondition = Checkpoint(quests[placeQuest], linkQuest, relayArea, 3);
+            var wireCondition = Checkpoint(quests[wireQuest], placeQuest, null, 1);
+            var wireTracking = ((JArray)quests[wireQuest]["objectiveList"]![0]!["trackingInfoList"]!).Single();
+            Require((string?)wireTracking["sceneId"] == levelId && wireTracking["trackingPos"] is JObject, "first wire tracking point");
+            var placeTask = Task(tasks[placeTaskId], "Beyond_Gameplay_CheckGuideGroupComplete");
+            Require((string?)Value(placeTask, "_guideGroupId") == placeGroup && (int?)Value(placeTask, "_completeType") == 0, "relay placement task");
+            var wiring = headers.Single(h => IsAction(h, "ScriptEvent_OnScriptStageChanged") && (int?)Value(h, "_newStageFilter") == 2);
+            var wireBranches = ((JArray)list[(int)wiring["_nextID"]!]["_idList"]!).Values<int>().Select(id => list[id]).ToArray();
+            var wireCallback = wireBranches.Single(a => IsAction(a, "CallServer"));
+            var light = wireBranches.Single(a => IsAction(a, "FacHighlightBuilding"));
+            Require((string?)Value(list[(int)light["_nextID"]!], "_buildingId") == relay, "highlighted relay");
+
+            var building = Read(Path.Combine(tables, "FactoryBuildingTable.json"))[relay]!;
+            var buildingItem = Read(Path.Combine(tables, "FactoryBuildingItemReverseTable.json"))[relay]!;
+            var itemId = (string)buildingItem["itemId"]!;
+            var range = building["range"]!;
+            var size = new[] { "width", "height", "depth" }.Select(key => (int)range[key]!).ToArray();
+            Require((string?)building["id"] == relay && (string?)buildingItem["buildingId"] == relay &&
+                (int?)building["type"] == 2 && (bool?)building["needPower"] == true && RangeOriginIsZero(range) &&
+                size.All(n => n is > 0 and <= 32), "relay definition");
+            var (center, radius) = ValidateRelayGuides(guides, quickbarGroup, placeGroup, relay, itemId);
+            var area = areas[sceneId.ToString(CultureInfo.InvariantCulture)]![relayArea]!;
+            var box = area["shape"]!;
+            var room = new[] { "x", "y", "z" }.Select(axis => (float)box["size"]![axis]!).Min() * 0.5f;
+            var displacement = center.Zip(Vector(box).Values<float>(), (a, b) => (a - b) * (a - b)).Sum();
+            Require((int?)box["type"] == 1 && (ulong?)area["subDataParentId"] == 2100060000 &&
+                (bool?)area["activeOnTravelLine"] == false && MathF.Sqrt(displacement) + radius <= room, "relay placement target lies inside its quest area");
+
             return new JObject { ["tutorial"] = new JObject
             {
                 ["missionId"] = missionId, ["sceneId"] = sceneId, ["scriptId"] = scriptId,
@@ -87,22 +122,34 @@ namespace AnimeStudio.CLI
                 ["linkTaskId"] = "64b4dda7", ["linkTaskCondition"] = (string)linkTask["uniqueId"]!,
                 ["entryCenter"] = Vector(sphere), ["entryRadius"] = Radius(sphere),
                 ["coreCenter"] = Vector(core), ["coreRadius"] = Radius(core),
+                ["placement"] = new JObject
+                {
+                    ["questId"] = placeQuest, ["conditionId"] = placeCondition, ["target"] = 3,
+                    ["wireQuest"] = wireQuest, ["wireCondition"] = wireCondition,
+                    ["quickbarGroup"] = quickbarGroup, ["placeGroup"] = placeGroup,
+                    ["taskId"] = placeTaskId, ["taskCondition"] = (string)placeTask["uniqueId"]!,
+                    ["stage"] = (int)Value(wiring, "_newStageFilter")!, ["stageEvent"] = Callback(wireCallback),
+                    ["templateId"] = relay, ["itemId"] = itemId, ["size"] = new JArray(size),
+                    ["needPower"] = (bool)building["needPower"]!, ["powerCost"] = (long)building["powerConsume"]!,
+                    ["center"] = new JArray(center), ["radius"] = radius,
+                },
             } };
 
+            static bool RangeOriginIsZero(JToken range) => new[] { "x", "y", "z" }.All(axis => (int?)range[axis] == 0);
             static JToken? Value(JToken record, string key) => record[key]?["constValue"];
             static bool IsAction(JToken record, string name) => (string?)record["$type"] == "Beyond_Gameplay_Actions_" + name;
             static void Require(bool ready, string subject)
             {
                 if (!ready) throw new InvalidDataException($"Valley relay tutorial has a changed {subject}.");
             }
-            static string Checkpoint(JToken quest, string predecessor, string area, int target)
+            static string Checkpoint(JToken quest, string predecessor, string? area, int target)
             {
                 var objective = ((JArray)quest["objectiveList"]!).Single();
                 var condition = objective["condition"]!;
                 Require((int?)quest["objectiveConditionNum"] == 1 && (string?)quest["rewardId"] == "" &&
                     ((JArray)quest["prevQuestIdList"]!).Values<string>().SequenceEqual(new[] { predecessor }) &&
                     (string?)condition["$type"] == ServerPlaceholder && (int?)Value(condition, "_progressToCompare") == target &&
-                    ((JArray)objective["trackingInfoList"]!).Any(info => (string?)info["missionAreaId"] == area),
+                    (area == null || ((JArray)objective["trackingInfoList"]!).Any(info => (string?)info["missionAreaId"] == area)),
                     "power transmission objective");
                 return (string)condition["uniqueId"]!;
             }
@@ -132,6 +179,74 @@ namespace AnimeStudio.CLI
                     (bool?)action["_withEventArgs"] == false && (string?)Value(action, "_eventName") is { Length: > 1 }, "server callback");
                 return (string)Value(action, "_eventName")!;
             }
+        }
+
+        private static (float[] Center, float Radius) ValidateRelayGuides(string folder, string quickbar, string place, string relay, string item)
+        {
+            var assets = Directory.EnumerateFiles(folder, "guide_group_ppole_*.json", SearchOption.AllDirectories)
+                .Select(Read).ToLookup(asset => (string?)asset["m_Name"], StringComparer.Ordinal);
+            float[]? center = null;
+            float radius = 0;
+            foreach (var suffix in new[] { "", "_ct", "_mb" })
+            {
+                var pins = Load(quickbar, suffix);
+                var placement = Load(place, suffix);
+                var rules = placement.References.Values;
+                var prepare = rules.Single(rule => RuleIs(rule, "OnFacPrepareBuildingEnterArea", "Beyond.Gameplay.Conditions"));
+                var position = prepare["data"]?["_worldPos"]?["constValue"];
+                var variantCenter = new[] { "x", "y", "z" }.Select(axis => (float)position![axis]!).ToArray();
+                var variantRadius = (float)prepare["data"]!["_range"]!["constValue"]!;
+                var start = Combined("startCondition", placement.Group, placement.References);
+                var close = Combined("closeCondition", placement.Group, placement.References);
+                var pinClose = pins.References[(long)pins.Group["closeCondition"]!["rid"]!];
+                if (pins.KeyRules.Length != 2 || pins.KeyRules.Any(rule => !Matches(rule, "OnFacQuickBarAddItem", "_itemId", item)) ||
+                    !RuleIs(pinClose, "CheckMissionState", "Beyond.Gameplay") ||
+                    (string?)pinClose["data"]?["_missionId"]?["constValue"] != "e1m3" ||
+                    (int?)pinClose["data"]?["_comparer"]?["constValue"] != 0 ||
+                    (int?)pinClose["data"]?["_targetMissionState"]?["constValue"] != 3 ||
+                    placement.KeyRules.Length != 1 || !Matches(placement.KeyRules[0], "OnFacPlaceBuilding", "_buildingId", relay) ||
+                    !Matches(prepare, "OnFacPrepareBuildingEnterArea", "_buildingId", relay) ||
+                    !start.Any(ManualPin) || !start.Any(rule => RuleIs(rule, "InMainHud", "Beyond.Gameplay")) ||
+                    !close.Any(ManualPin) || !close.Any(rule => RuleIs(rule, "PlayerHasItem", "Beyond.Gameplay") &&
+                        (string?)rule["data"]?["_itemId"]?["constValue"] == item &&
+                        (int?)rule["data"]?["_comparer"]?["constValue"] == 0 &&
+                        (int?)rule["data"]?["_progressToCompare"]?["constValue"] == 0) ||
+                    (float?)prepare["data"]?["_angle"]?["constValue"] != -1 ||
+                    !variantCenter.All(float.IsFinite) || !float.IsFinite(variantRadius) || variantRadius <= 0 ||
+                    (center != null && !center.SequenceEqual(variantCenter)))
+                    throw new InvalidDataException("The device variants changed their Relay Tower tutorial predicates.");
+                center = variantCenter;
+                radius = Math.Max(radius, variantRadius);
+            }
+            return (center!, radius);
+
+            bool ManualPin(JToken rule) => RuleIs(rule, "CheckGuideGroupComplete", "Beyond.Gameplay") &&
+                (string?)rule["data"]?["_guideGroupId"]?["constValue"] == quickbar &&
+                (int?)rule["data"]?["_completeType"]?["constValue"] == 1;
+
+            static JToken[] Combined(string field, JToken group, System.Collections.Generic.Dictionary<long, JToken> references)
+            {
+                var entry = references[(long)group[field]!["rid"]!];
+                var conditions = (JArray?)entry["data"]?["subConditions"];
+                if (!RuleIs(entry, "CombineCondition", "Beyond.Gameplay") ||
+                    (string?)entry["data"]?["conditionEvalString"] != "{0} and {1}" || conditions?.Count != 2)
+                    throw new InvalidDataException($"The Relay Tower guide changed its {field}.");
+                return conditions.Select(rule => references[(long)rule["rid"]!]).ToArray();
+            }
+
+            (JToken Group, JToken[] KeyRules, System.Collections.Generic.Dictionary<long, JToken> References) Load(string groupId, string suffix)
+            {
+                var asset = assets[groupId + suffix].Single();
+                var group = asset["groupInfo"]!;
+                if ((int?)asset["guideScope"] != 1 || (string?)group["id"] != groupId || (int?)group["clientOnly"] != 0 || (int?)group["type"] != 1)
+                    throw new InvalidDataException($"Guide {groupId + suffix} is no longer owned by the MAIN server.");
+                var refs = ((JArray)asset["references"]!["RefIds"]!).ToDictionary(r => (long)r["rid"]!);
+                var keys = ((JArray)asset["stepInfos"]!["_valueData"]!).Where(step => (int?)step["isKeyStep"] == 1)
+                    .Select(step => refs[(long)step["finishCondition"]!["rid"]!]).ToArray();
+                return (group, keys, refs);
+            }
+            static bool Matches(JToken rule, string cls, string field, string value) =>
+                RuleIs(rule, cls, "Beyond.Gameplay.Conditions") && (string?)rule["data"]?[field]?["constValue"] == value;
         }
 
         private static void ValidatePowerGuide(string guideFolder, string groupId, string mission)
