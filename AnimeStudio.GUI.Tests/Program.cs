@@ -456,8 +456,9 @@ internal static class Program
                 "the server assets window exports the BPPC Landbreaker wave binding to the selected folder");
             var writtenCrew = Path.Combine(server, "assets", "configs", "ValleyBppcCrew.json");
             var crewConfig = File.Exists(writtenCrew) ? File.ReadAllText(writtenCrew) : "";
-            Expect(crewConfig.Contains("\"crew\": null", StringComparison.Ordinal) && crewConfig.Contains("\"repair\": null", StringComparison.Ordinal),
-                "the server assets window exports both BPPC crew bindings to the selected folder");
+            Expect(crewConfig.Contains("\"crew\": null", StringComparison.Ordinal) && crewConfig.Contains("\"repair\": null", StringComparison.Ordinal) &&
+                !crewConfig.Contains("\"exitObjectives\"", StringComparison.Ordinal),
+                "the server assets window exports empty BPPC crew bindings for a fixture without the Valley mission");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");

@@ -995,7 +995,8 @@ internal static class EndfieldServerAssetsTests
              "scriptId":2100130042,"triggerSlot":80001,"center":[1.0,2.0,3.0],"yaw":0.0,"bounds":{"box":[10.0,2.5,7.5]},
              "dialogId":126,"finishId":0,"departEvent":"#a0582423","arrivalEvent":"#51fe17c9","arrivalAction":"7964adc9"}
             """)), "the export contains the authored quest, leader box and travel handshake");
-        Expect(original["repair"]?.Type == JTokenType.Null, "a release without emergency repairs keeps the original crew route");
+        Expect(original["repair"]?.Type == JTokenType.Null && original["exitObjectives"] == null,
+            "a release without emergency repairs keeps the original crew route");
         TestRepair();
         actions[5]["_shouldWaitForFinish"]!["constValue"] = false;
         Expect(Throws(() => EndfieldServerAssets.BppcCrewTrigger(script)), "departure must wait for the crew dialogue finish");
@@ -1023,12 +1024,13 @@ internal static class EndfieldServerAssetsTests
             quest["prevQuestIdList"]![0] = "e1m3_q#73";
             quest["objectiveList"]![0]!["condition"]!["uniqueId"] = "9b98d78e";
             mission["questDic"]![repairQuest] = quest;
-            mission["questDic"]!["e1m3_q#50"] = new JObject
-            {
-                ["questId"] = "e1m3_q#50", ["prevQuestIdList"] = new JArray(repairQuest),
-            };
-            ((JArray)mission["mainPathQuests"]!).Add(repairQuest);
-            ((JArray)mission["mainPathQuests"]!).Add("e1m3_q#50");
+            mission["questDic"]!["e1m3_q#50"] = ExitQuest("e1m3_q#50", repairQuest, "c480f25b", 1);
+            var landbreakers = ExitQuest("e1m3_q#69", "e1m3_q#50", "2533377e", 2);
+            mission["questDic"]!["e1m3_q#69"] = landbreakers;
+            var path = (JArray)mission["mainPathQuests"]!;
+            path.Add(repairQuest);
+            path.Add("e1m3_q#50");
+            path.Add("e1m3_q#69");
             Write(missionFile, mission.ToString());
 
             var entry = (JObject)headers[0].DeepClone();
@@ -1080,6 +1082,19 @@ internal static class EndfieldServerAssetsTests
                  "dialogId":901,"finishId":0,"departEvent":"#e2e0953a","arrivalEvent":"#d8b7c3e5","arrivalAction":"bf732ebd",
                  "landingPosition":[-1.25,4.5,12.0]}
                 """)), "emergency repairs add their own route and authored landing candidate alongside the original crew route");
+            Expect(JToken.DeepEquals(exported["exitObjectives"], JArray.Parse("""
+                [{"questId":"e1m3_q#50","conditionId":"c480f25b"},{"questId":"e1m3_q#69","conditionId":"2533377e"}]
+                """)), "the BPPC exit objectives are owned in authored quest order");
+            path.RemoveAt(path.Count - 1);
+            Write(missionFile, mission.ToString());
+            Expect(Throws(() => EndfieldServerAssets.ValleyBppcCrew(json, story)), "emergency repairs require the exit encounter in the main path");
+            path.Add("e1m3_q#69");
+            var encounter = landbreakers["objectiveList"]![0]!["condition"]!;
+            encounter["_progressToCompare"]!["constValue"] = 0;
+            Write(missionFile, mission.ToString());
+            Expect(Throws(() => EndfieldServerAssets.ValleyBppcCrew(json, story)), "the Landbreaker owner requires its authored positive progress");
+            encounter["_progressToCompare"]!["constValue"] = 2;
+            Write(missionFile, mission.ToString());
             brief["propertyIdToKeyMap"]![0]![0] = 1026;
             Expect(Throws(() => EndfieldServerAssets.BppcRepairLanding(brief)), "the repairs landing candidate must come from property 1025");
             brief["propertyIdToKeyMap"]![0]![0] = 1025;
@@ -1091,6 +1106,18 @@ internal static class EndfieldServerAssetsTests
             Expect(Throws(() => EndfieldServerAssets.BppcRepairLanding(brief)), "the repairs landing candidate must be finite");
             repairMap["actionList"]![2]!["_eventName"]!["constValue"] = "#a0582423";
             Expect(Throws(() => EndfieldServerAssets.BppcCrewTrigger(repairScript, repair: true)), "repairs require their own departure handshake");
+
+            JObject ExitQuest(string id, string previous, string condition, int progress)
+            {
+                var exit = (JObject)quest.DeepClone();
+                exit["questId"] = id;
+                exit["prevQuestIdList"]![0] = previous;
+                var objective = exit["objectiveList"]![0]!["condition"]!;
+                objective["uniqueId"] = condition;
+                objective["_comparer"]!["constValue"] = 3;
+                objective["_progressToCompare"]!["constValue"] = progress;
+                return exit;
+            }
 
             JObject Action(int id) => (JObject)actions.Single(action => (int?)action["_ID"] == id).DeepClone();
             JObject Callback(int id, string callback)

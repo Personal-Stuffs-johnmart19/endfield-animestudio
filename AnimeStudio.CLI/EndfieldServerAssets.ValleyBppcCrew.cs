@@ -38,30 +38,46 @@ namespace AnimeStudio.CLI
                 (bool?)level["m_isDimensionLevel"] != false)
                 throw new InvalidDataException("The BPPC crew quests no longer take place in the MAIN Valley scene.");
             var quests = Pairs(mission["questDic"], missionFile).ToDictionary(row => row.Key, row => row.Value, StringComparer.Ordinal);
+            var hasRepair = quests.ContainsKey(EmergencyRepairs.QuestId) || path.Contains(EmergencyRepairs.QuestId, StringComparer.Ordinal);
+            var exitObjectives = hasRepair ? ExitObjectives() : null;
 
-            return new JObject
+            var result = new JObject
             {
                 ["crew"] = Route(TrappedCrew),
-                ["repair"] = quests.ContainsKey(EmergencyRepairs.QuestId) || path.Contains(EmergencyRepairs.QuestId, StringComparer.Ordinal)
-                    ? Route(EmergencyRepairs) : JValue.CreateNull(),
+                ["repair"] = hasRepair ? Route(EmergencyRepairs) : JValue.CreateNull(),
             };
+            if (exitObjectives != null)
+                result["exitObjectives"] = exitObjectives;
+            return result;
+
+            JArray ExitObjectives()
+            {
+                var repair = EmergencyRepairs.QuestId;
+                var exit = EmergencyRepairs.Successor;
+                const string landbreakers = "e1m3_q#69";
+                const string exitCondition = "c480f25b";
+                const string landbreakersCondition = "2533377e";
+                var index = Array.IndexOf(path, repair);
+                if (index < 0 || !path.Skip(index + 1).Take(2).SequenceEqual(new[] { exit, landbreakers }))
+                    throw new InvalidDataException("The BPPC exit must follow emergency repairs and lead to the Landbreaker encounter.");
+                Objective(exit, repair, exitCondition, 3, 1);
+                Objective(landbreakers, exit, landbreakersCondition, 3, 2);
+                // Ownership is needed while the gameplay routes for these objectives are still pending.
+                return new JArray(
+                    new JObject { ["questId"] = exit, ["conditionId"] = exitCondition },
+                    new JObject { ["questId"] = landbreakers, ["conditionId"] = landbreakersCondition });
+            }
 
             JObject Route(BppcCrewVisit visit)
             {
                 var index = Array.IndexOf(path, visit.Predecessor);
                 if (index < 0 || !path.Skip(index + 1).Take(2).SequenceEqual(new[] { visit.QuestId, visit.Successor }) ||
                     !quests.TryGetValue(visit.Successor, out var following) || (string?)following["questId"] != visit.Successor ||
-                    following["prevQuestIdList"] is not JArray { Count: 1 } follows || (string?)follows[0] != visit.QuestId ||
-                    !quests.TryGetValue(visit.QuestId, out var quest) || (string?)quest["questId"] != visit.QuestId ||
-                    (bool?)quest["overrideLevelId"] != false || (string?)quest["rewardId"] != "" || (int?)quest["objectiveConditionNum"] != 1 ||
-                    quest["prevQuestIdList"] is not JArray { Count: 1 } previous || (string?)previous[0] != visit.Predecessor ||
-                    quest["objectiveList"] is not JArray { Count: 1 } objectives ||
-                    (string?)objectives[0]["description"]?["key"] != "objective_e1m3_12d5_001" ||
-                    objectives[0]["condition"] is not JObject condition || (string?)condition["$type"] != ServerPlaceholder ||
-                    (string?)condition["uniqueId"] != visit.ConditionId || (int?)condition["scopeMask"] != 1 ||
-                    (bool?)condition["useCurrentScope"] != false || (bool?)condition["useGraphScope"] != true ||
-                    (int?)condition["_comparer"]?["constValue"] != 0 || (int?)condition["_progressToCompare"]?["constValue"] != progress)
-                    throw new InvalidDataException($"BPPC quest {visit.QuestId} no longer has its authored MAIN objective and neighbours.");
+                    following["prevQuestIdList"] is not JArray { Count: 1 } follows || (string?)follows[0] != visit.QuestId)
+                    throw new InvalidDataException($"BPPC quest {visit.QuestId} no longer has its authored neighbours.");
+                var objective = Objective(visit.QuestId, visit.Predecessor, visit.ConditionId, 0, progress);
+                if ((string?)objective["description"]?["key"] != "objective_e1m3_12d5_001")
+                    throw new InvalidDataException($"BPPC quest {visit.QuestId} has a different objective description.");
 
                 var repair = visit.ScriptId == EmergencyRepairs.ScriptId;
                 var script = LoadValleyStoryScript(jsonDir, levelId, sceneId, visit.ScriptId, out var brief);
@@ -79,6 +95,20 @@ namespace AnimeStudio.CLI
                 if (repair)
                     route["landingPosition"] = new JArray(BppcRepairLanding(brief));
                 return route;
+            }
+
+            JToken Objective(string questId, string predecessor, string conditionId, int comparer, int value)
+            {
+                if (!quests.TryGetValue(questId, out var quest) || (string?)quest["questId"] != questId ||
+                    (bool?)quest["overrideLevelId"] != false || (string?)quest["rewardId"] != "" || (int?)quest["objectiveConditionNum"] != 1 ||
+                    quest["prevQuestIdList"] is not JArray { Count: 1 } previous || (string?)previous[0] != predecessor ||
+                    quest["objectiveList"] is not JArray { Count: 1 } objectives ||
+                    objectives[0]["condition"] is not JObject condition || (string?)condition["$type"] != ServerPlaceholder ||
+                    (string?)condition["uniqueId"] != conditionId || (int?)condition["scopeMask"] != 1 ||
+                    (bool?)condition["useCurrentScope"] != false || (bool?)condition["useGraphScope"] != true ||
+                    (int?)condition["_comparer"]?["constValue"] != comparer || (int?)condition["_progressToCompare"]?["constValue"] != value)
+                    throw new InvalidDataException($"BPPC quest {questId} no longer has its authored MAIN objective or predecessor.");
+                return objectives[0];
             }
         }
 
