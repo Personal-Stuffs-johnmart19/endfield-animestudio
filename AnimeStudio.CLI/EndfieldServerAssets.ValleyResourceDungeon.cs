@@ -83,19 +83,19 @@ namespace AnimeStudio.CLI
             var series = Read(Path.Combine(tables, "DungeonSeriesTable.json"))[ValleyResourceSeries];
             var stages = Read(Path.Combine(tables, "DungeonTable.json"));
             var mechanics = Read(Path.Combine(tables, "GameMechanicTable.json"));
-            var unlock = Read(Path.Combine(tables, "GameMechanicConditionTable.json"))["dung01_exp02_condition_1"];
+            var unlocks = Read(Path.Combine(tables, "GameMechanicConditionTable.json"));
             var constants = Read(Path.Combine(tables, "DungeonConst.json"));
             var rewards = Read(Path.Combine(tables, "RewardTable.json"));
             if ((string?)series?["id"] != ValleyResourceSeries ||
                 (string?)series["gameCategory"] != "dungeon_resource" ||
                 series["includeDungeonIds"] is not JArray { Count: 5 } listed || !listed.Take(2).Values<string>().SequenceEqual(gameIds) ||
-                (string?)unlock?["gameMechanicsId"] != gameIds[1] || (int?)unlock["conditionType"] != 5031 ||
-                (int?)unlock["compareOperator"] != 3 || (int?)unlock["progressToCompare"] != 1 ||
-                (string?)Only(Only(unlock["parameter"])?["valueStringList"]) != gameIds[0] ||
+                listed.Values<string>().Distinct(StringComparer.Ordinal).Count() != listed.Count ||
                 (int?)constants["initStaminaLimit"] is not > 0 || (int?)constants["staminaRecoverDuration"] is not > 0 ||
                 (int?)constants["staminaRecoverValue"] is not > 0 || (string?)constants["staminaItemId"] != "item_ap")
                 throw new InvalidDataException("The resource dungeon stages or their clear and Sanity rules changed.");
 
+            var seriesIds = listed.Select(row => (string?)row is { Length: > 0 } id ? id :
+                throw new InvalidDataException("The resource dungeon series contains an empty stage id.")).ToArray();
             return new JObject
             {
                 ["route"] = new JObject
@@ -116,7 +116,7 @@ namespace AnimeStudio.CLI
                         ["recoverSeconds"] = (int)constants["staminaRecoverDuration"]!,
                         ["recoverValue"] = (int)constants["staminaRecoverValue"]!,
                     },
-                    ["stages"] = new JArray(gameIds.Select((id, index) => Stage(id, index))),
+                    ["stages"] = new JArray(seriesIds.Select((id, index) => Stage(id, index))),
                 },
             };
 
@@ -141,9 +141,25 @@ namespace AnimeStudio.CLI
                     (int?)game["difficulty"] != index + 1 || (int?)dungeon["costStamina"] is not > 0 ||
                     (int?)game["costStamina"] != (int?)dungeon["costStamina"] || (string?)game["rewardId"] != reward ||
                     reward == null || (string?)rewards[reward]?["rewardId"] != reward ||
-                    game["conditionIds"] is not JArray conditions || conditions.Count != index ||
-                    (index == 1 && (string?)conditions[0] != (string?)unlock!["conditionId"]))
+                    game["conditionIds"] is not JArray conditions || conditions.Count != Math.Min(index, 2))
                     throw new InvalidDataException($"The dungeon table, mechanics and reward disagree for {id}.");
+
+                var requiresClear = index == 0 ? null : seriesIds[index - 1];
+                if (requiresClear != null)
+                {
+                    var clear = Condition(conditions[0], id, 5031); // CheckPassGameMechanicsId
+                    if ((int?)clear["progressToCompare"] != 1 ||
+                        (string?)Only(Only(clear["parameter"])?["valueStringList"]) != requiresClear)
+                        throw new InvalidDataException($"The resource dungeon stage {id} changed its prior clear requirement.");
+                }
+                int? minimumWorldLevel = null;
+                if (conditions.Count == 2)
+                {
+                    var worldLevel = Condition(conditions[1], id, 5270); // CheckWorldLevel
+                    minimumWorldLevel = (int?)worldLevel["progressToCompare"];
+                    if (minimumWorldLevel is not > 0 || worldLevel["parameter"] is not JArray { Count: 0 })
+                        throw new InvalidDataException($"The resource dungeon stage {id} changed its world level requirement.");
+                }
 
                 var brief = (battle["levelScriptBriefDataDict"] as JArray)?.Select(row => row[1]!).SingleOrDefault(
                     row => (string?)ResourceAtom(row["properties"], "StartSubGame")["valueString"] == id);
@@ -167,12 +183,22 @@ namespace AnimeStudio.CLI
                 if ((string?)config["configId"] != configId) throw new InvalidDataException($"The resource dungeon spawner {configId} changed.");
                 return new JObject
                 {
-                    ["id"] = id, ["passConditionId"] = passIds[index], ["difficulty"] = index + 1,
+                    ["id"] = id, ["passConditionId"] = index < passIds.Length ? passIds[index] : null, ["difficulty"] = index + 1,
                     ["staminaCost"] = (int)dungeon["costStamina"]!, ["rewardId"] = reward,
-                    ["requiresClear"] = index == 0 ? null : gameIds[0],
+                    ["requiresClear"] = requiresClear, ["minimumWorldLevel"] = minimumWorldLevel,
                     ["scriptId"] = scriptId, ["encounterId"] = encounterId, ["spawnerId"] = spawnerId,
                     ["waves"] = ResourceDungeonWaves(config, CombatVector(spawner, "position"), CombatVector(spawner, "rotation")),
                 };
+            }
+
+            JToken Condition(JToken condition, string stage, int type)
+            {
+                var id = (string?)condition;
+                var row = id == null ? null : unlocks[id];
+                if (row == null || (string?)row["conditionId"] != id || (string?)row["gameMechanicsId"] != stage ||
+                    (int?)row["conditionType"] != type || (int?)row["compareOperator"] != 3)
+                    throw new InvalidDataException($"The resource dungeon stage {stage} changed condition {id}.");
+                return row;
             }
 
             static JObject Actor(JToken row) => new()
@@ -228,7 +254,7 @@ namespace AnimeStudio.CLI
                 foreach (var pair in groups)
                 {
                     var group = pair[1]!;
-                    if ((int?)group["groupMode"] is not (0 or 1) || (bool?)group["defaultDisable"] != false ||
+                    if ((int?)group["groupMode"] is not (0 or 1 or 2) || (bool?)group["defaultDisable"] != false ||
                         (bool?)group["hasDeadlineBegin"] != false || (bool?)group["limitGroupMaxCount"] != false ||
                         group["actionMap"] is not JArray { Count: > 0 } actions)
                         throw new InvalidDataException("The resource dungeon uses an unsupported spawn group rule.");

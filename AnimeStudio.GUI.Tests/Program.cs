@@ -759,6 +759,11 @@ internal static class Program
                     stages?[0]?["waves"]?.Select(w => (int)w["id"]!).SequenceEqual(new[] { 1, 7 }) == true &&
                     stages?[1]?["waves"]?.Select(w => (int)w["id"]!).SequenceEqual(new[] { 29, 20, 16 }) == true,
                     "the mounted export preserves both story EXP stages and the ordered authored waves");
+                Expect(stages is JArray { Count: 5 } && stages.Skip(2).Select(row => (int)row["minimumWorldLevel"]!).SequenceEqual(new[] { 3, 5, 6 }) &&
+                    stages.Select(row => (int)row["staminaCost"]!).SequenceEqual(new[] { 40, 50, 60, 70, 80 }) &&
+                    stages.Skip(2).Select(row => (string?)row["requiresClear"]).SequenceEqual(new[] { "dung01_exp02", "dung01_exp03", "dung01_exp04" }) &&
+                    (int?)stages[4]?["waves"]?[0]?["groups"]?[1]?["mode"] == 2 && (int?)stages[4]?["waves"]?[0]?["groups"]?[1]?["priorKills"] == 2,
+                    "the full EXP series uses the authored costs, world levels, previous clears and partial-kill group");
                 var settlementHandoff = subPac?["settlementHandoff"];
                 var settlementReport = settlementHandoff?["report"];
                 var settlementApproach = settlementHandoff?["approach"];
