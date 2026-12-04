@@ -18,6 +18,7 @@ internal static class EndfieldServerAssetsTests
             TestQuestGuideRoutes(root, platform);
             TestValleyMapGuideRoute(root);
             TestDoodadHarvest(root);
+            TestFactoryLiquidBodies(root);
             TestQuestArrivals(root);
             TestValleyMaymay(root);
             TestValleySemyon(root);
@@ -459,6 +460,61 @@ internal static class EndfieldServerAssetsTests
         }.ToString(Newtonsoft.Json.Formatting.None) + "\n");
         Write(Path.Combine(json, "LevelConfig", "b.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map02\", \"m_idNum\": 2}}");
         Write(Path.Combine(json, "LevelConfig", "a.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map01\", \"m_idNum\": 1}}");
+    }
+
+    private static void TestFactoryLiquidBodies(string root)
+    {
+        var source = Path.Combine(root, "liquid-bodies");
+        var tables = Path.Combine(source, "tables");
+        var chapters = Path.Combine(source, "LevelGenForRuntime", "FactoryChapterSimpleData");
+        var levels = Path.Combine(source, "LevelData", "synthetic_level");
+        Directory.CreateDirectory(tables);
+        Directory.CreateDirectory(chapters);
+        Directory.CreateDirectory(levels);
+        File.WriteAllText(Path.Combine(tables, "LiquidTable.json"), """{"water":{"id":"water"},"acid":{"id":"acid"}}""");
+        File.WriteAllText(Path.Combine(chapters, "FactoryChapterSimpleData_domain_test.json"),
+            """{"$root":"test","data":{"subScenes":[[700010000,{"levelId":"synthetic_level"}]]}}""");
+
+        var layer = JObject.Parse("""
+            {"levelIdNum":7,"sceneId":"synthetic_level","waterVolumes":[{
+              "id":700010002,"isInfinite":true,"isPrototype":false,"amountCurrent":100,"amountMax":100,
+              "waterItemType":"acid","parentId":0,"intContainedWater":false,"heightMax":3,
+              "pivot":{"x":1,"y":2,"z":3},"obbCenter":{"x":1,"y":3,"z":3},
+              "obbSize":{"x":4,"y":3,"z":4},"obbRotation":{"x":0,"y":0,"z":0,"w":1},
+              "points":[{"x":-1,"y":2,"z":1},{"x":3,"y":2,"z":1},{"x":1,"y":2,"z":5}]
+            }]}
+            """);
+        var rows = (JArray)layer["waterVolumes"]!;
+        var finite = (JObject)rows[0].DeepClone();
+        finite["id"] = 700010001;
+        finite["isInfinite"] = false;
+        finite["amountCurrent"] = 25;
+        finite["waterItemType"] = "water";
+        rows.Add(finite);
+        var prototype = (JObject)finite.DeepClone();
+        prototype["id"] = 700010003;
+        prototype["isPrototype"] = true;
+        rows.Add(prototype);
+        var layerPath = Path.Combine(levels, "test.json");
+        File.WriteAllText(layerPath, layer.ToString());
+        var exported = (JArray)EndfieldServerAssets.FactoryLiquidBodies(tables, source)["bodies"]!;
+        if (exported.Count != 3 || (ulong?)exported[0]["id"] != 700010001 ||
+            (int?)exported[0]["amountCurrent"] != 25 || (bool?)exported[0]["isInfinite"] != false ||
+            (bool?)exported[1]["isInfinite"] != true || (string?)exported[1]["liquidId"] != "acid" ||
+            (ulong?)exported[1]["layerId"] != 700010000 || (string?)exported[1]["chapterId"] != "domain_test" ||
+            (float?)exported[1]["obbRotation"]?[3] != 1 || (bool?)exported[2]["isPrototype"] != true)
+            throw new Exception("The liquid body export lost authored ownership, capacity or geometry.");
+
+        finite["id"] = rows[0]["id"]!.DeepClone();
+        File.WriteAllText(layerPath, layer.ToString());
+        try
+        {
+            EndfieldServerAssets.FactoryLiquidBodies(tables, source);
+            throw new Exception("The liquid body export accepted duplicate authored IDs.");
+        }
+        catch (InvalidDataException error) when (error.Message.Contains("duplicate liquid body ID", StringComparison.Ordinal))
+        {
+        }
     }
 
     private static void TestDoodadHarvest(string root)

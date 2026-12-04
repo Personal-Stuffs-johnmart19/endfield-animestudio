@@ -583,13 +583,20 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "FactoryItemTable";
                 Field<TextBox>(serverAssets, "_configs").Text =
-                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, MissionDefinitions, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection, ValleyBridgePower, ValleyPassEntry, ValleyPassRoad, ValleyCampBriefing, ValleySubPac, ValleyResourceDungeon";
+                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, MissionDefinitions, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection, ValleyBridgePower, ValleyPassEntry, ValleyPassRoad, ValleyCampBriefing, ValleySubPac, ValleyResourceDungeon, FactoryLiquidBodies";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
                 WaitFor(() => start.Enabled, 120_000);
                 var dir = Path.Combine(mountedServer, "assets", "configs");
                 var routes = ReadConfig("QuestGuideRoutes")["routes"];
+                var pools = (JArray)ReadConfig("FactoryLiquidBodies")["bodies"]!;
+                var finitePool = pools.Single(row => (ulong?)row["id"] == 32000020001);
+                var infinitePool = pools.Single(row => (ulong?)row["id"] == 22800680001);
+                Expect((bool?)finitePool["isInfinite"] == false && (int?)finitePool["amountCurrent"] == 250 &&
+                    (int?)finitePool["amountMax"] == 500 && (bool?)infinitePool["isInfinite"] == true &&
+                    (string?)infinitePool["liquidId"] == "item_liquid_acid" && (string?)infinitePool["chapterId"] == "domain_2",
+                    "the mounted GUI preserves a finite tutorial reservoir and an infinite Wuling acid source");
                 var factoryItems = JArray.Parse(File.ReadAllText(Path.Combine(mountedServer, "assets", "tables", "FactoryItemTable.json")));
                 var originium = factoryItems.Single(row => (string?)row["Key"] == "item_originium_ore")["Value"];
                 Expect((bool?)originium?["showInUnloader"] == true && (int?)originium["phaseType"] == 1,
