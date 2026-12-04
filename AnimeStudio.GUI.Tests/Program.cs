@@ -2,11 +2,13 @@ using System.Drawing.Imaging;
 using System.Reflection;
 using AnimeStudio.GUI;
 using AnimeStudio.GUI.PackageBrowser;
+using Newtonsoft.Json.Linq;
 
 // GUI smoke test: opens every Endfield window, lets its start-up work finish, checks the controls a user needs are
 // there and working (menu entries, tool help, video list, package tabs), and renders each window to a PNG for review.
 //   AnimeStudio.GUI.Tests <screenshot-folder> [--decompile-output DIR] [--game DIR] [--offscreen] [--export-test-video]
 //                         [--missing-test-input PARTIAL_VFS_DIR [--missing-test-version 1.7.2] [--missing-test-server global] [--missing-test-platform pc]]
+//                         [--server-assets-platform PLATFORM_DIR --server-assets-guides GUIDE_JSON_DIR]
 internal static class Program
 {
     private static readonly List<string> Failures = new();
@@ -446,8 +448,9 @@ internal static class Program
                 !placementConfig.Contains("\"mining\"", StringComparison.Ordinal) && !placementConfig.Contains("\"grinder\"", StringComparison.Ordinal),
                 "the server assets window exports empty Refining Unit bindings for a fixture without the Valley mission");
             var writtenProduction = Path.Combine(server, "assets", "configs", "RefiningProduction.json");
-            Expect(File.Exists(writtenProduction) && File.ReadAllText(writtenProduction).Contains("\"production\": null", StringComparison.Ordinal),
-                "the server assets window exports the Refining Unit production recipe to the selected folder");
+            var productionConfig = File.Exists(writtenProduction) ? File.ReadAllText(writtenProduction) : "";
+            Expect(productionConfig.Contains("\"production\": null", StringComparison.Ordinal) && !productionConfig.Contains("\"grinder\"", StringComparison.Ordinal),
+                "the server assets window omits Shredding Unit production when the fixture has no Valley mission");
             var writtenGate = Path.Combine(server, "assets", "configs", "ValleyBppcGate.json");
             Expect(File.Exists(writtenGate) && File.ReadAllText(writtenGate).Contains("\"gate\": null", StringComparison.Ordinal),
                 "the server assets window exports the Valley BPPC gate binding to the selected folder");
@@ -489,6 +492,34 @@ internal static class Program
             Expect(File.Exists(Path.Combine(server, "assets", "configs", "ValleyRelayTutorial.json")),
                 "the server assets window exports the Valley transmission tutorial to the selected folder");
             Capture(serverAssets, "export-server-assets-done");
+
+            if (Option(args, "--server-assets-platform") is { } mounted)
+            {
+                var mountedServer = Path.Combine(_shots, "server-assets-mounted");
+                Directory.CreateDirectory(mountedServer);
+                Field<TextBox>(serverAssets, "_source").Text = mounted;
+                Field<TextBox>(serverAssets, "_server").Text = mountedServer;
+                Field<TextBox>(serverAssets, "_tables").Text = "";
+                Field<TextBox>(serverAssets, "_configs").Text = "QuestGuideRoutes, RefiningProduction";
+                Field<CheckBox>(serverAssets, "_declared").Checked = false;
+                guideField.Text = Option(args, "--server-assets-guides") ?? "";
+                start.PerformClick();
+                WaitFor(() => start.Enabled, 120_000);
+                var dir = Path.Combine(mountedServer, "assets", "configs");
+                var route = ReadConfig("QuestGuideRoutes")["routes"]?["guide_group_open_grinder"];
+                var production = ReadConfig("RefiningProduction");
+                Expect((string?)route?["conditionId"] == "807c2315" && (bool?)route["keyStep"] == false && (string?)route["closeMissionId"] == "e1m3",
+                    "the mounted server-assets GUI writes the Shredding Unit guide's authored objective and close rule");
+                Expect((string?)production["grinder"]?["recipe"]?["formulaId"] == "grinder_originium_powder_1" &&
+                    (int?)production["grinder"]?["ownedGoal"]?["count"] == 10 && production["production"]?["recipes"] is JArray { Count: > 0 },
+                    "the mounted server-assets GUI exports Shredding Unit production and preserves Refining Unit recipes");
+
+                JObject ReadConfig(string name)
+                {
+                    var path = Path.Combine(dir, name + ".json");
+                    return File.Exists(path) ? JObject.Parse(File.ReadAllText(path)) : new JObject();
+                }
+            }
             Close(serverAssets);
         }
 

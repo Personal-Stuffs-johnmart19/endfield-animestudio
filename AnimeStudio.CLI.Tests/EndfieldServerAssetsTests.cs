@@ -35,6 +35,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyMining(root);
             TestGrinderPlacement();
             TestGrinderGuide();
+            TestOpenGrinderGuide();
             TestRefiningProduction(root);
             TestRefiningGuide(root);
             TestMiningGuide();
@@ -1876,7 +1877,8 @@ internal static class EndfieldServerAssetsTests
         var tables = Path.Combine(source, "tables");
         Expect(EndfieldServerAssets.RefiningProduction(tables, json)["production"]?.Type == JTokenType.Null,
             "a source without e1m3 exports no Refining Unit production route");
-        Write(Path.Combine(json, "MissionRuntimeAsset", "e1m3.json"), """
+        var missionPath = Path.Combine(json, "MissionRuntimeAsset", "e1m3.json");
+        Write(missionPath, """
             {"missionId":"e1m3","levelId":"map01_lv001","questDic":{
               "e1m3_q#9":{"questId":"e1m3_q#9","overrideLevelId":false,"rewardId":"","objectiveConditionNum":1,
                 "prevQuestIdList":["e1m3_q#8"],"objectiveList":[{"condition":{
@@ -1927,11 +1929,65 @@ internal static class EndfieldServerAssetsTests
             "normal Refining Unit production derives the exact amounts, timing, capacity and backpack goal");
         Expect(omitted.Count == 2 && omitted[0].Contains("requires activity fixture_activity", StringComparison.Ordinal) &&
             omitted[1].Contains("signal", StringComparison.Ordinal), "unsupported formulas report their omitted dependencies");
+        Expect(EndfieldServerAssets.RefiningProduction(tables, json)["grinder"] == null,
+            "a source predating the owned powder objective does not add the Shredding Unit projection");
+
+        var mission = JObject.Parse(File.ReadAllText(missionPath));
+        mission["scope"] = 0;
+        mission["questDic"]!["e1m3_q#24"] = new JObject();
+        var powderQuest = JObject.Parse("""
+            {"questId":"e1m3_q#25","overrideLevelId":false,"rewardId":"","objectiveConditionNum":1,
+             "prevQuestIdList":["e1m3_q#24"],"objectiveList":[{"condition":{
+               "$type":"Beyond.Gameplay.PlayerHasItem, Gameplay.Beyond","uniqueId":"099e55d8",
+               "useCurrentScope":false,"scopeMask":1,"useGraphScope":true,"_itemId":{"constValue":"item_originium_powder"},
+               "_comparer":{"constValue":3},"_progressToCompare":{"constValue":10}}}]}
+            """);
+        mission["questDic"]!["e1m3_q#25"] = powderQuest;
+        Write(missionPath, mission.ToString());
+        var grinder = Formula("grinder_originium_powder_1", "item_originium_ore", 1, "item_originium_powder", 1);
+        grinder["machineId"] = "grinder_1";
+        grinder["formulaGroupId"] = "group_grinder_normal";
+        formulas["grinder_originium_powder_1"] = grinder;
+        Table("FactoryMachineCraftTable", formulas.ToString());
+        items["item_originium_powder"] = new JObject { ["id"] = "item_originium_powder", ["phaseType"] = 1, ["buildingBufferStackLimit"] = 80 };
+        Table("FactoryItemTable", items.ToString());
+        AddGrinderRow("FactoryBuildingTable", "furnance_1", "grinder_1", _ => { });
+        AddGrinderRow("FactoryMachineCrafterTable", "furnance_1", "grinder_1", row => row["modeMap"]![0]!["groupName"] = "group_grinder_normal");
+        AddGrinderRow("FactoryMachineCraftGroupTable", "group_furnance_normal", "group_grinder_normal", row =>
+        {
+            row["formulaGroupIdGroup"] = "group_grinder_normal";
+            row["craftList"] = new JArray("grinder_originium_powder_1");
+            row["msPerRound"] = 1000;
+        });
+
+        var both = EndfieldServerAssets.RefiningProduction(tables, json);
+        var expected = JObject.Parse("""
+            {"recipe":{"formulaId":"grinder_originium_powder_1","inputItemId":"item_originium_ore","inputCount":1,
+               "outputItemId":"item_originium_powder","outputCount":1,"durationMs":2000,"totalProgress":12000},
+             "stackLimit":80,"ownedGoal":{"missionId":"e1m3","questId":"e1m3_q#25","conditionId":"099e55d8",
+               "predecessor":"e1m3_q#24","itemId":"item_originium_powder","count":10}}
+            """);
+        Expect(JToken.DeepEquals(both["grinder"], expected) && JToken.DeepEquals(both["production"], production),
+            "the Shredding Unit recipe and owned powder objective are separate from Refining Unit recipes sharing the same input");
+        powderQuest["objectiveList"]![0]!["condition"]!["$type"] = "Beyond.Gameplay.PlayerHasItemInItemBag, Gameplay.Beyond";
+        Write(missionPath, mission.ToString());
+        Expect(Throws(() => EndfieldServerAssets.RefiningProduction(tables, json)), "a backpack-only objective cannot replace the authored owned powder objective");
+        powderQuest["objectiveList"]![0]!["condition"]!["$type"] = "Beyond.Gameplay.PlayerHasItem, Gameplay.Beyond";
+        Write(missionPath, mission.ToString());
+
         formulas["furnance_crystal_shell_2"]!["buffers"]!["item_crystal_powder"] = 1;
         Table("FactoryMachineCraftTable", formulas.ToString());
         Expect(Throws(() => EndfieldServerAssets.RefiningProduction(tables, json)), "the authored Origocrust powder formula may not be omitted");
 
         void Table(string name, string value) => Write(Path.Combine(tables, name + ".json"), value);
+        void AddGrinderRow(string name, string original, string newId, Action<JToken> change)
+        {
+            var rows = JObject.Parse(File.ReadAllText(Path.Combine(tables, name + ".json")));
+            var row = rows[original]!.DeepClone();
+            change(row);
+            rows[newId] = row;
+            Table(name, rows.ToString());
+        }
         static JObject Formula(string id, string input, int inputCount, string output, int outputCount) => new()
         {
             ["id"] = id, ["machineId"] = "furnance_1", ["formulaGroupId"] = "group_furnance_normal",
@@ -2133,6 +2189,97 @@ internal static class EndfieldServerAssetsTests
             fields["useGraphScope"] = 1;
             fields["scopeMask"] = 1;
             return new JObject { ["rid"] = id, ["type"] = new JObject { ["class"] = name, ["ns"] = ns, ["asm"] = "Gameplay.Beyond" }, ["data"] = fields };
+        }
+    }
+
+    private static void TestOpenGrinderGuide()
+    {
+        const string group = "guide_group_open_grinder";
+        const string gameplay = "Beyond.Gameplay";
+        const string conditions = gameplay + ".Conditions";
+        const string inventory = "FacMachineCrafterPanel/InventoryArea/Content/ContentAnimation/";
+        foreach (var controller in new[] { false, true })
+        {
+            var name = controller ? group + "_ct" : group;
+            int[] approach = controller ? [26, 15, 16, 17] : [20, 21, 22, 23];
+            var depot = controller ? 10 : 9;
+            var empty = controller ? 9 : 12;
+            var end = controller ? 24 : 18;
+            int[] ids = [.. approach, 2, 6, 7, depot, empty];
+            int[] next = [.. approach.Skip(1), 1, -1, 7, 8, -1, -1];
+            var steps = new JArray(ids.Zip(next).Select(pair => new JObject
+            {
+                ["id"] = pair.First, ["nextStepId"] = pair.Second,
+                ["waitPanelOpenName"] = pair.First == approach[0] ? "FacMachineCrafter" : pair.First == approach[2] ? "Formula" : "",
+                ["startCondition"] = Handle(-2), ["finishCondition"] = Handle(-2),
+            }));
+            var startup = Rule(100, "CombineCondition", gameplay, ("conditionEvalString", "{0} and {1}"));
+            startup["data"]!["subConditions"] = new JArray(Handle(101), Handle(102));
+            var refs = new JArray(startup,
+                Condition(101, "CheckIsInFacMainRegion", conditions, ("_isInFacMainRegion", 1)),
+                Condition(102, "OnBuildingPanelOpen", conditions, ("_buildingId", "grinder_1"), ("_needWaitAnimation", 0)),
+                Condition(103, "PlayerHasItemInItemBag", gameplay, ("_itemId", "item_originium_ore"), ("_compareOperator", 3), ("_targetItemCount", 1)),
+                Condition(104, "PlayerHasItem", gameplay, ("_itemId", "item_originium_ore"), ("_comparer", 3), ("_progressToCompare", 1)),
+                Condition(105, "OnFacCurMachineCacheAddItem", conditions, ("_itemId", "item_originium_ore"), ("_num", 1), ("_isIn", 1)),
+                Scroll(106, end, end + 1, inventory + "ItemBagNode/ItemBag/FullBg/ItemBagContent/ItemList"),
+                Scroll(107, end + 1, -1, inventory + "DepotNode/Depot/Content/DepotContent/ItemList"));
+            if (controller)
+            {
+                AddAction(15, 108, "fac_machine_show_formula");
+                AddAction(17, 109, "common_back");
+                AddAction(6, 110, "fac_inventory_area_switch");
+            }
+            Step(2)["finishCondition"] = Handle(105);
+            Step(depot)["finishCondition"] = Handle(105);
+            Step(approach[2])["uiHighlightInfos"] = new JArray(new JObject
+            {
+                ["path"] = "FormulaPanel/Main/Content/ScrollList/Container/ModeGroupCell1/ModeCellsNode/grinder_originium_powder_1/FormulaCell",
+            });
+            var asset = new JObject
+            {
+                ["$animestudio"] = new JObject { ["pathId"] = controller ? 2864489573653721090L : 6938542573701261615L,
+                    ["classId"] = 114, ["name"] = name, ["managedReferencesRegistryFullyDecoded"] = true },
+                ["groupInfo"] = new JObject { ["clientEndActionId"] = end },
+                ["stepInfos"] = new JObject { ["_keyData"] = new JArray(ids) },
+                ["branchInfos"] = new JObject { ["_keyData"] = new JArray(1, 8),
+                    ["_valueData"] = new JArray(Branch(1, 2, 6, 103), Branch(8, depot, empty, 104)) },
+                ["dataMap"] = new JObject { ["actionList"] = new JArray(Handle(106), Handle(107)) },
+            };
+            Expect(PathMatches(), $"{name} retains the backpack, depot and ungated no-ore routes");
+            Step(empty)["finishCondition"] = Handle(105);
+            Expect(!PathMatches(), $"{name} must not require an ore deposit on the no-ore route");
+            Step(empty)["finishCondition"] = Handle(-2);
+            Step(depot)["finishCondition"] = Handle(-2);
+            Expect(!PathMatches(), $"{name} must wait for an ore deposit on the depot route");
+
+            bool PathMatches() => EndfieldServerAssets.HasOpenGrinderGuidePath(asset, name, steps, refs, approach[0], startup);
+            JToken Step(int id) => steps.Single(row => (int?)row["id"] == id);
+            void AddAction(int step, int rid, string action)
+            {
+                Step(step)["finishCondition"] = Handle(rid);
+                refs.Add(Condition(rid, "OnPlayerActionTriggerOnly", conditions, ("_actionId", action)));
+            }
+        }
+
+        static JObject Handle(int rid) => new() { ["rid"] = rid };
+        static JObject Branch(int id, int yes, int no, int rid) => new()
+        {
+            ["id"] = id, ["nextStepIfTrueId"] = yes, ["nextStepIfFalseId"] = no, ["branchCondition"] = Handle(rid),
+        };
+        static JObject Scroll(int rid, int id, int next, string path)
+        {
+            var row = Condition(rid, "ToggleScrollRect", "Beyond.Gameplay.Actions", ("_scrollRectPath", path), ("_scrollEnabled", 1));
+            row["data"]!["_ID"] = id;
+            row["data"]!["_nextID"] = next;
+            return row;
+        }
+        static JObject Condition(int rid, string type, string ns, params (string Field, JToken Value)[] fields) =>
+            Rule(rid, type, ns, fields.Select(field => (field.Field, (JToken)new JObject { ["paramSource"] = 0, ["constValue"] = field.Value })).ToArray());
+        static JObject Rule(int rid, string type, string ns, params (string Field, JToken Value)[] fields)
+        {
+            var data = new JObject { ["exactTypeTreeDecoded"] = true, ["useCurrentScope"] = 0, ["scopeMask"] = 1, ["useGraphScope"] = 1 };
+            foreach (var (field, value) in fields) data[field] = value;
+            return new JObject { ["rid"] = rid, ["type"] = new JObject { ["class"] = type, ["ns"] = ns, ["asm"] = "Gameplay.Beyond" }, ["data"] = data };
         }
     }
 

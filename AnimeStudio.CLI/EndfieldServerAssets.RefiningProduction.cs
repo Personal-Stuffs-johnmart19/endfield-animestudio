@@ -107,17 +107,12 @@ namespace AnimeStudio.CLI
                     throw new InvalidDataException($"The Refining Unit formula '{id}' has no valid production timing.");
                 if (!usedInputs.Add(input.Id))
                     throw new InvalidDataException($"Multiple ungated Refining Unit formulas select input '{input.Id}'.");
-                recipes.Add(new JObject
-                {
-                    ["formulaId"] = id, ["inputItemId"] = input.Id, ["inputCount"] = input.Count,
-                    ["outputItemId"] = output.Id, ["outputCount"] = output.Count, ["durationMs"] = rounds * msPerRound,
-                    ["totalProgress"] = totalProgress,
-                });
+                recipes.Add(ProductionRecipe(id, input, output, rounds * msPerRound, totalProgress));
             }
 
             RequireShell("furnance_crystal_shell_1", "item_originium_ore");
             RequireShell("furnance_crystal_shell_2", "item_crystal_powder");
-            return new JObject
+            var result = new JObject
             {
                 ["production"] = new JObject
                 {
@@ -129,6 +124,9 @@ namespace AnimeStudio.CLI
                     },
                 },
             };
+            if (GrinderProduction(mission, Table) is { } grinder)
+                result["grinder"] = grinder;
+            return result;
 
             JToken Table(string name) => Read(Path.Combine(tableDir, name + ".json"));
             void Omit(string id, string reason) => reportOmission?.Invoke($"RefiningProduction: omitted {id}: {reason}.");
@@ -142,20 +140,27 @@ namespace AnimeStudio.CLI
                     (int?)recipe["inputCount"] == 1 && (string?)recipe["outputItemId"] == shellId && (int?)recipe["outputCount"] == 1))
                     throw new InvalidDataException($"Missing supported authored Origocrust formula '{id}'.");
             }
-
-            static (string Id, int Count)? SingleItem(JToken? product)
-            {
-                if (product is JArray { Count: 1 } groups && groups[0]["group"] is JArray { Count: 1 } items &&
-                    (string?)items[0]["id"] is { Length: > 0 } id && (int?)items[0]["count"] is int count && count > 0)
-                    return (id, count);
-                return null;
-            }
-
-            static bool SolidBinding(JToken? binding, JToken? ports) =>
-                binding is JArray { Count: 1 } entries && entries[0]["pipePortPhaseType"] is JArray { Count: 0 } &&
-                entries[0]["bindingPortIndices"] is JArray indices && indices.Values<int>().SequenceEqual(new[] { 0, 1, 2 }) &&
-                ports is JArray portList && portList.Where(port => (bool?)port["isPipe"] == false)
-                    .Select(port => (int?)port["index"] ?? -1).SequenceEqual(new[] { 0, 1, 2 });
         }
+
+        private static JObject ProductionRecipe(string id, (string Id, int Count) input, (string Id, int Count) output, int durationMs, int progress) => new()
+        {
+            ["formulaId"] = id, ["inputItemId"] = input.Id, ["inputCount"] = input.Count,
+            ["outputItemId"] = output.Id, ["outputCount"] = output.Count, ["durationMs"] = durationMs,
+            ["totalProgress"] = progress,
+        };
+
+        private static (string Id, int Count)? SingleItem(JToken? product)
+        {
+            if (product is JArray { Count: 1 } groups && groups[0]["group"] is JArray { Count: 1 } items &&
+                (string?)items[0]["id"] is { Length: > 0 } id && (int?)items[0]["count"] is int count && count > 0)
+                return (id, count);
+            return null;
+        }
+
+        private static bool SolidBinding(JToken? binding, JToken? ports) =>
+            binding is JArray { Count: 1 } entries && entries[0]["pipePortPhaseType"] is JArray { Count: 0 } &&
+            entries[0]["bindingPortIndices"] is JArray indices && indices.Values<int>().SequenceEqual(new[] { 0, 1, 2 }) &&
+            ports is JArray portList && portList.Where(port => (bool?)port["isPipe"] == false)
+                .Select(port => (int?)port["index"] ?? -1).SequenceEqual(new[] { 0, 1, 2 });
     }
 }
