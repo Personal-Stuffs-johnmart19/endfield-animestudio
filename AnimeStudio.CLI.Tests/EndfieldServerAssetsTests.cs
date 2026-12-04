@@ -1484,6 +1484,9 @@ internal static class EndfieldServerAssetsTests
         controller["branchInfos"]!["_valueData"]![1]!["nextStepIfTrueId"] = 12;
         Write(controllerFile, controller.ToString());
         Expect(Throws(() => EndfieldServerAssets.QuestGuideRoutes(missions, guides)), "a branch that bypasses its key step fails preflight");
+        controller["branchInfos"]!["_valueData"]![1]!["nextStepIfTrueId"] = 10;
+        Write(controllerFile, controller.ToString());
+        TestCharacterLevelGuide(missions, guides);
 
         static JObject Guide(string name, long pathId)
         {
@@ -1545,6 +1548,113 @@ internal static class EndfieldServerAssetsTests
             data["useGraphScope"] = 1;
             return new JObject { ["rid"] = id, ["type"] = new JObject { ["class"] = type, ["ns"] = ns, ["asm"] = "Gameplay.Beyond" }, ["data"] = data };
         }
+    }
+
+    private static void TestCharacterLevelGuide(string missions, string guides)
+    {
+        const string groupId = "guide_group_char_levelup";
+        var missionPath = Path.Combine(missions, "e1m3.json");
+        var mission = JObject.Parse(File.ReadAllText(missionPath));
+        mission["scope"] = 0;
+        mission["mainPathQuests"] = new JArray("e1m3_q#58", "e1m3_q#73", "e1m3_q#74");
+        mission["questDic"]!["e1m3_q#58"] = new JObject();
+        mission["questDic"]!["e1m3_q#73"] = JObject.Parse("""
+            {"overrideLevelId":false,"objectiveConditionNum":1,"rewardId":"","prevQuestIdList":["e1m3_q#58"],"objectiveList":[{"condition":{
+              "$type":"Beyond.Gameplay.CheckGuideGroupComplete, Gameplay.Beyond","uniqueId":"70761d95",
+              "scopeMask":1,"useGraphScope":true,"useCurrentScope":false,
+              "_guideGroupId":{"constValue":"guide_group_char_levelup"},"_completeType":{"constValue":0}}}]}
+            """);
+        Write(missionPath, mission.ToString());
+        var files = new[] { "", "_ct", "_mb" }.Select(suffix => Path.Combine(guides, groupId + suffix + ".json")).ToArray();
+        var assets = new[] { Guide(groupId), Guide(groupId + "_ct"), Guide(groupId + "_mb") };
+        Write(files[0], assets[0].ToString());
+        Write(files[1], assets[1].ToString());
+        Expect(Throws(() => Export()), "the character-level guide needs base, controller and mobile assets");
+        Write(files[2], assets[2].ToString());
+        Expect(JToken.DeepEquals(JObject.Parse(Export().ToString()), JObject.Parse("""
+            {"missionId":"e1m3","questId":"e1m3_q#73","conditionId":"70761d95","levelId":"map01_lv001","predecessor":"e1m3_q#58",
+             "requiredSystems":[],"keyStep":false,"closeCharacter":null,"closeMissionId":"e1m3"}
+            """)), "the character-level guide exports the visit prerequisite and route-only completion without a level or unlock threshold");
+        var mobile = assets[2];
+        mobile["groupInfo"]!["autoCloseCondition"]!["rid"] = 2;
+        Write(files[2], mobile.ToString());
+        Expect(Throws(() => Export()), "the character-level guide has no automatic close rule");
+        mobile["groupInfo"]!["autoCloseCondition"]!["rid"] = -2;
+        mobile["references"]!["RefIds"]![1]!["data"]!["_targetMissionState"]!["constValue"] = 2;
+        Write(files[2], mobile.ToString());
+        Expect(Throws(() => Export()), "the close condition requires the Valley mission to be completed");
+        mobile["references"]!["RefIds"]![1]!["data"]!["_targetMissionState"]!["constValue"] = 3;
+        Write(files[2], mobile.ToString());
+        var controller = assets[1];
+        controller["branchInfos"]!["_valueData"]![0]!["nextStepIfFalseId"] = 13;
+        Write(files[1], controller.ToString());
+        Expect(Throws(() => Export()), "the controller branch must reach its separate breakthrough path");
+        controller["branchInfos"]!["_valueData"]![0]!["nextStepIfFalseId"] = 17;
+        controller["stepInfos"]!["_valueData"]!.Single(step => (int?)step["id"] == 16)["finishCondition"]!["rid"] = 2;
+        Write(files[1], controller.ToString());
+        Expect(Throws(() => Export()), "an additional finish guard invalidates the character-level guide route");
+
+        JToken Export() => EndfieldServerAssets.QuestGuideRoutes(missions, guides)["routes"]![groupId]!;
+
+        static JObject Guide(string name)
+        {
+            var controller = name.EndsWith("_ct", StringComparison.Ordinal);
+            int[][] paths = controller ? [[3, 4, 5, 9, 10, 11, 12], [13, 14, 15, 16, -1], [17, 18, 19, -1]] :
+                [[3, 4, 5, 6, 7, 8], [9, 10, 11, 12, -1], [13, 14, 15, -1]];
+            var edges = paths.SelectMany(path => path.Zip(path.Skip(1))).ToArray();
+            var close = Rule(2, "CheckMissionState");
+            close["data"]!["_missionId"] = Param("e1m3");
+            close["data"]!["_comparer"] = Param(0);
+            close["data"]!["_targetMissionState"] = Param(3);
+            var open = Rule(4, "OnPlayerActionTriggerOnly", "Beyond.Gameplay.Conditions");
+            open["data"]!["_actionId"] = Param("common_open_quick_menu_start");
+            var hover = Rule(5, "OnQuickMenuSystemHover", "Beyond.Gameplay.Conditions");
+            hover["data"]!["_systemId"] = Param("character");
+            var click = Rule(6, "OnPlayerActionTriggerOnly", "Beyond.Gameplay.Conditions");
+            click["data"]!["_actionId"] = Param("navigation_target_click");
+            return new JObject
+            {
+                ["m_Name"] = name, ["guideScope"] = 1,
+                ["$animestudio"] = new JObject { ["name"] = name, ["classId"] = 114, ["managedReferencesRegistryFullyDecoded"] = true },
+                ["groupInfo"] = new JObject
+                {
+                    ["id"] = groupId, ["clientOnly"] = 0, ["type"] = 1, ["startStepNodeId"] = 3,
+                    ["autoAcceptWhenComplete"] = 0, ["clientEndActionId"] = -1, ["startCondition"] = Handle(1),
+                    ["closeCondition"] = Handle(2), ["autoCloseCondition"] = Handle(-2),
+                },
+                ["stepInfos"] = new JObject
+                {
+                    ["_keyData"] = new JArray(edges.Select(edge => edge.First)),
+                    ["_valueData"] = new JArray(edges.Select(edge => new JObject
+                    {
+                        ["id"] = edge.First, ["nextStepId"] = edge.Second, ["isKeyStep"] = 0,
+                        ["waitPanelOpenName"] = edge.First == paths[0][^2] ? "CharUpgrade" : "",
+                        ["finishCondition"] = Handle(controller ? edge.First switch { 4 => 4, 5 => 5, 10 => 6, _ => -2 } : -2),
+                    })),
+                },
+                ["branchInfos"] = new JObject
+                {
+                    ["_keyData"] = new JArray(paths[0][^1]),
+                    ["_valueData"] = new JArray(new JObject
+                    {
+                        ["id"] = paths[0][^1], ["nextStepIfTrueId"] = paths[1][0], ["nextStepIfFalseId"] = paths[2][0],
+                        ["branchCondition"] = Handle(3),
+                    }),
+                },
+                ["references"] = new JObject
+                {
+                    ["RefIds"] = new JArray(Rule(1, "InMainHud"), close, Rule(3, "CheckInCharInfoUpgradePanel"), open, hover, click),
+                },
+            };
+        }
+
+        static JObject Handle(int id) => new() { ["rid"] = id };
+        static JObject Param(JToken value) => new() { ["paramSource"] = 0, ["constValue"] = value };
+        static JObject Rule(int id, string type, string ns = "Beyond.Gameplay") => new()
+        {
+            ["rid"] = id, ["type"] = new JObject { ["class"] = type, ["ns"] = ns, ["asm"] = "Gameplay.Beyond" },
+            ["data"] = new JObject { ["exactTypeTreeDecoded"] = true, ["useCurrentScope"] = 0, ["scopeMask"] = 1, ["useGraphScope"] = 1 },
+        };
     }
 
     private static void Write(string path, string text)

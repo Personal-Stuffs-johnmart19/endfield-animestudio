@@ -13,6 +13,7 @@ namespace AnimeStudio.CLI
         private const string TeamGuide = "guide_group_team";
         private const string ValleyMapGuide = "guide_group_map";
         private const string RefiningGuide = "guide_group_open_furnance";
+        private const string CharacterLevelGuide = "guide_group_char_levelup";
         private const string ValleyHubMarker = "fac_mark_domain_1_hub";
 
         internal static JObject QuestGuideRoutes(string missions, string guideAssets)
@@ -22,14 +23,15 @@ namespace AnimeStudio.CLI
             AddRoute(routes, missions, guideAssets, "e1m1", "e1m1_q#42", TeamGuide);
             AddRoute(routes, missions, guideAssets, "e1m2", "e1m2_q#24", ValleyMapGuide);
             AddRoute(routes, missions, guideAssets, "e1m3", "e1m3_q#8", RefiningGuide);
+            AddRoute(routes, missions, guideAssets, "e1m3", "e1m3_q#73", CharacterLevelGuide);
             return new JObject { ["routes"] = routes };
         }
 
         private static void AddRoute(JObject routes, string missions, string guideAssets, string missionId, string questId,
             string groupId)
         {
-            var needsMobile = groupId is TeamGuide or ValleyMapGuide;
-            var keyedGuide = needsMobile || groupId == RefiningGuide;
+            var needsMobile = groupId is TeamGuide or ValleyMapGuide or CharacterLevelGuide;
+            var keyedGuide = groupId is TeamGuide or ValleyMapGuide or RefiningGuide;
             var keyCount = groupId == RefiningGuide ? 3 : keyedGuide ? 1 : 0;
             var missionFile = Path.Combine(missions, missionId + ".json");
             if (!File.Exists(missionFile))
@@ -37,6 +39,9 @@ namespace AnimeStudio.CLI
 
             var mission = Data(missionFile);
             var quest = mission["questDic"]?[questId];
+            var mainPath = mission["mainPathQuests"] as JArray;
+            if (groupId == CharacterLevelGuide && quest == null && mainPath?.Values<string>().Contains(questId) != true)
+                return;
             var predecessors = quest?["prevQuestIdList"] as JArray;
             if (quest?["objectiveList"] is not JArray { Count: 1 } objectives ||
                 (int?)quest["objectiveConditionNum"] != 1 || (string?)quest["rewardId"] != "" ||
@@ -57,11 +62,18 @@ namespace AnimeStudio.CLI
                 (int?)condition["scopeMask"] != 1 || (bool?)condition["useGraphScope"] != true ||
                 (bool?)condition["useCurrentScope"] != false))
                 throw new InvalidDataException($"{groupId} must follow the powered Refining Unit in the Valley MAIN scene.");
+            if (groupId == CharacterLevelGuide && ((string?)predecessors[0] != "e1m3_q#58" || levelId != "map01_lv001" ||
+                (int?)mission["scope"] != 0 || (bool?)quest["overrideLevelId"] != false || conditionId != "70761d95" ||
+                (int?)condition["scopeMask"] != 1 || (bool?)condition["useGraphScope"] != true ||
+                (bool?)condition["useCurrentScope"] != false || mainPath == null ||
+                mainPath.Zip(mainPath.Skip(1)).Count(pair => (string?)pair.First == "e1m3_q#58" && (string?)pair.Second == questId) != 1))
+                throw new InvalidDataException($"{groupId} must follow the trapped-crew visit in the Valley MAIN scene.");
 
             if (!Directory.Exists(guideAssets))
                 throw new DirectoryNotFoundException($"QuestGuideRoutes needs the converted guide assets in {guideAssets}. Use --guide-assets to select that folder.");
             var variants = new HashSet<string>(StringComparer.Ordinal);
             string? closeCharacter = null;
+            string? closeMissionId = null;
             foreach (var file in Directory.EnumerateFiles(guideAssets, groupId + "*.json", SearchOption.AllDirectories))
             {
                 var asset = Read(file);
@@ -113,6 +125,16 @@ namespace AnimeStudio.CLI
                     if (closeRid != -2 || references == null || !HasRefiningGuidePath(asset, name, steps, references, startId, rule))
                         throw new InvalidDataException($"Guide asset {file} no longer follows the authored Refining Unit branches.");
                 }
+                else if (groupId == CharacterLevelGuide)
+                {
+                    var close = references?.SingleOrDefault(row => (long?)row["rid"] == closeRid);
+                    if (!MainGuideRule(rule, "InMainHud", "Beyond.Gameplay") || !MainGuideRule(close, "CheckMissionState", "Beyond.Gameplay") ||
+                        (string?)Constant(close, "_missionId") != missionId || (int?)Constant(close, "_comparer") != 0 ||
+                        (int?)Constant(close, "_targetMissionState") != 3 || (int?)group["clientEndActionId"] != -1 ||
+                        references == null || !HasCharacterLevelGuidePath(asset, name, steps, references, startId))
+                        throw new InvalidDataException($"Guide asset {file} no longer follows the authored character-level panels and mission close rule.");
+                    closeMissionId = missionId;
+                }
                 else if (closeRid != -2 || (string?)start?["waitPanelOpenName"] != "EquipTech" ||
                          !RuleIs(rule, "OnUIPanelOpen", "Beyond.Gameplay.Conditions") ||
                          (int?)rule?["data"]?["_panelId"]?["paramSource"] != 0 ||
@@ -125,7 +147,7 @@ namespace AnimeStudio.CLI
                 (needsMobile && !variants.Contains(groupId + "_mb")) || (groupId == RefiningGuide && variants.Count != 2))
                 throw new InvalidDataException($"The configured device variants of {groupId} are needed in {guideAssets}.");
 
-            routes.Add(groupId, new JObject
+            var route = new JObject
             {
                 ["missionId"] = missionId,
                 ["questId"] = questId,
@@ -137,22 +159,81 @@ namespace AnimeStudio.CLI
                 {
                     TeamGuide => new JArray(5),
                     ValleyMapGuide => new JArray(0, 2),
-                    RefiningGuide => new JArray(),
+                    RefiningGuide or CharacterLevelGuide => new JArray(),
                     _ => new JArray(67, 253),
                 },
                 ["keyStep"] = keyedGuide,
                 ["closeCharacter"] = closeCharacter,
-            });
+            };
+            if (closeMissionId != null)
+                route["closeMissionId"] = closeMissionId;
+            routes.Add(groupId, route);
         }
 
         private static bool RuleIs(JToken? rule, string name, string nameSpace) =>
             (string?)rule?["type"]?["class"] == name && (string?)rule?["type"]?["ns"] == nameSpace &&
             (string?)rule?["type"]?["asm"] == "Gameplay.Beyond" && (bool?)rule?["data"]?["exactTypeTreeDecoded"] == true;
 
+        private static bool MainGuideRule(JToken? rule, string name, string nameSpace) => RuleIs(rule, name, nameSpace) &&
+            (int?)rule?["data"]?["useCurrentScope"] == 0 && (int?)rule["data"]?["scopeMask"] == 1 &&
+            (int?)rule["data"]?["useGraphScope"] == 1;
+
         private static JToken? Constant(JToken? rule, string field)
         {
             var param = rule?["data"]?[field];
             return (int?)param?["paramSource"] == 0 ? param?["constValue"] : null;
+        }
+
+        private static bool HasCharacterLevelGuidePath(JToken asset, string name, JArray steps, JArray references, int? start)
+        {
+            const string gameplay = "Beyond.Gameplay";
+            const string conditions = gameplay + ".Conditions";
+            var controller = name == CharacterLevelGuide + "_ct";
+            int[] approach = controller ? [3, 4, 5, 9, 10, 11, 12] : [3, 4, 5, 6, 7, 8];
+            int[] upgrade = controller ? [13, 14, 15, 16, -1] : [9, 10, 11, 12, -1];
+            int[] breakthrough = controller ? [17, 18, 19, -1] : [13, 14, 15, -1];
+            var expectedIds = approach[..^1].Concat(upgrade[..^1]).Concat(breakthrough[..^1]);
+            var origin = asset["$animestudio"];
+            if (start != approach[0] || (int?)origin?["classId"] != 114 || (string?)origin["name"] != name ||
+                (bool?)origin["managedReferencesRegistryFullyDecoded"] != true ||
+                asset["stepInfos"]?["_keyData"] is not JArray keys || !keys.Values<int>().SequenceEqual(expectedIds) ||
+                !steps.Select(step => (int?)step["id"]).SequenceEqual(expectedIds.Select(id => (int?)id)) ||
+                asset["branchInfos"]?["_keyData"] is not JArray { Count: 1 } branchKeys || (int?)branchKeys[0] != approach[^1] ||
+                asset["branchInfos"]?["_valueData"] is not JArray { Count: 1 } branches)
+                return false;
+            var branch = branches[0];
+            if ((int?)branch["id"] != approach[^1] || (int?)branch["nextStepIfTrueId"] != upgrade[0] ||
+                (int?)branch["nextStepIfFalseId"] != breakthrough[0] ||
+                !MainGuideRule(Ref(branch["branchCondition"]), "CheckInCharInfoUpgradePanel", gameplay))
+                return false;
+
+            var byId = steps.ToDictionary(step => (int)step["id"]!);
+            if (!Path(approach) || !Path(upgrade) || !Path(breakthrough))
+                return false;
+            foreach (var (id, step) in byId)
+            {
+                if ((string?)step["waitPanelOpenName"] != (id == approach[^2] ? "CharUpgrade" : ""))
+                    return false;
+                var finish = step["finishCondition"];
+                var uiRule = controller ? id switch
+                {
+                    4 => ("OnPlayerActionTriggerOnly", "_actionId", "common_open_quick_menu_start"),
+                    5 => ("OnQuickMenuSystemHover", "_systemId", "character"),
+                    10 => ("OnPlayerActionTriggerOnly", "_actionId", "navigation_target_click"),
+                    _ => default,
+                } : default;
+                if (uiRule.Item1 == null ? (long?)finish?["rid"] != -2 : !MatchesUiRule(finish, uiRule))
+                    return false;
+            }
+            return true;
+
+            JToken? Ref(JToken? handle) => references.SingleOrDefault(row => (long?)row["rid"] == (long?)handle?["rid"]);
+            bool Path(int[] ids) => ids.Zip(ids.Skip(1)).All(pair => (int?)byId[pair.First]["nextStepId"] == pair.Second);
+            bool MatchesUiRule(JToken? handle, (string Type, string Field, string Value) expected)
+            {
+                var rule = Ref(handle);
+                return MainGuideRule(rule, expected.Type, conditions) && (string?)Constant(rule, expected.Field) == expected.Value;
+            }
         }
 
         private static bool HasRefiningGuidePath(JToken asset, string name, JArray steps, JArray references, int? start, JToken? rule)
