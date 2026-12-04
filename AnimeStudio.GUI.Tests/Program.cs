@@ -421,7 +421,7 @@ internal static class Program
                 "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, " +
                 "EquipmentTurnInRoutes, QuestGuideRoutes, QuestArrivals, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, " +
                 "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew, ValleyMaymay, ValleySemyon, " +
-                "ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale";
+                "ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter";
             var guideAssets = Path.Combine(_shots, "converted guide assets");
             Directory.CreateDirectory(guideAssets);
             var guideField = Field<TextBox>(serverAssets, "_guideAssets");
@@ -487,6 +487,9 @@ internal static class Program
             var finalePath = Path.Combine(server, "assets", "configs", "ValleyCommFinale.json");
             Expect(File.Exists(finalePath) && JObject.Parse(File.ReadAllText(finalePath))["route"]?.Type == JTokenType.Null,
                 "the server assets window writes an empty finale route for a fixture without the Valley mission");
+            var bridgePath = Path.Combine(server, "assets", "configs", "ValleyBridgeEncounter.json");
+            Expect(File.Exists(bridgePath) && JObject.Parse(File.ReadAllText(bridgePath))["route"]?.Type == JTokenType.Null,
+                "the server assets window leaves the bridge route empty for a source without its mission");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");
@@ -520,7 +523,7 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "";
                 Field<TextBox>(serverAssets, "_configs").Text =
-                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale";
+                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
@@ -593,6 +596,16 @@ internal static class Program
                     (string?)finale["equipmentGuide"]?["prerequisiteGuideId"] == "guide_group_produce_equip_2" &&
                     (string?)finale["equipmentGuide"]?["closeMissionId"] == "e1m4",
                     "the mounted server-assets GUI preserves the separate production and keyed equipment guide routes");
+
+                var bridge = ReadConfig("ValleyBridgeEncounter")["route"];
+                var encounter = bridge?["encounter"];
+                Expect((long?)bridge?["scriptId"] == 2100170005L && (float?)bridge["activationRadius"] == 125f &&
+                    (int?)bridge["approach"]?["slot"] == 80001 && (string?)bridge["approach"]?["conditionId"] == "2e155b33" &&
+                    (int?)encounter?["slot"] == 80002 && (string?)encounter["conditionId"] == "86ac289e" &&
+                    (string?)bridge["aftermathQuestId"] == "e1m4_q#12" && (int?)encounter["killedPropertyId"] == 9 &&
+                    encounter["enemies"] is JArray enemies && enemies.Select(row => (int?)row["slotId"]).SequenceEqual(new int?[] { 30021, 30028, 30029 }) &&
+                    enemies.Select(row => (int?)row["level"]).SequenceEqual(new int?[] { 14, 12, 12 }),
+                    "the mounted server-assets GUI writes both leader boxes, the fixed battle and separate aftermath marker");
 
                 JObject ReadConfig(string name)
                 {

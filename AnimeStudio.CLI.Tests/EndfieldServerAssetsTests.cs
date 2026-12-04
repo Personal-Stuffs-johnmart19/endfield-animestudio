@@ -25,6 +25,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyQinHandoff(root);
             TestValleyCommRepair(root);
             TestValleyCommFinale(root);
+            TestValleyBridgeEncounter(root);
             TestRefiningDialogue(root);
             TestRefiningReturn(root);
             TestOrigocrustTurnIn();
@@ -1030,6 +1031,45 @@ internal static class EndfieldServerAssetsTests
         links.RemoveAt(8);
         Expect(Throws(() => EndfieldServerAssets.CommFinaleOptions(graph, numbers, farewell: false)),
             "the debrief does not export a choice after its authored edge is lost");
+    }
+
+    private static void TestValleyBridgeEncounter(string root)
+    {
+        var json = Path.Combine(root, "bridge-encounter-json");
+        var mission = Path.Combine(json, "MissionRuntimeAsset", "e1m4.json");
+        Expect(EndfieldServerAssets.ValleyBridgeEncounter(json)["route"]?.Type == JTokenType.Null,
+            "a source without the Valley bridge mission has no encounter binding");
+        Write(mission, """{"questDic":{"e1m4_q#3":{}},"mainPathQuests":["e1m4_q#3"]}""");
+        Expect(Throws(() => EndfieldServerAssets.ValleyBridgeEncounter(json)), "a partial bridge mission cannot enable the encounter");
+
+        const int scriptId = 2100170005;
+        (int Slot, string Template, int Level)[] actors =
+            [(30021, "eny_0018_lbtough", 14), (30028, "eny_0033_lbhunt", 12), (30029, "eny_0033_lbhunt", 12)];
+        var position = new JObject { ["x"] = -540, ["y"] = 121, ["z"] = -165 };
+        var rotation = new JObject { ["x"] = 0, ["y"] = 100, ["z"] = 0 };
+        var group = new JArray(actors.Select(actor => new JObject { ["entityPtr"] = new JObject
+            { ["logicId"] = scriptId, ["slotId"] = actor.Slot, ["useSlotId"] = true } }));
+        var layer = new JObject { ["enemyGroup"] = new JArray(new JObject { ["groupId"] = 170002, ["slot"] = group }) };
+        var script = new JObject { ["enemies"] = new JArray(actors.Select(actor => new JArray(actor.Slot, new JObject
+        {
+            ["belongLevelScriptId"] = scriptId, ["levelLogicId"] = 0, ["enemyGroupId"] = 170002, ["entityType"] = 16,
+            ["createState"] = 1, ["level"] = actor.Level, ["respawnable"] = false, ["entityDataIdKey"] = actor.Template,
+            ["position"] = position.DeepClone(), ["rotation"] = rotation.DeepClone(),
+        }))) };
+        var snapshots = new JArray(actors.Select(actor => new JObject { ["entityType"] = 16, ["detailId"] = actor.Template,
+            ["position"] = position.DeepClone(), ["rotation"] = rotation.DeepClone() }));
+        var registry = new JObject { ["m_scriptEntityIdList"] = new JArray(actors.Select(actor =>
+            new JObject { ["scriptIdGlobal"] = scriptId, ["slotId"] = actor.Slot })), ["m_scriptEntityBriefInfo"] = snapshots };
+        var result = EndfieldServerAssets.BridgeEncounterActors(script, layer, registry);
+        Expect(result.Select(row => ((int)row["slotId"]!, (string)row["templateId"]!, (int)row["level"]!)).SequenceEqual(actors),
+            "the bridge projection retains exactly the three group members and their authored levels");
+        snapshots[1]["position"]!["x"] = -539;
+        Expect(Throws(() => EndfieldServerAssets.BridgeEncounterActors(script, layer, registry)),
+            "an enemy position outside registry rounding tolerance cannot be projected");
+        snapshots[1]["position"]!["x"] = -540;
+        group[1]["entityPtr"]!["logicId"] = 0;
+        Expect(Throws(() => EndfieldServerAssets.BridgeEncounterActors(script, layer, registry)),
+            "the bridge projection rejects a group member owned by another script");
     }
 
     private static void TestRefiningDialogue(string root)
