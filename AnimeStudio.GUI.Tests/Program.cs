@@ -752,6 +752,14 @@ internal static class Program
                     (int?)subPacCinematic["dialogId"] == 277 && subPacCinematic["dialogFinishIds"]?.Values<int>().SequenceEqual(new[] { 0 }) == true &&
                     subPacCinematic["dialogOptionPaths"]?[0] is JArray { Count: 0 } && (string?)subPacCinematic["callbackEvent"] == "#d34b6bec",
                     "the mounted server-assets GUI keeps the authored Sub-PAC cinematic");
+                var lesson = subPac?["lesson"];
+                Expect((string?)lesson?["questId"] == "e1m6_q#5" && (string?)lesson["predecessor"] == "e1m6_q#3" &&
+                    (string?)lesson["conditionId"] == "a946d96e" && (ulong?)lesson["scriptId"] == 200020000 &&
+                    (string?)lesson["callbackEvent"] == "#236df247" && (int?)lesson["doneProperty"] == 7 &&
+                    (int?)lesson["guideProperty"] == 16 && (int?)lesson["taskProgressProperty"] == 32 &&
+                    (int?)lesson["taskTargetProperty"] == 1057 && (int?)lesson["outer"]?["slot"] == 80002 &&
+                    (int?)lesson["inner"]?["slot"] == 80003 && (float?)lesson["inner"]?["radius"] == 10f,
+                    "the mounted server-assets GUI exports the authored Sub-PAC introduction and separates its guide task properties");
                 var subPacDeployment = subPac?["deployment"];
                 var subPacPanel = subPacDeployment?["panel"];
                 var subPacObjective = subPacDeployment?["objective"];
