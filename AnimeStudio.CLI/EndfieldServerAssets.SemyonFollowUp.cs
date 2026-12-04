@@ -67,8 +67,8 @@ namespace AnimeStudio.CLI
             if ((int?)numbers["dialogs"]?[SemyonFollowUpDialogue] != 893 || (int?)info?["dialogType"] != 2 ||
                 info["npcProxyIds"] is not (null or { Type: JTokenType.Null } or JArray { Count: 0 }))
                 throw new InvalidDataException("Semyon's follow-up dialogue no longer has the authored scripted registry entry.");
-            var nodes = SemyonDialogueNodes(graph, 2, ["TreeTrunkNode", "TreeTrunkNode", "TreeFinishNode", "TreeExSummaryNode"],
-                [("0", "1"), ("0", "3"), ("1", "2")]);
+            var nodes = RootedDialogueNodes(graph, 2, ["TreeTrunkNode", "TreeTrunkNode", "TreeFinishNode", "TreeExSummaryNode"],
+                [("0", "1"), ("0", "3"), ("1", "2")], "Semyon's follow-up dialogue");
             if (!RefiningFinish(nodes[2], 0))
                 throw new InvalidDataException("Semyon's follow-up dialogue no longer has one choice-free finish.");
 

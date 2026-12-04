@@ -420,7 +420,7 @@ internal static class Program
             Field<TextBox>(serverAssets, "_configs").Text =
                 "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, " +
                 "EquipmentTurnInRoutes, QuestGuideRoutes, QuestArrivals, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, " +
-                "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew, ValleyMaymay, ValleySemyon";
+                "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew, ValleyMaymay, ValleySemyon, ValleyAndreHandoff";
             var guideAssets = Path.Combine(_shots, "converted guide assets");
             Directory.CreateDirectory(guideAssets);
             var guideField = Field<TextBox>(serverAssets, "_guideAssets");
@@ -474,6 +474,9 @@ internal static class Program
             var semyonPath = Path.Combine(server, "assets", "configs", "ValleySemyon.json");
             Expect(File.Exists(semyonPath) && JObject.Parse(File.ReadAllText(semyonPath))["route"]?.Type == JTokenType.Null,
                 "the server assets window writes an empty Semyon route for a fixture without the Valley mission");
+            var andrePath = Path.Combine(server, "assets", "configs", "ValleyAndreHandoff.json");
+            Expect(File.Exists(andrePath) && JObject.Parse(File.ReadAllText(andrePath))["route"]?.Type == JTokenType.Null,
+                "the server assets window writes an empty Andre handoff for a fixture without the Valley mission");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");
@@ -506,7 +509,7 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_source").Text = mounted;
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "";
-                Field<TextBox>(serverAssets, "_configs").Text = "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon";
+                Field<TextBox>(serverAssets, "_configs").Text = "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
@@ -539,6 +542,15 @@ internal static class Program
                     (long?)semyon?["followUp"]?["scriptId"] == 2100130049L &&
                     (string?)semyon["followUp"]?["validationId"] == "TpForLs_2100130049_dccc8c27",
                     "the mounted server-assets GUI writes the keyed weapon guide and Semyon's authored follow-up travel");
+                var basement = ReadConfig("ValleyAndreHandoff")["route"];
+                Expect((string?)arrivals?["e1m3_q#39"]?["conditionId"] == "7a7ac529" &&
+                    arrivals["e1m3_q#39"]?["bounds"]?["box"]?.Values<float>().SequenceEqual(new[] { 10f, 5.5f, 15f }) == true &&
+                    (long?)basement?["scriptId"] == 2100130027L && (string?)basement["terminalEvent"] == "#ad503cc2",
+                    "the mounted server-assets GUI writes the basement arrival and handoff trigger");
+                Expect(basement?["firstDialogue"]?["options"]?.Values<int>().SequenceEqual(new[] { 2142, 1149 }) == true &&
+                    basement["secondDialogue"]?["options"]?.Values<int>().SequenceEqual(new[] { 257, 241 }) == true &&
+                    (string?)basement["remoteCommId"] == "remotecomm_e1m3_3",
+                    "the mounted server-assets GUI writes both dialogue paths and the remote communication binding");
 
                 JObject ReadConfig(string name)
                 {

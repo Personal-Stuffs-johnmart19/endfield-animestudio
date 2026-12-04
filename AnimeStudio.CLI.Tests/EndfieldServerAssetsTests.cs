@@ -21,6 +21,7 @@ internal static class EndfieldServerAssetsTests
             TestQuestArrivals(root);
             TestValleyMaymay(root);
             TestValleySemyon(root);
+            TestValleyAndreHandoff(root);
             TestRefiningDialogue(root);
             TestRefiningReturn(root);
             TestOrigocrustTurnIn();
@@ -625,6 +626,7 @@ internal static class EndfieldServerAssetsTests
         {
             ("e1m3_q#26", "e1m3_q#75", "e1m3_010", "375884fa", 19.973711f),
             ("e1m3_q#29", "e1m3_q#28", "e1m3_012", "53610ee3", 20.97498f),
+            ("e1m3_q#39", "e1m3_q#66", "e1m3_014", "7a7ac529", 0f),
         })
         {
             var quest = returnQuest.DeepClone();
@@ -647,6 +649,9 @@ internal static class EndfieldServerAssetsTests
         Expect((float?)approach?["yaw"] == 19.973711f && (float?)beyondRocks?["yaw"] == 20.97498f &&
             approach?["half"]?.Values<float>().SequenceEqual(new[] { 1f, 2f, 3f }) == true &&
             JToken.DeepEquals(maymay["e1m3_q#51"], routes["e1m3_q#51"]), "the Maymay arrival boxes retain distinct authored yaw and prior boxes are unchanged");
+        var basement = maymay["e1m3_q#39"];
+        Expect((string?)basement?["conditionId"] == "7a7ac529" && basement["bounds"]?["box"]?.Values<float>().SequenceEqual(new[] { 1f, 2f, 3f }) == true,
+            "the basement arrival binds its own quest to the authored axis-aligned area");
         bounds["m_areas"]!["21"]!["e1m3_012"]!["shape"]!["eulerAngles"]!["x"] = 12;
         Write(table, bounds.ToString());
         Expect(Throws(() => EndfieldServerAssets.QuestArrivals(json)), "the yaw-only arrival cannot drop authored pitch");
@@ -801,6 +806,80 @@ internal static class EndfieldServerAssetsTests
         {
             ["_optionId"] = optionsPrefix + suffix, ["logicId"] = logic, ["index"] = index, ["overrideOptionIconType"] = icon,
         };
+    }
+
+    private static void TestValleyAndreHandoff(string root)
+    {
+        var json = Path.Combine(root, "andre-handoff-json");
+        Expect(EndfieldServerAssets.ValleyAndreHandoff(root, json, root)["route"]?.Type == JTokenType.Null,
+            "a source without the Valley mission can omit Andre's basement handoff");
+        var mission = Path.Combine(json, "MissionRuntimeAsset", "e1m3.json");
+        Write(mission, """{"questDic":{"e1m3_q#39":{}},"mainPathQuests":["e1m3_q#39"]}""");
+        Expect(EndfieldServerAssets.ValleyAndreHandoff(root, json, root)["route"]?.Type == JTokenType.Null,
+            "a source without the authored basement dialogue objective can still export the arrival independently");
+        Write(mission, """{"questDic":{"e1m3_q#22":{}},"mainPathQuests":["e1m3_q#22"]}""");
+        Expect(Throws(() => EndfieldServerAssets.ValleyAndreHandoff(root, json, root)), "a partial basement objective diagnoses its missing predecessor");
+
+        var script = new JObject { ["scriptId"] = 2100130027L, ["startType"] = 1 };
+        var touch = Action("ScriptEvent_OnLeaderEnterTriggerVolume", 4, 5, false);
+        touch["_filterMode"] = true;
+        touch["_triggerTarget"] = 0;
+        touch["_validate"] = Constant(true);
+        touch["_triggerSlotIdFilter"] = Constant(80001);
+        var first = WaitForDialog(5, 6, "dlg_e1m3_13");
+        var remote = Action("PlayRemoteComm", 6, 7);
+        remote["_remoteCommId"] = Constant("remotecomm_e1m3_3");
+        var second = WaitForDialog(7, 8, "dlg_e1m3_13d5");
+        var callback = Action("CallServer", 8, -1);
+        callback["_uid"] = "ad503cc2";
+        callback["_eventName"] = Constant("#ad503cc2");
+        callback["_waitForCallback"] = true;
+        callback["_useCustomEvent"] = false;
+        callback["_withEventArgs"] = false;
+        script["actionMap"] = new JObject { ["dataMap"] = new JObject { ["headerList"] = new JArray(touch),
+            ["actionList"] = new JArray(first, remote, second, callback) } };
+        Expect(EndfieldServerAssets.AndreHandoffActions(script, 2100130027, 80001) == ("remotecomm_e1m3_3", "#ad503cc2"),
+            "the basement touch runs both waiting dialogues around the remote communication before the waiting callback");
+        second["_nextID"] = -1;
+        Expect(Throws(() => EndfieldServerAssets.AndreHandoffActions(script, 2100130027, 80001)), "the second dialogue must lead to the basement callback");
+        second["_nextID"] = 8;
+        callback["_withEventArgs"] = true;
+        Expect(Throws(() => EndfieldServerAssets.AndreHandoffActions(script, 2100130027, 80001)), "the basement callback uses the authored argument-free request");
+
+        const string option1 = "option_dlg_e1m3_13d5_1_001";
+        const string option2 = "option_dlg_e1m3_13d5_1_002";
+        string[] types = ["TreeTrunkNode", "TreeTrunkNode", "TransitionNode", "TreeOptionNode", "TransitionNode", "TreeTrunkNode",
+            "TreeTrunkNode", "TreeTrunkNode", "TreeTrunkNode", "TreeTrunkNode", "TreeTrunkNode", "TreeTrunkNode", "TreeFinishNode",
+            "TreeExActorNode", "TreeExActorNode", "TransitionNode", "TreeTrunkNode", "TreeExActorNode", "TreeExSummaryNode"];
+        (int From, int To)[] edges = [(0, 1), (0, 18), (1, 2), (2, 3), (3, 4), (3, 15), (4, 5), (5, 6), (5, 14),
+            (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (10, 13), (11, 12), (15, 16), (16, 6), (16, 17)];
+        var nodes = new JArray(types.Select((type, index) => new JObject { ["$id"] = index.ToString(), ["$type"] = "Beyond.Gameplay.Dialog" + type }));
+        nodes[3]["_normalOptions"] = new JArray(new JObject { ["_optionId"] = option1, ["logicId"] = 17 },
+            new JObject { ["_optionId"] = option2, ["logicId"] = 37, ["index"] = 1 });
+        var graph = new JObject { ["nodes"] = nodes, ["derivedData"] = new JObject { ["_dialogType"] = 2 },
+            ["connections"] = new JArray(edges.Select(edge => new JObject { ["_sourceNode"] = new JObject { ["$ref"] = edge.From.ToString() },
+                ["_targetNode"] = new JObject { ["$ref"] = edge.To.ToString() } })) };
+        var numbers = new JObject { [option1] = 257, [option2] = 241 };
+        var (options, finish) = EndfieldServerAssets.AndreHandoffDialogue(graph, numbers, first: false);
+        Expect(options.SequenceEqual(new[] { 257, 241 }) && finish == 0,
+            "both alternative basement answers reach the same ordinary finish");
+        graph["connections"]![17]!["_targetNode"]!["$ref"] = "3";
+        Expect(Throws(() => EndfieldServerAssets.AndreHandoffDialogue(graph, numbers, first: false)),
+            "the alternate answer must join the same dialogue finish instead of requiring another choice");
+
+        static JObject Constant(JToken value) => new() { ["constValue"] = value, ["paramSource"] = 0 };
+        static JObject Action(string type, int id, int next, bool current = true) => new()
+        {
+            ["$type"] = "Beyond_Gameplay_Actions_" + type, ["_ID"] = id, ["_nextID"] = next,
+            ["scopeMask"] = 1, ["useCurrentScope"] = current, ["useGraphScope"] = true,
+        };
+        static JObject WaitForDialog(int id, int next, string name)
+        {
+            var action = Action("StartDialogAction", id, next);
+            action["_dialogId"] = Constant(name);
+            action["_shouldWaitForFinish"] = Constant(true);
+            return action;
+        }
     }
 
     private static void TestRefiningDialogue(string root)

@@ -53,6 +53,7 @@ namespace AnimeStudio.CLI
             ["RefiningProduction.json"] = "Refining Unit normal formula group, factory items and activity limits: solid production recipes",
             ["ValleyMaymay.json"] = "Valley quest, NPC dialogue, powder bill and bombable interactive data for Maymay's route",
             ["ValleySemyon.json"] = "Valley quests, NPC dialogue and local weapon shop catalog for Semyon's route",
+            ["ValleyAndreHandoff.json"] = "Valley quest, leader trigger, paired story dialogues and basement remote communication",
             ["ValleyBppcGate.json"] = "Valley mission, interactive placements and templates, world registry and item turn-in tables: BPPC gate",
             ["ValleyBppcArrival.json"] = "Valley mission, leader trigger, rooted dialogue and level script travel: BPPC arrival",
             ["ValleyBppcInvestigation.json"] = "Valley mission and level scripts: BPPC movement checkpoints and separate Landbreaker objective",
@@ -86,6 +87,7 @@ namespace AnimeStudio.CLI
                                             (Refining Unit and Electric Pylon placement), RefiningProduction (normal solid recipes),
                                             ValleyMaymay (Maymay's dialogue, powder turn-in and bombable rocks),
                                             ValleySemyon (Semyon's dialogue and local weapon shop goods),
+                                            ValleyAndreHandoff (Andre's basement trigger and paired dialogue finishes),
                                             ValleyBppcGate (repair and switch actors, quest objectives and item turn-in),
                                             ValleyBppcArrival (leader trigger, dialogue choices and travel callbacks),
                                             ValleyBppcInvestigation (movement checkpoint callbacks and Landbreaker objective),
@@ -418,6 +420,8 @@ namespace AnimeStudio.CLI
                     return ValleyMaymay(tableDir, jsonDir, storyDir);
                 case "ValleySemyon":
                     return ValleySemyon(tableDir, jsonDir, storyDir);
+                case "ValleyAndreHandoff":
+                    return ValleyAndreHandoff(tableDir, jsonDir, storyDir);
                 case "ValleyBppcGate":
                     return ValleyBppcGate(tableDir, jsonDir);
                 case "ValleyBppcArrival":
