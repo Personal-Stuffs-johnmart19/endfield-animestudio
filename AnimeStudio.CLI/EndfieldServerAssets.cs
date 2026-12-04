@@ -104,7 +104,7 @@ namespace AnimeStudio.CLI
                                             ValleyBridgeAftermath (bridge stage-two sequence and teleport landing),
                                             ValleyBridgeWave (bridge spawner wave and follow-up quest gate),
                                             ValleyBridgeReturn (bridge dialogue and validated stage-three travel),
-                                            ValleyBridgeInspection (bridge switch inspection, repair bill and survey),
+                                            ValleyBridgeInspection (bridge switch inspection, repair bill, repair objective and survey),
                                             ValleyBridgePower (bridge radio relay, Electric Nexus and pending power objectives),
                                             ValleyBppcGate (repair and switch actors, quest objectives and item turn-in),
                                             ValleyBppcArrival (leader trigger, dialogue choices and travel callbacks),

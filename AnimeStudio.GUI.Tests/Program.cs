@@ -714,6 +714,9 @@ internal static class Program
                     (string?)inspection["terminalEvent"] == "#d41cca92" &&
                     (string?)inspection["submission"]?["submitId"] == "submit_e1m4_fixtool" && (int?)inspection["submission"]?["itemNumId"] == 2240,
                     "the mounted server-assets GUI keeps the authored switch scope and the separate repair bill");
+                var bridgeRepair = switchRoute?["repair"];
+                Expect((string?)bridgeRepair?["questId"] == "e1m4_q#16" && (string?)bridgeRepair["conditionId"] == "b53c8baf" &&
+                    (int?)bridgeRepair["target"] == 2, "the mounted server-assets GUI writes the authored bridge repair objective");
                 var bridgeArrival = ReadConfig("QuestArrivals")["routes"]?["e1m4_q#5"];
                 Expect((long?)survey?["scriptId"] == 2100170011L && (int?)survey["slot"] == 80001 && (int?)survey["stage"] == 1 &&
                     (string?)survey["stageConditionId"] == "205fc4ce" && (string?)survey["powerConditionId"] == "c400fa3f" &&

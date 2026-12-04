@@ -17,6 +17,9 @@ namespace AnimeStudio.CLI
         private const string BridgeSwitchTemplate = "int_switch_electric";
         private const int BridgeInspectionProperty = 7;
         private const int BridgeSwitchPowerProperty = 6;
+        private const string BridgeRepairQuest = "e1m4_q#16";
+        private const string BridgeRepairCondition = "b53c8baf";
+        private const string BridgeRepairFollowUp = "e1m4_q#17";
 
         internal static JObject ValleyBridgeInspection(string tableDir, string jsonDir, string storyDir)
         {
@@ -32,7 +35,7 @@ namespace AnimeStudio.CLI
             var objective = Only(quest?["objectiveList"]);
             var track = Only(objective?["trackingInfoList"]);
             if ((string?)mission["missionId"] != BridgeMission || (string?)mission["levelId"] != BridgeLevel || (int?)mission["scope"] != 0 ||
-                !path.Skip(4).Take(2).SequenceEqual(new[] { BridgeWaveFollowUpQuest, BridgeInspectionQuest }) ||
+                !path.Skip(4).Take(4).SequenceEqual(new[] { BridgeWaveFollowUpQuest, BridgeInspectionQuest, BridgeRepairQuest, BridgeRepairFollowUp }) ||
                 !BridgeChainQuest(quests.GetValueOrDefault(BridgeWaveFollowUpQuest), BridgeWaveFollowUpQuest, BridgeWaveQuest, 0) ||
                 !BridgeChainQuest(quest, BridgeInspectionQuest, BridgeWaveFollowUpQuest, 1) ||
                 !BridgeSwitchBool(objective?["condition"], BridgeInspectionCondition, "InteractByMission") ||
@@ -97,8 +100,26 @@ namespace AnimeStudio.CLI
             {
                 ["missionId"] = BridgeMission, ["sceneId"] = BridgeScene, ["inspection"] = inspection,
                 ["survey"] = ValleyBridgeSurvey(jsonDir, storyDir, missionLayer, quests),
+                ["repair"] = BridgeSwitchRepair(quests.GetValueOrDefault(BridgeRepairQuest), quests.GetValueOrDefault(BridgeRepairFollowUp)),
             };
             return result;
+        }
+
+        internal static JObject BridgeSwitchRepair(JToken? quest, JToken? followUp)
+        {
+            const int target = 2;
+            var condition = Only(quest?["objectiveList"])?["condition"];
+            if ((string?)quest?["questId"] != BridgeRepairQuest || (int?)quest["questType"] != 0 ||
+                (bool?)quest["overrideLevelId"] != false || (string?)quest["rewardId"] != "" ||
+                (int?)quest["objectiveConditionNum"] != 1 || quest["prevQuestIdList"] is not JArray predecessors ||
+                !predecessors.Values<string>().SequenceEqual(new[] { BridgeSupplyQuest, BridgeInspectionQuest }) ||
+                !MainCondition(condition, BridgeRepairCondition, ServerPlaceholder) ||
+                (int?)condition?["_comparer"]?["constValue"] != 3 ||
+                (int?)condition?["_progressToCompare"]?["constValue"] != target ||
+                !BridgeChainQuest(followUp, BridgeRepairFollowUp, BridgeRepairQuest, 1))
+                throw new InvalidDataException("The Valley bridge repair no longer has its authored two-step objective and successor.");
+
+            return new JObject { ["questId"] = BridgeRepairQuest, ["conditionId"] = BridgeRepairCondition, ["target"] = target };
         }
 
         private static (float Radius, float[] Offset) BridgeSwitchObserver(JToken template, JToken actor)

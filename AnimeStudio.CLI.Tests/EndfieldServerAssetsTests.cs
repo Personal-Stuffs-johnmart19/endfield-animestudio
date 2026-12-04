@@ -1207,6 +1207,37 @@ internal static class EndfieldServerAssetsTests
         Expect(Throws(() => EndfieldServerAssets.ValleyBridgeInspection(root, json, root)),
             "a switch inspection without the return predecessor cannot be projected");
 
+        var repair = JObject.Parse("""
+            {"questId":"e1m4_q#16","questType":0,"overrideLevelId":false,"rewardId":"","objectiveConditionNum":1,
+             "prevQuestIdList":["e1m4_q#7","e1m4_q#2"],"objectiveList":[{"condition":{
+               "$type":"Beyond.Gameplay.GameConditionServerPlaceHolder, Gameplay.Beyond","uniqueId":"b53c8baf",
+               "scopeMask":1,"useCurrentScope":false,"useGraphScope":true,
+               "_comparer":{"constValue":3},"_progressToCompare":{"constValue":2}}}]}
+            """);
+        var followUp = JObject.Parse("""
+            {"questId":"e1m4_q#17","questType":0,"overrideLevelId":false,"rewardId":"","objectiveConditionNum":1,
+             "prevQuestIdList":["e1m4_q#16"],"objectiveList":[{}]}
+            """);
+        var binding = EndfieldServerAssets.BridgeSwitchRepair(repair, followUp);
+        Expect(binding.Count == 3 && (string?)binding["questId"] == "e1m4_q#16" &&
+            (string?)binding["conditionId"] == "b53c8baf" && (int?)binding["target"] == 2,
+            "the bridge repair exports the authored two-step server condition");
+        followUp["prevQuestIdList"]![0] = "e1m4_q#7";
+        Expect(Throws(() => EndfieldServerAssets.BridgeSwitchRepair(repair, followUp)),
+            "repair must precede the switch activation quest");
+        followUp["prevQuestIdList"]![0] = "e1m4_q#16";
+        repair["objectiveList"]![0]!["condition"]!["_comparer"]!["constValue"] = 0;
+        Expect(Throws(() => EndfieldServerAssets.BridgeSwitchRepair(repair, followUp)),
+            "a different comparer cannot replace the authored repair condition");
+        repair["objectiveList"]![0]!["condition"]!["_comparer"]!["constValue"] = 3;
+        repair["objectiveList"]![0]!["condition"]!["_progressToCompare"]!["constValue"] = 1;
+        Expect(Throws(() => EndfieldServerAssets.BridgeSwitchRepair(repair, followUp)),
+            "a one-step objective cannot replace the bridge repair condition");
+        repair["objectiveList"]![0]!["condition"]!["_progressToCompare"]!["constValue"] = 2;
+        ((JArray)repair["prevQuestIdList"]!).RemoveAt(0);
+        Expect(Throws(() => EndfieldServerAssets.BridgeSwitchRepair(repair, followUp)),
+            "the repair route requires both authored alternative predecessors");
+
         const string option = "option_dlg_e1m4_4_1_001";
         (string Id, string Type)[] controls = [("0", "TransitionNode"), ("1", "TreeTrunkNode"), ("5", "TreeOptionNode"),
             ("6", "TreeTrunkNode"), ("8", "TreeFinishNode")];
