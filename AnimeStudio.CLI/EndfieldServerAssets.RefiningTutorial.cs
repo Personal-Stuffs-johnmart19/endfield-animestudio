@@ -12,7 +12,7 @@ namespace AnimeStudio.CLI
         private const string RefiningHandoffTrigger = "E1M3ShowSharedBuilding";
         private const ulong RefiningHandoffScript = 2100130038;
 
-        internal static JObject RefiningTutorial(string jsonDir, string storyDir)
+        internal static JObject RefiningTutorial(string tableDir, string jsonDir, string storyDir)
         {
             const string missionId = "e1m3";
             const string levelId = "map01_lv001";
@@ -88,7 +88,7 @@ namespace AnimeStudio.CLI
             var travel = LoadRefiningTravel(jsonDir, levelId, sceneId, exitQuestId, exitCondition, arrivalQuestId,
                 (string)handoff["condition"]!["_dialogId"]!["constValue"]!);
 
-            return new JObject
+            var result = new JObject
             {
                 ["tutorial"] = new JObject
                 {
@@ -106,6 +106,59 @@ namespace AnimeStudio.CLI
                     ["travel"] = travel,
                 },
             };
+            if (quests.ContainsKey(RefiningReturnQuest) || quests.ContainsKey(RefiningSubmitQuest) ||
+                mainPath.Values<string>().Contains(RefiningReturnQuest, StringComparer.Ordinal))
+                result["returnRoute"] = ReturnRoute();
+            return result;
+
+            JObject ReturnRoute()
+            {
+                const string arrival = "e1m3_q#54";
+                const string follow = "e1m3_q#18";
+                var index = mainPath.Values<string>().TakeWhile(id => id != arrival).Count();
+                Require(mainPath.Values<string>().Skip(index).Take(3).SequenceEqual(new[] { arrival, RefiningReturnQuest, follow }),
+                    "return to Andre in the main quest sequence");
+                _ = Objective(arrival, "e1m3_q#15");
+                _ = Objective(follow, RefiningReturnQuest);
+                var returns = Objective(RefiningReturnQuest, arrival);
+                var payment = Objective(RefiningSubmitQuest, arrival)["condition"]!;
+                Require(sceneId == 21 && (int?)proxy["proxyNumId"] == 776 && TrackingProxy(returns) == proxyId &&
+                    (string?)returns["condition"]?["uniqueId"] == "c89edbfa" &&
+                    (string?)returns["condition"]?["_dialogId"]?["constValue"] == RefiningReturnDialogue &&
+                    (int?)returns["condition"]?["_finishId"]?["constValue"] == 0 &&
+                    (int?)numbers[RefiningReturnDialogue] == 105 &&
+                    brief.TryGetValue(RefiningReturnDialogue, out var returnBrief) && (int?)returnBrief["dialogType"] == 1 &&
+                    returnBrief["npcProxyIds"] is JArray { Count: 1 } returnProxies && (string?)returnProxies[0] == proxyId,
+                    "return dialogue objective and NPC ownership");
+                Require((string?)payment["$type"] == ServerPlaceholder && (string?)payment["uniqueId"] == "63aad9fa" &&
+                    (int?)payment["_comparer"]?["constValue"] == 0 && (int?)payment["_progressToCompare"]?["constValue"] == 1,
+                    "Prototype Parts submission objective");
+
+                var source = Objective(TrappedCrew.QuestId, TrappedCrew.Predecessor)["condition"]!;
+                Require((string?)source["$type"] == ServerPlaceholder && (string?)source["uniqueId"] == TrappedCrew.ConditionId &&
+                    (int?)source["_comparer"]?["constValue"] == 0 && (int?)source["_progressToCompare"]?["constValue"] == 1,
+                    "Prototype Parts crew handoff objective");
+                _ = BppcCrewTrigger(LoadValleyStoryScript(jsonDir, levelId, sceneId, TrappedCrew.ScriptId));
+                var (sourceDialogId, sourceFinishId) = BppcCrewDialog(registryPath, storyDir);
+                var sourceGraph = ReadDialogueGraph(storyDir, sources[TrappedCrew.Dialogue].Single());
+                var (item, count) = RefiningReturnParts(tableDir, sourceGraph);
+                return new JObject
+                {
+                    ["arrivalQuestId"] = arrival,
+                    ["dialogue"] = Dialog(RefiningReturnQuest, returns, 8, finishFromGraph: RefiningReturnDialogueFinish),
+                    ["cancelFinishId"] = RefiningReturnCancelFinish,
+                    ["submission"] = new JObject
+                    {
+                        ["questId"] = RefiningSubmitQuest, ["conditionId"] = (string)payment["uniqueId"]!,
+                        ["submitId"] = RefiningReturnSubmitId, ["itemId"] = item, ["count"] = count,
+                    },
+                    ["source"] = new JObject
+                    {
+                        ["questId"] = TrappedCrew.QuestId, ["dialogId"] = sourceDialogId,
+                        ["finishId"] = sourceFinishId, ["summaryId"] = RefiningReturnSummary,
+                    },
+                };
+            }
 
             JToken Objective(string id, params string[] predecessors)
             {
@@ -141,7 +194,7 @@ namespace AnimeStudio.CLI
                 return id;
             }
 
-            JObject Dialog(string questId, JToken objective, int expectedSlot, string? requiredEvent = null)
+            JObject Dialog(string questId, JToken objective, int expectedSlot, string? requiredEvent = null, Func<JObject, int>? finishFromGraph = null)
             {
                 var condition = objective["condition"]!;
                 if ((string?)condition["$type"] != "Beyond.Gameplay.CheckTalkOptionFinish, Gameplay.Beyond" ||
@@ -158,7 +211,7 @@ namespace AnimeStudio.CLI
                 var graph = ReadDialogueGraph(storyDir, matches[0]);
                 Require(brief.TryGetValue(name, out var info) && (int?)info["dialogType"] is int dialogType &&
                     (int?)graph["derivedData"]?["_dialogType"] == dialogType, $"{name} dialog type");
-                var finishId = RefiningDialogueFinish(graph, name, requiredEvent);
+                var finishId = finishFromGraph == null ? RefiningDialogueFinish(graph, name, requiredEvent) : finishFromGraph(graph);
                 Require(authoredFinish == -1 || authoredFinish == finishId, $"{name} quest finish check");
                 return new JObject
                 {

@@ -434,8 +434,10 @@ internal static class Program
             Expect(File.Exists(writtenConfig) && File.ReadAllText(writtenConfig).Contains(""" "proxyNumId": 5 """.Trim(), StringComparison.Ordinal),
                 "the server assets window exports the NPC proxy recipe to the selected folder");
             var writtenRefining = Path.Combine(server, "assets", "configs", "RefiningTutorial.json");
-            Expect(File.Exists(writtenRefining) && File.ReadAllText(writtenRefining).Contains("\"tutorial\": null", StringComparison.Ordinal),
-                "the server assets window exports the Refining Unit recipe to the selected folder");
+            var refiningConfig = File.Exists(writtenRefining) ? File.ReadAllText(writtenRefining) : "";
+            Expect(refiningConfig.Contains("\"tutorial\": null", StringComparison.Ordinal) &&
+                !refiningConfig.Contains("\"returnRoute\"", StringComparison.Ordinal),
+                "the server assets window exports empty Refining Unit bindings for a fixture without the Valley mission");
             var writtenPlacement = Path.Combine(server, "assets", "configs", "RefiningPlacement.json");
             Expect(File.Exists(writtenPlacement) && File.ReadAllText(writtenPlacement).Contains("\"placement\": null", StringComparison.Ordinal),
                 "the server assets window exports the Refining Unit placement recipe to the selected folder");

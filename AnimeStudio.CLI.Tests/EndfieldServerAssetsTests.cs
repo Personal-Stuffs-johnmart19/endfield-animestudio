@@ -20,6 +20,7 @@ internal static class EndfieldServerAssetsTests
             TestDoodadHarvest(root);
             TestQuestArrivals(root);
             TestRefiningDialogue(root);
+            TestRefiningReturn(root);
             TestRefiningHandoffCallback();
             TestRefiningTravel();
             TestValleyBppcGate(root);
@@ -566,7 +567,16 @@ internal static class EndfieldServerAssetsTests
         returnQuest["prevQuestIdList"]![0] = "e1m3_q#15";
         returnQuest["objectiveList"]![0]!["condition"]!["uniqueId"] = "019c6b51";
         mission["questDic"]!["e1m3_q#54"] = returnQuest;
+
+        var afterReturn = mission["questDic"]!["e1m3_q#2"]!.DeepClone();
+        afterReturn["questId"] = "e1m3_q#18";
+        afterReturn["prevQuestIdList"]![0] = "e1m3_q#17";
+        afterReturn["objectiveList"]![0]!["condition"]!["uniqueId"] = "5c93a906";
+        mission["questDic"]!["e1m3_q#18"] = afterReturn;
         Write(Path.Combine(json, "MissionRuntimeAsset", "e1m3.json"), mission.ToString());
+        var afterRoute = EndfieldServerAssets.QuestArrivals(json)["routes"]!["e1m3_q#18"]!;
+        Expect((string?)afterRoute["conditionId"] == "5c93a906" && (float?)afterRoute["bounds"]!["sphere"] == 8,
+            "the post-dialogue objective reuses the authored sphere with its own condition");
         var returnRoute = EndfieldServerAssets.QuestArrivals(json)["routes"]!["e1m3_q#54"]!;
         Expect((string?)returnRoute["conditionId"] == "019c6b51" && (int?)returnRoute["sceneId"] == 21 &&
             JToken.DeepEquals(returnRoute["bounds"], routes["e1m3_q#51"]!["bounds"]),
@@ -589,7 +599,7 @@ internal static class EndfieldServerAssetsTests
 
     private static void TestRefiningDialogue(string root)
     {
-        var absent = EndfieldServerAssets.RefiningTutorial(Path.Combine(root, "no-refining-mission"), root);
+        var absent = EndfieldServerAssets.RefiningTutorial(root, Path.Combine(root, "no-refining-mission"), root);
         Expect(absent["tutorial"]?.Type == JTokenType.Null, "a source without e1m3 exports no Refining Unit tutorial");
         var graph = JObject.Parse("""
             {"nodes":[
@@ -620,6 +630,63 @@ internal static class EndfieldServerAssetsTests
             "a rooted transition emits the handoff event before finish zero");
         ((JArray)graph["connections"]!).Add(JObject.Parse("""{"_sourceNode":{"$ref":"0"},"_targetNode":{"$ref":"5"}}"""));
         Expect(Throws(() => EndfieldServerAssets.RefiningDialogueFinish(graph, "ambiguous")), "a second playable branch fails preflight");
+    }
+
+    private static void TestRefiningReturn(string root)
+    {
+        var graph = JObject.Parse("""
+            {"nodes":[
+              {"$id":"0","$type":"Beyond.Gameplay.DialogTreeIfNode","_dialogIfData":{"condition":{
+                "$type":"Beyond.Gameplay.CheckQuestState","_questId":{"constValue":"e1m3_q#43"},"_comparer":{},"_targetQuestState":{"constValue":3}}}},
+              {"$id":"1","$type":"Beyond.Gameplay.DialogTreeTrunkNode"},
+              {"$id":"2","$type":"Beyond.Gameplay.DialogTreeExSummaryNode"},
+              {"$id":"3","$type":"Beyond.Gameplay.DialogTreeOpenUINode","_actionData":{"$type":"Beyond.Gameplay.DialogOpenUIAction",
+                "actionEnum":57,"param":"{\"submitId\":\"submit_e1m3_fixtool\",\"questId\":\"e1m3_q#43\"}"}},
+              {"$id":"4","$type":"Beyond.Gameplay.DialogTreeTrunkNode"},
+              {"$id":"5","$type":"Beyond.Gameplay.DialogTreeTrunkNode"},
+              {"$id":"6","$type":"Beyond.Gameplay.DialogTreeTrunkNode"},
+              {"$id":"7","$type":"Beyond.Gameplay.DialogTreeTrunkNode"},
+              {"$id":"8","$type":"Beyond.Gameplay.DialogTreeFinishNode"},
+              {"$id":"9","$type":"Beyond.Gameplay.DialogTreeFinishNode","finishId":1}]}
+            """);
+        graph["connections"] = new JArray(new[]
+        {
+            ("0", "1"), ("0", "4"), ("1", "2"), ("1", "3"), ("3", "4"),
+            ("3", "9"), ("4", "5"), ("5", "6"), ("6", "7"), ("7", "8"),
+        }.Select(edge => new JObject
+        {
+            ["_sourceNode"] = new JObject { ["$ref"] = edge.Item1 },
+            ["_targetNode"] = new JObject { ["$ref"] = edge.Item2 },
+        }));
+        Expect(EndfieldServerAssets.RefiningReturnDialogueFinish(graph) == 0, "the return dialogue success follows the exact submit or completed branch");
+        graph["nodes"]![3]!["_actionData"]!["syncSubmitToServerImmediately"] = true;
+        Expect(Throws(() => EndfieldServerAssets.RefiningReturnDialogueFinish(graph)), "the Prototype Parts submission belongs to the dialogue finish");
+        graph["nodes"]![3]!["_actionData"]!["syncSubmitToServerImmediately"] = false;
+        graph["nodes"]![9]!["finishId"] = 0;
+        Expect(Throws(() => EndfieldServerAssets.RefiningReturnDialogueFinish(graph)), "the cancel branch cannot share the success finish");
+
+        var tables = Path.Combine(root, "refining-return-tables");
+        Write(Path.Combine(tables, "ItemTable.json"), """
+            {"item_quest_e1m3_fixtool":{"id":"item_quest_e1m3_fixtool","type":13,"maxStackCount":1,"name":{"id":2}}}
+            """);
+        Write(Path.Combine(tables, "DialogSummaryTable.json"), """{"summary_e1m3_5_001":{"id":1}}""");
+        Write(Path.Combine(tables, "I18nTextTable_EN.json"), """{"1":"The crew give you the Prototype parts and documents.","2":"Prototype Parts"}""");
+        var submitPath = Path.Combine(tables, "SubmitItem.json");
+        var submit = JObject.Parse("""
+            {"submit_e1m3_fixtool":{"submitId":"submit_e1m3_fixtool","paramData":[{"type":1,"paramList":[
+              {"realType":0,"valueType":0,"valueStringList":["item_quest_e1m3_fixtool"]},
+              {"realType":0,"valueType":0,"valueIntList":[1]}]}]}}
+            """);
+        Write(submitPath, submit.ToString());
+        var crew = JObject.Parse("""
+            {"nodes":[{"$id":"0"},{"$id":"1","$type":"Beyond.Gameplay.DialogTreeExSummaryNode","_actionData":{"summaryId":"summary_e1m3_5_001"}}],
+             "connections":[{"_sourceNode":{"$ref":"0"},"_targetNode":{"$ref":"1"}}]}
+            """);
+        Expect(EndfieldServerAssets.RefiningReturnParts(tables, crew) == ("item_quest_e1m3_fixtool", 1),
+            "the crew summary identifies the source and the SubmitItem row supplies the quantity");
+        submit["submit_e1m3_fixtool"]!["paramData"]![0]!["paramList"]![1]!["valueIntList"]![0] = 2;
+        Write(submitPath, submit.ToString());
+        Expect(Throws(() => EndfieldServerAssets.RefiningReturnParts(tables, crew)), "the Prototype Parts bill must match the mounted quest item quantity");
     }
 
     private static void TestRefiningHandoffCallback()

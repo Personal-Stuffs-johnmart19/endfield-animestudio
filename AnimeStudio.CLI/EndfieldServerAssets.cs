@@ -405,7 +405,7 @@ namespace AnimeStudio.CLI
                 case "ValleyPacPlacement":
                     return ValleyPacPlacement(tableDir, jsonDir, storyDir);
                 case "RefiningTutorial":
-                    return RefiningTutorial(jsonDir, storyDir);
+                    return RefiningTutorial(tableDir, jsonDir, storyDir);
                 case "RefiningPlacement":
                     return RefiningPlacement(tableDir, jsonDir);
                 case "RefiningProduction":
