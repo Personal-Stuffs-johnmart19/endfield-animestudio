@@ -457,7 +457,7 @@ internal static class Program
             var writtenCrew = Path.Combine(server, "assets", "configs", "ValleyBppcCrew.json");
             var crewConfig = File.Exists(writtenCrew) ? File.ReadAllText(writtenCrew) : "";
             Expect(crewConfig.Contains("\"crew\": null", StringComparison.Ordinal) && crewConfig.Contains("\"repair\": null", StringComparison.Ordinal) &&
-                !crewConfig.Contains("\"exitObjectives\"", StringComparison.Ordinal),
+                !crewConfig.Contains("\"exitObjectives\"", StringComparison.Ordinal) && !crewConfig.Contains("\"exit\"", StringComparison.Ordinal),
                 "the server assets window exports empty BPPC crew bindings for a fixture without the Valley mission");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),

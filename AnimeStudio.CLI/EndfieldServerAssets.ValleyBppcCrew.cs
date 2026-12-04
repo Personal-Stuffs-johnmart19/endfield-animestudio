@@ -47,7 +47,11 @@ namespace AnimeStudio.CLI
                 ["repair"] = hasRepair ? Route(EmergencyRepairs) : JValue.CreateNull(),
             };
             if (exitObjectives != null)
+            {
                 result["exitObjectives"] = exitObjectives;
+                result["exit"] = BppcExitRoute(jsonDir, missionId, levelId, sceneId, (string)exitObjectives[0]["questId"]!,
+                    (string)exitObjectives[0]["conditionId"]!, EmergencyRepairs.QuestId, (string)exitObjectives[1]["questId"]!);
+            }
             return result;
 
             JArray ExitObjectives()
@@ -62,7 +66,6 @@ namespace AnimeStudio.CLI
                     throw new InvalidDataException("The BPPC exit must follow emergency repairs and lead to the Landbreaker encounter.");
                 Objective(exit, repair, exitCondition, 3, 1);
                 Objective(landbreakers, exit, landbreakersCondition, 3, 2);
-                // Ownership is needed while the gameplay routes for these objectives are still pending.
                 return new JArray(
                     new JObject { ["questId"] = exit, ["conditionId"] = exitCondition },
                     new JObject { ["questId"] = landbreakers, ["conditionId"] = landbreakersCondition });

@@ -995,7 +995,7 @@ internal static class EndfieldServerAssetsTests
              "scriptId":2100130042,"triggerSlot":80001,"center":[1.0,2.0,3.0],"yaw":0.0,"bounds":{"box":[10.0,2.5,7.5]},
              "dialogId":126,"finishId":0,"departEvent":"#a0582423","arrivalEvent":"#51fe17c9","arrivalAction":"7964adc9"}
             """)), "the export contains the authored quest, leader box and travel handshake");
-        Expect(original["repair"]?.Type == JTokenType.Null && original["exitObjectives"] == null,
+        Expect(original["repair"]?.Type == JTokenType.Null && original["exitObjectives"] == null && original["exit"] == null,
             "a release without emergency repairs keeps the original crew route");
         TestRepair();
         actions[5]["_shouldWaitForFinish"]!["constValue"] = false;
@@ -1066,7 +1066,13 @@ internal static class EndfieldServerAssetsTests
                 }),
             };
             ((JArray)layer["levelScriptBriefDataDict"]!).Add(new JArray(2100130046, brief));
+            ((JArray)layer["levelScriptBriefDataDict"]!).Add(new JArray(2100130031, new JObject
+            {
+                ["scriptId"] = 2100130031, ["levelScriptType"] = 1, ["maxStage"] = 3,
+            }));
+            layer["airWalls"] = JArray.Parse("""[{"scriptId":2100130031,"slotId":80003,"defaultOn":false,"polyLineWalls":[{}]}]""");
             Write(layerFile, layer.ToString());
+            var exitScript = WriteExitScript(Path.Combine(json, "LevelScriptData", level, "2100130031.json"));
             ((JArray)registry["dialogStrToNum"]!).Add(new JArray(repairName, 901));
             ((JArray)registry["dialogBriefInfo"]!).Add(new JArray(repairName, new JObject
             {
@@ -1085,6 +1091,24 @@ internal static class EndfieldServerAssetsTests
             Expect(JToken.DeepEquals(exported["exitObjectives"], JArray.Parse("""
                 [{"questId":"e1m3_q#50","conditionId":"c480f25b"},{"questId":"e1m3_q#69","conditionId":"2533377e"}]
                 """)), "the BPPC exit objectives are owned in authored quest order");
+            Expect(JToken.DeepEquals(exported["exit"], JObject.Parse("""
+                {"missionId":"e1m3","questId":"e1m3_q#50","conditionId":"c480f25b","predecessor":"e1m3_q#74","followUpQuestId":"e1m3_q#69",
+                 "value":1,"sceneId":21,"scriptId":2100130031,"triggerSlot":80001,"center":[1.0,2.0,3.0],"yaw":10.5,
+                 "bounds":{"box":[10.0,2.5,7.5]},"immediateEvent":"#9d960693","delayedEvent":"#518e4df4","delaySeconds":4.0,
+                 "wallActionId":20,"wallSlot":80003,"wallEnabledStage":1,"wallDisabledStage":2}
+                """)), "the BPPC exit exports the leader box, independent wall callbacks, stage transitions and authored successor");
+            var exitActions = exitScript["actionMap"]!["dataMap"]!["actionList"]!;
+            var immediate = exitActions.Single(node => (int?)node["_ID"] == 25);
+            immediate["_waitForCallback"] = false;
+            Expect(Throws(() => EndfieldServerAssets.BppcExitTrigger(exitScript)), "the immediate exit callback must wait for the server");
+            immediate["_waitForCallback"] = true;
+            var delay = exitActions.Single(node => (int?)node["_ID"] == 22);
+            delay["_seconds"]!["constValue"] = 0;
+            Expect(Throws(() => EndfieldServerAssets.BppcExitTrigger(exitScript)), "the other exit callback must follow the authored wait");
+            delay["_seconds"]!["constValue"] = 4;
+            var stages = exitActions.Single(node => (int?)node["_ID"] == 30);
+            stages["_caseIDList"]![2] = 32;
+            Expect(Throws(() => EndfieldServerAssets.BppcExitTrigger(exitScript)), "stage 2 must disable the exit wall on activation");
             path.RemoveAt(path.Count - 1);
             Write(missionFile, mission.ToString());
             Expect(Throws(() => EndfieldServerAssets.ValleyBppcCrew(json, story)), "emergency repairs require the exit encounter in the main path");
@@ -1127,6 +1151,67 @@ internal static class EndfieldServerAssetsTests
                 node["_eventName"]!["constValue"] = callback;
                 return node;
             }
+        }
+
+        JObject WriteExitScript(string path)
+        {
+            var data = JObject.Parse("""
+                {"headerList":[
+                    {"$type":"ScriptEvent_OnLeaderEnterTriggerVolume","_nextID":13,"_filterMode":true,"_validate":true,"_triggerSlotIdFilter":80001},
+                    {"$type":"ScriptEvent_OnScriptActive","_nextID":30,"_filterMode":false,"_validate":true},
+                    {"$type":"ScriptEvent_OnScriptStageChanged","_nextID":31,"_filterMode":true,"_validate":true,"_newStageFilter":2}],
+                 "actionList":[
+                    {"$type":"Split","_ID":13,"_nextID":-1,"_idList":[28,14]},
+                    {"$type":"BlendToCameraTransformWithoutBack","_ID":28,"_nextID":-1},
+                    {"$type":"WaitForSeconds","_ID":14,"_nextID":15,"_seconds":0.5},
+                    {"$type":"Play3DRadioAndWait","_ID":15,"_nextID":16,"_radioId":"radio_e1m3_14d5"},
+                    {"$type":"Split","_ID":16,"_nextID":-1,"_idList":[27,17]},
+                    {"$type":"Play3DRadio","_ID":27,"_nextID":-1,"_radioId":"radio_e1m3_35"},
+                    {"$type":"WaitForSeconds","_ID":17,"_nextID":18,"_seconds":1},
+                    {"$type":"EnemyPatrolStart","_ID":18,"_nextID":19},
+                    {"$type":"BlendOutFromCamera","_ID":19,"_nextID":20},
+                    {"$type":"AirWallEnable","_ID":20,"_nextID":21,"_enable":true},
+                    {"$type":"Split","_ID":21,"_nextID":-1,"_idList":[22,25]},
+                    {"$type":"WaitForSeconds","_ID":22,"_nextID":23,"_seconds":4},
+                    {"$type":"CallServer","_ID":23,"_nextID":-1,"_uid":"518e4df4","_eventName":"#518e4df4"},
+                    {"$type":"CallServer","_ID":25,"_nextID":-1,"_uid":"9d960693","_eventName":"#9d960693"},
+                    {"$type":"SwitchInt","_ID":30,"_nextID":-1,"_defaultID":0,"_caseValueList":[0,1,2],"_caseIDList":[-1,32,31],
+                     "_value":{"paramSource":-1,"idRef":55}},
+                    {"$type":"AirWallEnable","_ID":31,"_nextID":-1,"_enable":false},
+                    {"$type":"AirWallEnable","_ID":32,"_nextID":-1,"_enable":true}],
+                 "getterList":[{"$type":"GetLevelScriptStage","_ID":55,"_scriptPtr":{"paramSource":1002}}]}
+                """);
+            var exitHeaders = (JArray)data["headerList"]!;
+            var exitActions = (JArray)data["actionList"]!;
+            foreach (var node in exitHeaders.Concat(exitActions).Concat((JArray)data["getterList"]!))
+            {
+                var type = (string)node["$type"]!;
+                node["$type"] = "Beyond_Gameplay_Actions_" + type;
+                node["scopeMask"] = 1;
+                node["useGraphScope"] = true;
+                node["useCurrentScope"] = exitActions.Contains(node) && type is not ("Split" or "SwitchInt");
+                if (exitHeaders.Contains(node)) node["_triggerTarget"] = 0;
+                if (type == "AirWallEnable")
+                    node["_airWallPtr"] = new JObject { ["useSlotId"] = true, ["logicId"] = 0, ["slotId"] = 80003 };
+                if (type == "CallServer")
+                {
+                    node["_waitForCallback"] = true;
+                    node["_useCustomEvent"] = false;
+                    node["_withEventArgs"] = false;
+                }
+                foreach (var field in new[] { "_validate", "_triggerSlotIdFilter", "_newStageFilter", "_seconds", "_radioId", "_airWallPtr", "_enable", "_eventName" })
+                    if (node[field] is JToken value)
+                        node[field] = new JObject { ["paramSource"] = 0, ["constValue"] = value.DeepClone() };
+            }
+            var volumes = script["triggerVolumes"]!.DeepClone();
+            volumes[0]![1]!["shapeList"]![0]!["rotation"]!["y"] = 10.5;
+            var exit = new JObject
+            {
+                ["scriptId"] = 2100130031, ["startType"] = 1, ["endType"] = 1,
+                ["triggerVolumes"] = volumes, ["actionMap"] = new JObject { ["dataMap"] = data },
+            };
+            Write(path, exit.ToString());
+            return exit;
         }
 
         void WriteGraph(string dialogueName = name, bool append = false)
