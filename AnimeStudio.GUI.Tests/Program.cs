@@ -443,7 +443,7 @@ internal static class Program
             var writtenPlacement = Path.Combine(server, "assets", "configs", "RefiningPlacement.json");
             var placementConfig = File.Exists(writtenPlacement) ? File.ReadAllText(writtenPlacement) : "";
             Expect(placementConfig.Contains("\"placement\": null", StringComparison.Ordinal) &&
-                !placementConfig.Contains("\"mining\"", StringComparison.Ordinal),
+                !placementConfig.Contains("\"mining\"", StringComparison.Ordinal) && !placementConfig.Contains("\"grinder\"", StringComparison.Ordinal),
                 "the server assets window exports empty Refining Unit bindings for a fixture without the Valley mission");
             var writtenProduction = Path.Combine(server, "assets", "configs", "RefiningProduction.json");
             Expect(File.Exists(writtenProduction) && File.ReadAllText(writtenProduction).Contains("\"production\": null", StringComparison.Ordinal),

@@ -25,13 +25,14 @@ namespace AnimeStudio.CLI
             AddRoute(routes, missions, guideAssets, "e1m3", "e1m3_q#8", RefiningGuide);
             AddRoute(routes, missions, guideAssets, "e1m3", "e1m3_q#73", CharacterLevelGuide);
             AddRoute(routes, missions, guideAssets, "e1m3", MiningGuideQuest, MiningGuide);
+            AddRoute(routes, missions, guideAssets, "e1m3", GrinderGuideQuest, GrinderGuideGroup);
             return new JObject { ["routes"] = routes };
         }
 
         private static void AddRoute(JObject routes, string missions, string guideAssets, string missionId, string questId,
             string groupId)
         {
-            var needsMobile = groupId is TeamGuide or ValleyMapGuide or CharacterLevelGuide;
+            var needsMobile = groupId is TeamGuide or ValleyMapGuide or CharacterLevelGuide or GrinderGuideGroup;
             var keyedGuide = groupId is TeamGuide or ValleyMapGuide or RefiningGuide or MiningGuide;
             var keyCount = groupId == RefiningGuide ? 3 : keyedGuide ? 1 : 0;
             var missionFile = Path.Combine(missions, missionId + ".json");
@@ -41,7 +42,7 @@ namespace AnimeStudio.CLI
             var mission = Data(missionFile);
             var quest = mission["questDic"]?[questId];
             var mainPath = mission["mainPathQuests"] as JArray;
-            if ((groupId is CharacterLevelGuide or MiningGuide) && quest == null && mainPath?.Values<string>().Contains(questId) != true)
+            if ((groupId is CharacterLevelGuide or MiningGuide or GrinderGuideGroup) && quest == null && mainPath?.Values<string>().Contains(questId) != true)
                 return;
             var predecessors = quest?["prevQuestIdList"] as JArray;
             if (quest?["objectiveList"] is not JArray { Count: 1 } objectives ||
@@ -49,6 +50,7 @@ namespace AnimeStudio.CLI
                 predecessors is not { Count: 1 } || mission["questDic"]?[(string)predecessors[0]!] == null)
                 throw new InvalidDataException($"{groupId} needs one authored predecessor and one unrewarded objective.");
             var condition = objectives[0]["condition"];
+            if (groupId == GrinderGuideGroup) condition = GrinderGuideObjective(condition);
             if ((string?)condition?["$type"] != "Beyond.Gameplay.CheckGuideGroupComplete, Gameplay.Beyond" ||
                 (string?)condition?["_guideGroupId"]?["constValue"] != groupId ||
                 (int?)condition?["_completeType"]?["constValue"] != 0 ||
@@ -75,6 +77,10 @@ namespace AnimeStudio.CLI
                 (bool?)condition["useCurrentScope"] != false || mainPath == null ||
                 mainPath.Zip(mainPath.Skip(1)).Count(pair => (string?)pair.First == MiningPlacementQuest && (string?)pair.Second == questId) != 1))
                 throw new InvalidDataException($"{groupId} must follow Mining Rig placement in the Valley MAIN scene.");
+            if (groupId == GrinderGuideGroup && ((string?)predecessors[0] != DirectorMessageQuest || levelId != "map01_lv001" ||
+                (int?)mission["scope"] != 0 || (bool?)quest["overrideLevelId"] != false ||
+                mainPath == null || mainPath.Zip(mainPath.Skip(1)).Count(pair => (string?)pair.First == DirectorMessageQuest && (string?)pair.Second == questId) != 1))
+                throw new InvalidDataException($"{groupId} must follow Director Qin's message in the Valley MAIN scene.");
 
             if (!Directory.Exists(guideAssets))
                 throw new DirectoryNotFoundException($"QuestGuideRoutes needs the converted guide assets in {guideAssets}. Use --guide-assets to select that folder.");
@@ -152,6 +158,16 @@ namespace AnimeStudio.CLI
                         throw new InvalidDataException($"Guide asset {file} no longer follows the authored mining cache collection and mission close rule.");
                     closeMissionId = missionId;
                 }
+                else if (groupId == GrinderGuideGroup)
+                {
+                    var close = references?.SingleOrDefault(row => (long?)row["rid"] == closeRid);
+                    if (!MainGuideRule(rule, "InMainHud", "Beyond.Gameplay") || !MainGuideRule(close, "CheckMissionState", "Beyond.Gameplay") ||
+                        (string?)Constant(close, "_missionId") != missionId || (int?)Constant(close, "_comparer") != 0 ||
+                        (int?)Constant(close, "_targetMissionState") != 3 || (int?)group["clientEndActionId"] != -1 ||
+                        references == null || !HasGrinderGuidePath(asset, name, steps, references, startId))
+                        throw new InvalidDataException($"Guide asset {file} no longer follows the authored grinder craft and placement-mode paths.");
+                    closeMissionId = missionId;
+                }
                 else if (closeRid != -2 || (string?)start?["waitPanelOpenName"] != "EquipTech" ||
                          !RuleIs(rule, "OnUIPanelOpen", "Beyond.Gameplay.Conditions") ||
                          (int?)rule?["data"]?["_panelId"]?["paramSource"] != 0 ||
@@ -176,7 +192,7 @@ namespace AnimeStudio.CLI
                 {
                     TeamGuide => new JArray(5),
                     ValleyMapGuide => new JArray(0, 2),
-                    RefiningGuide or CharacterLevelGuide or MiningGuide => new JArray(),
+                    RefiningGuide or CharacterLevelGuide or MiningGuide or GrinderGuideGroup => new JArray(),
                     _ => new JArray(67, 253),
                 },
                 ["keyStep"] = keyedGuide,

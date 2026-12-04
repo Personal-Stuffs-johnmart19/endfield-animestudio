@@ -33,6 +33,8 @@ internal static class EndfieldServerAssetsTests
             TestValleyBppcAmbushActors();
             TestRefiningPlacement(root);
             TestValleyMining(root);
+            TestGrinderPlacement();
+            TestGrinderGuide();
             TestRefiningProduction(root);
             TestRefiningGuide(root);
             TestMiningGuide();
@@ -1850,7 +1852,7 @@ internal static class EndfieldServerAssetsTests
             {"modeName":"liquid","groupName":"group_furnance_liquid","isEnvMode":false}],"modeUnlockDefaultMap":{"normal":true,"liquid":false}}}
             """));
         var placement = EndfieldServerAssets.RefiningPlacement(tables, json)["placement"]!;
-        Expect(placement["mining"] == null, "partial Refining Unit corpora can omit mining");
+        Expect(placement["mining"] == null && placement["grinder"] == null, "partial Refining Unit corpora can omit mining and grinding");
         Expect((string?)placement["place"]?["conditionId"] == "test-place" && (string?)placement["power"]?["conditionId"] == "test-power" &&
             (float?)placement["area"]?["yaw"] == 359.4956f &&
             placement["furnace"]!["inputPorts"]!.Values<int>().SequenceEqual(new[] { 0, 1 }) &&
@@ -2006,6 +2008,131 @@ internal static class EndfieldServerAssetsTests
                 ["overrideLevelId"] = false, ["rewardId"] = "", ["objectiveConditionNum"] = 1,
                 ["objectiveList"] = new JArray(new JObject { ["condition"] = condition }),
             };
+        }
+    }
+
+    private static void TestGrinderPlacement()
+    {
+        var mission = JObject.Parse("""
+            {"missionId":"e1m3","levelId":"map01_lv001","scope":0,
+             "mainPathQuests":["e1m3_q#23","e1m3_q#34","e1m3_q#47","e1m3_q#24"]}
+            """);
+        var guide = Combine("8c698054", "{0} and {1}",
+            Condition("CheckGuideGroupComplete", "822c165f", """{"_guideGroupId":"guide_group_make_grinder","_completeType":0}"""),
+            Condition("HasItemCount", "c3e2c631", """{"_itemId":"item_port_grinder_1","_compareOperator":3,"_progressToCompare":1}"""));
+        var place = Combine("d7334ed3", "{0} or {1}",
+            Condition("CheckBuildingStateInArea", "1efaf36c", """
+                {"_facBuildingId":"grinder_1","_facStateType":1,"_targetCount":1,"_targetAreaId":"e1m3_013","_targetMapId":"map01_lv001"}
+                """),
+            Condition("CheckBuildingStateInArea", "05df0312", """
+                {"_facBuildingId":"grinder_1","_facStateType":0,"_targetCount":1,"_targetAreaId":"e1m3_013","_targetMapId":"map01_lv001"}
+                """));
+        var quests = new System.Collections.Generic.Dictionary<string, JToken>
+        {
+            ["e1m3_q#34"] = Quest("e1m3_q#34", "e1m3_q#23", guide),
+            ["e1m3_q#47"] = Quest("e1m3_q#47", "e1m3_q#34", place),
+        };
+        var areas = JObject.Parse("""
+            {"e1m3_013":{"missionAreaId":"e1m3_013","subDataParentId":2100130000,"activeOnTravelLine":false,
+              "shape":{"type":2,"position":{"x":-379.98,"y":118.304092,"z":-172.54},"radius":80,"size":{"x":70,"y":5,"z":75}}}}
+            """);
+        var building = JObject.Parse("""
+            {"templateId":"grinder_1","itemId":"item_port_grinder_1","size":[3,4,3],"powerCost":5,"bandwidth":2,"inputPorts":[0,1,2],"outputPorts":[0,1,2]}
+            """);
+        var binding = EndfieldServerAssets.RefiningGrinder(mission, quests, areas, building);
+        Expect((float?)binding["area"]?["bounds"]?["sphere"] == 80 && binding["area"]?["bounds"]?["box"] == null &&
+            (string?)binding["guide"]?["guideConditionId"] == "822c165f" && (string?)binding["guide"]?["kitConditionId"] == "c3e2c631" &&
+            binding["place"]!["states"]!.Select(state => (int)state["state"]!).SequenceEqual(new[] { 1, 0 }),
+            "grinder ownership pairs the guide and kit and uses the Idle/Normal sphere");
+        var crafter = JObject.Parse("""
+            {"modeMap":[{"modeName":"normal","groupName":"group_grinder_normal","isEnvMode":false}],"modeUnlockDefaultMap":{"normal":true}}
+            """);
+        Expect(EndfieldServerAssets.RefiningNormalGroup(crafter, "normal", "grinder_1") == "group_grinder_normal",
+            "the Shredding Unit uses its authored default non-environment recipe group");
+        crafter["modeUnlockDefaultMap"]!["normal"] = false;
+        Expect(Throws(() => EndfieldServerAssets.RefiningNormalGroup(crafter, "normal", "grinder_1")),
+            "a story Shredding Unit cannot use a locked mode");
+        guide["conditionEvalString"] = "{0} or {1}";
+        Expect(Throws(() => EndfieldServerAssets.RefiningGrinder(mission, quests, areas, building)), "the guide alone cannot replace the kit objective");
+        guide["conditionEvalString"] = "{0} and {1}";
+        areas["e1m3_013"]!["shape"]!["type"] = 1;
+        Expect(Throws(() => EndfieldServerAssets.RefiningGrinder(mission, quests, areas, building)), "legacy size fields cannot replace the grinder sphere");
+
+        static JObject Combine(string id, string expression, params JObject[] leaves)
+        {
+            var root = Condition("CombineCondition", id, "{}");
+            root["conditionEvalString"] = expression;
+            root["subConditions"] = new JArray(leaves);
+            return root;
+        }
+        static JObject Condition(string type, string id, string parameters)
+        {
+            var row = new JObject { ["$type"] = $"Beyond.Gameplay.{type}, Gameplay.Beyond", ["uniqueId"] = id,
+                ["scopeMask"] = 1, ["useCurrentScope"] = false, ["useGraphScope"] = true };
+            foreach (var field in JObject.Parse(parameters).Properties())
+                row[field.Name] = new JObject { ["constValue"] = field.Value.DeepClone() };
+            return row;
+        }
+        static JObject Quest(string id, string predecessor, JObject condition) => new()
+        {
+            ["questId"] = id, ["prevQuestIdList"] = new JArray(predecessor), ["overrideLevelId"] = false,
+            ["rewardId"] = "", ["objectiveConditionNum"] = 1, ["objectiveList"] = new JArray(new JObject { ["condition"] = condition }),
+        };
+    }
+
+    private static void TestGrinderGuide()
+    {
+        const string name = "guide_group_make_grinder";
+        const string actions = "Beyond.Gameplay.Actions";
+        const string data = "Beyond.Gameplay";
+        int[] ids = [30, 31, 1, 2, 4, 5, 6, 7, 8, 13, 14, 15, 16, 17, 18, 19];
+        int[] next = [31, 1, 2, 3, 5, 6, 7, 8, -1, 14, 15, 16, 17, 18, 19, -1];
+        var steps = new JArray(ids.Zip(next).Select(pair => new JObject
+        {
+            ["id"] = pair.First, ["nextStepId"] = pair.Second, ["isKeyStep"] = 0,
+        }));
+        Step(2)["startActionId"] = 24;
+        Step(7)["endActionId"] = 12;
+        Step(18)["endActionId"] = 23;
+        Step(8)["endActionId"] = 10;
+        Step(19)["endActionId"] = 21;
+        Step(16)["waitPanelOpenName"] = "RewardsPopUpForCraft";
+        Highlight(15, "List/InfoNode/craftNode/BuildBtn");
+        Highlight(7, "List/InfoNode/placeNode/ConfirmBtn");
+        Highlight(18, "List/InfoNode/placeNode/ConfirmBtn");
+        Highlight(8, "MainHudPanel/ExtraBg");
+        Highlight(19, "MainHudPanel/ExtraBg");
+        var refs = new JArray(
+            Rule(1, "CombineCondition", data, """{"conditionEvalString":"{0} or {1}","subConditions":[{"rid":2},{"rid":3}]}"""),
+            Rule(2, "PlayerHasItem", data, """{"_itemId":{"paramSource":0,"constValue":"item_port_grinder_1"},"_comparer":{"paramSource":0,"constValue":3},"_progressToCompare":{"paramSource":0,"constValue":1}}"""),
+            Rule(3, "PlayerHasItem", data, """{"_itemId":{"paramSource":0,"constValue":"item_crystal_shell"},"_comparer":{"paramSource":0,"constValue":4},"_progressToCompare":{"paramSource":0,"constValue":5}}"""),
+            Rule(24, "ScrollToBuildListTargetItem", actions, """{"_ID":24,"_buildingId":{"paramSource":0,"constValue":"grinder_1"}}"""),
+            Rule(12, "FacLockBuildPos", actions, """{"_ID":12,"_lockBuildPos":{"paramSource":0,"constValue":1}}"""),
+            Rule(23, "FacLockBuildPos", actions, """{"_ID":23,"_lockBuildPos":{"paramSource":0,"constValue":1}}"""),
+            Rule(10, "BlendOutFromCamera", actions, """{"_ID":10,"_nextID":11}"""),
+            Rule(21, "BlendOutFromCamera", actions, """{"_ID":21,"_nextID":22}"""),
+            Rule(11, "FacLockBuildPos", actions, """{"_ID":11,"_lockBuildPos":{"paramSource":0,"constValue":0}}"""),
+            Rule(22, "FacLockBuildPos", actions, """{"_ID":22,"_lockBuildPos":{"paramSource":0,"constValue":0}}"""));
+        var asset = JObject.Parse("""
+            {"$animestudio":{"pathId":-192534561854227284,"name":"guide_group_make_grinder","classId":114,"managedReferencesRegistryFullyDecoded":true},
+             "branchInfos":{"_keyData":[3],"_valueData":[{"id":3,"nextStepIfTrueId":4,"nextStepIfFalseId":13,"branchCondition":{"rid":1}}]}}
+            """);
+        asset["stepInfos"] = new JObject { ["_keyData"] = new JArray(ids) };
+        asset["dataMap"] = new JObject { ["actionList"] = new JArray(new[] { 24, 12, 23, 10, 21, 11, 22 }.Select(id => new JObject { ["rid"] = id })) };
+        Expect(EndfieldServerAssets.HasGrinderGuidePath(asset, name, steps, refs, 30), "the grinder guide has both craft and existing-kit paths into placement mode");
+        Step(17)["nextStepId"] = 19;
+        Expect(!EndfieldServerAssets.HasGrinderGuidePath(asset, name, steps, refs, 30), "the grinder guide cannot bypass the placement-mode confirm");
+
+        JToken Step(int id) => steps.Single(row => (int?)row["id"] == id);
+        void Highlight(int id, string path) => Step(id)["uiHighlightInfos"] = new JArray(new JObject { ["path"] = path });
+        static JObject Rule(int id, string name, string ns, string literal)
+        {
+            var fields = JObject.Parse(literal);
+            fields["exactTypeTreeDecoded"] = true;
+            fields["useCurrentScope"] = 0;
+            fields["useGraphScope"] = 1;
+            fields["scopeMask"] = 1;
+            return new JObject { ["rid"] = id, ["type"] = new JObject { ["class"] = name, ["ns"] = ns, ["asm"] = "Gameplay.Beyond" }, ["data"] = fields };
         }
     }
 

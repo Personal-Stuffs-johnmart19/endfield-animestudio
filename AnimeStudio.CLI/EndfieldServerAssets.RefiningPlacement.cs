@@ -73,13 +73,8 @@ namespace AnimeStudio.CLI
             var pylonRange = GridVector(pole?["rangeExtend"], "Electric Pylon range");
             Require(pylonRange.All(value => value > 0), "Electric Pylon positive range");
             const string normalMode = "normal";
-            var crafter = Table("FactoryMachineCrafterTable")[furnaceId];
-            if (crafter?["modeMap"] is not JArray modes || (bool?)crafter["modeUnlockDefaultMap"]?[normalMode] != true)
-                throw new InvalidDataException("The Refining Unit's normal mode is unavailable by default.");
-            var normal = modes.Where(row => (string?)row["modeName"] == normalMode).Take(2).ToArray();
-            if (normal.Length != 1 || (bool?)normal[0]["isEnvMode"] != false ||
-                (string?)normal[0]["groupName"] is not { Length: > 0 } normalGroup)
-                throw new InvalidDataException("The Refining Unit's normal production group has changed.");
+            var crafters = Table("FactoryMachineCrafterTable");
+            var normalGroup = RefiningNormalGroup(crafters[furnaceId], normalMode, furnaceId);
 
             var placement = new JObject
             {
@@ -94,6 +89,17 @@ namespace AnimeStudio.CLI
             {
                 var rig = Building("miner_1", "item_port_miner_1", 8, "WaterCollector", "tech_tundra_1_miner_1", false, 1, "item_crystal_shell");
                 placement["mining"] = RefiningMining(tableDir, jsonDir, mission, quests, areas?[sceneId.ToString(CultureInfo.InvariantCulture)], rig);
+            }
+            if (quests.ContainsKey(GrinderGuideQuest) || quests.ContainsKey(GrinderPlaceQuest) ||
+                (mission["mainPathQuests"] as JArray)?.Values<string>().Contains(GrinderGuideQuest, StringComparer.Ordinal) == true)
+            {
+                Require(sceneId == 21, "Valley grinder scene");
+                const string grinderId = "grinder_1";
+                var grinder = Building(grinderId, GrinderKit, 6, "ProducerWithEnv", "tech_tundra_1_grinder_1", craftIngredient: "item_crystal_shell");
+                var binding = RefiningGrinder(mission, quests, areas?[sceneId.ToString(CultureInfo.InvariantCulture)], grinder);
+                binding["normalMode"] = normalMode;
+                binding["normalGroup"] = RefiningNormalGroup(crafters[grinderId], normalMode, grinderId);
+                placement["grinder"] = binding;
             }
             return new JObject { ["placement"] = placement };
 
@@ -183,6 +189,17 @@ namespace AnimeStudio.CLI
             {
                 if (!valid) throw new InvalidDataException($"Refining Unit placement changed its {detail}.");
             }
+        }
+
+        internal static string RefiningNormalGroup(JToken? crafter, string mode, string building)
+        {
+            if (crafter?["modeMap"] is not JArray modes || (bool?)crafter["modeUnlockDefaultMap"]?[mode] != true)
+                throw new InvalidDataException($"The {building} production mode {mode} is unavailable by default.");
+            var normal = modes.Where(row => (string?)row["modeName"] == mode).Take(2).ToArray();
+            if (normal.Length != 1 || (bool?)normal[0]["isEnvMode"] != false ||
+                (string?)normal[0]["groupName"] is not { Length: > 0 } group)
+                throw new InvalidDataException($"The {building} production mode {mode} no longer has a unique normal recipe group.");
+            return group;
         }
     }
 }
