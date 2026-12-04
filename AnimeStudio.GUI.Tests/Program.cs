@@ -700,6 +700,20 @@ internal static class Program
                         { 200001402, 200001403, 200001404, 200001621, 200001622, 200001623, 200001624 }) &&
                     campEnemies.All(enemy => (int?)enemy["level"] == 14) && arrivals?["e1m6_q#3"] == null,
                     "the mounted server-assets GUI exports the seven Valley Camp placements without treating q3 as an arrival");
+                var outpost = passRoad?["outpost"];
+                var outpostApproach = outpost?["approach"];
+                var outpostFlight = outpostApproach?["teleport"];
+                Expect((string?)outpost?["missionId"] == "e1m6" && (string?)outpostApproach?["questId"] == "e1m6_q#2d7" &&
+                    (string?)outpostApproach["predecessor"] == "e1m6_q#2" && (string?)outpostApproach["conditionId"] == "7eddb002" &&
+                    (ulong?)outpostApproach["scriptId"] == 200020006 && (int?)outpostApproach["volumeSlot"] == 80001 &&
+                    (float?)outpostApproach["bounds"]?["sphere"] == 50f && (float?)outpostApproach["activationRadius"] == 125f &&
+                    (int?)outpostApproach["dialogId"] == 99 && outpostApproach["dialogOptionPaths"]?[0]?.Values<int>().SequenceEqual(new[] { 1172 }) == true &&
+                    outpostApproach["dialogFinishIds"]?.Values<int>().SequenceEqual(new[] { 0 }) == true &&
+                    (string?)outpostApproach["callbackEvent"] == "#48b7690f" && (int?)outpostFlight?["reason"] == 1002 &&
+                    (string?)outpostFlight["validationId"] == "TpForLs_200020006_457c76a1" &&
+                    outpostFlight["position"]?.Values<float>().SequenceEqual(new[] { -705f, 130.383f, 201f }) == true &&
+                    outpostFlight["rotation"]?.Values<float>().SequenceEqual(new[] { 359.2032f, 257.5055f, 359.9281f }) == true,
+                    "the mounted server-assets GUI keeps the outpost's quest gate, dialogue, and exact position and rotation");
                 Expect((int?)maymay?["dialogue"]?["dialogId"] == 90 && (int?)maymay["dialogue"]?["cancelFinishId"] == 2 &&
                     (int?)maymay["submission"]?["count"] == 10 && maymay["rockQuest"]?["rocks"] is JArray { Count: 2 } &&
                     (int?)maymay["bomb"]?["spawner"]?["slot"] == 40001 && (float?)maymay["bomb"]?["spawner"]?["carryRange"] == 30,

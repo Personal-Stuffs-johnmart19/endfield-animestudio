@@ -74,46 +74,15 @@ namespace AnimeStudio.CLI
                     expectedShape: 1, validationId: ValleyPassShelterValidation, trackingProxyId: "kajia_map01_e1m5lead");
                 route["shelter"] = ValleyPassShelter(tableDir, jsonDir, storyDir, quests, shelter);
             }
+            if (ValleyCampOutpost(jsonDir, storyDir) is { } outpost) route["outpost"] = outpost;
             result["route"] = route;
             return result;
 
             JObject DialogueTrigger(string questId, string predecessor, string conditionId, ulong scriptId, long hash, string headerUid,
                 string actionUid, string dialogue, string callback, int dialogNumber, int expectedShape, float activationRadius = 125f,
-                string? validationId = null, bool allowSphereYaw = false, string? trackingProxyId = null)
-            {
-                var objective = Only(quests[questId]["objectiveList"]);
-                var condition = objective?["condition"];
-                var tracker = Only(objective?["trackingInfoList"]);
-                if (!MainCondition(condition, conditionId, ServerPlaceholder) || (int?)condition?["_comparer"]?["constValue"] != 0 ||
-                    (int?)condition?["_progressToCompare"]?["constValue"] != 1 || (string?)tracker?["sceneId"] != ValleyPassDestination)
-                    throw new InvalidDataException($"{questId} has a different Valley Pass placeholder or tracker.");
-                var script = ValleyPassRoadScript(jsonDir, layer, scriptId, hash);
-                var actionType = validationId == null ? "StartDialogAction" : "StartDialogAndTeleportAction";
-                var action = ValleyPassLeaderAction(script, headerUid, actionType, actionUid, dialogue, callback);
-                var (center, yaw, bounds) = BppcLeaderGeometry(script, ValleyPassSlot, expectedShape, allowSphereYaw);
-                var (activeCenter, activeRadius) = BridgeInspectionSphere(script["activeShapeList"], activationRadius);
-                var trackingMatches = trackingProxyId == null ? CommVectorMatches(center, CommVector(tracker["trackingPos"])) :
-                    ValleyPassShelterTracker(tracker, trackingProxyId);
-                if (!CommVectorMatches(center, activeCenter) || !trackingMatches)
-                    throw new InvalidDataException($"{questId} has different centers for its leader volume, activation sphere, or tracker.");
-                var (paths, finishes) = ValleyPassRoadDialogueContract(jsonDir, storyDir, dialogue, dialogNumber);
-                var route = new JObject
-                {
-                    ["questId"] = questId, ["predecessor"] = predecessor, ["conditionId"] = conditionId, ["scriptId"] = scriptId,
-                    ["volumeSlot"] = ValleyPassSlot, ["volumeCenter"] = new JArray(center),
-                    ["bounds"] = expectedShape == 1 ? new JObject
-                    {
-                        ["orientedBox"] = new JObject { ["half"] = bounds["box"]!.DeepClone(), ["yaw"] = yaw },
-                    } : bounds,
-                    ["activationCenter"] = new JArray(activeCenter), ["activationRadius"] = activeRadius, ["callbackEvent"] = callback,
-                    ["dialogId"] = dialogNumber, ["dialogFinishIds"] = finishes, ["dialogOptionPaths"] = paths,
-                };
-                if (validationId != null)
-                    route.Add("teleport", ValleyPassRoadLanding(jsonDir, action, validationId, actionUid));
-                else if ((bool?)BppcScriptConstant(action, "_shouldWaitForFinish") != true)
-                    throw new InvalidDataException("The Valley Pass aftermath script must await its dialogue and choice.");
-                return route;
-            }
+                string? validationId = null, bool allowSphereYaw = false, string? trackingProxyId = null) =>
+                ValleyPassDialogueTrigger(jsonDir, storyDir, layer, quests[questId], predecessor, conditionId, scriptId, hash, headerUid,
+                    actionUid, dialogue, callback, dialogNumber, expectedShape, activationRadius, validationId, allowSphereYaw, trackingProxyId);
 
             JObject Encounter(string id, string predecessor, string conditionId, (ulong, string, int)[] actors, bool respawnable)
             {
@@ -126,6 +95,46 @@ namespace AnimeStudio.CLI
                     ["enemies"] = ExportValleyPassBaseEnemies(tableDir, jsonDir, actors, respawnable),
                 };
             }
+        }
+
+        private static JObject ValleyPassDialogueTrigger(string jsonDir, string storyDir, JToken layer, JToken quest,
+            string predecessor, string conditionId, ulong scriptId, long hash, string headerUid, string actionUid, string dialogue,
+            string callback, int dialogNumber, int expectedShape, float activationRadius = 125f, string? validationId = null,
+            bool allowSphereYaw = false, string? trackingProxyId = null, ulong validationParent = 200010000)
+        {
+            var questId = (string)quest["questId"]!;
+            var objective = Only(quest["objectiveList"]);
+            var condition = objective?["condition"];
+            var tracker = Only(objective?["trackingInfoList"]);
+            if (!MainCondition(condition, conditionId, ServerPlaceholder) || (int?)condition?["_comparer"]?["constValue"] != 0 ||
+                (int?)condition?["_progressToCompare"]?["constValue"] != 1 || (string?)tracker?["sceneId"] != ValleyPassDestination)
+                throw new InvalidDataException($"{questId} has a different Valley Pass placeholder or tracker.");
+            var script = ValleyPassRoadScript(jsonDir, layer, scriptId, hash);
+            var actionType = validationId == null ? "StartDialogAction" : "StartDialogAndTeleportAction";
+            var action = ValleyPassLeaderAction(script, headerUid, actionType, actionUid, dialogue, callback);
+            var (center, yaw, bounds) = BppcLeaderGeometry(script, ValleyPassSlot, expectedShape, allowSphereYaw);
+            var (activeCenter, activeRadius) = BridgeInspectionSphere(script["activeShapeList"], activationRadius);
+            var trackingMatches = trackingProxyId == null ? CommVectorMatches(center, CommVector(tracker["trackingPos"])) :
+                ValleyPassShelterTracker(tracker, trackingProxyId);
+            if (!CommVectorMatches(center, activeCenter) || !trackingMatches)
+                throw new InvalidDataException($"{questId} has different centers for its leader volume, activation sphere, or tracker.");
+            var (paths, finishes) = ValleyPassRoadDialogueContract(jsonDir, storyDir, dialogue, dialogNumber);
+            var route = new JObject
+            {
+                ["questId"] = questId, ["predecessor"] = predecessor, ["conditionId"] = conditionId, ["scriptId"] = scriptId,
+                ["volumeSlot"] = ValleyPassSlot, ["volumeCenter"] = new JArray(center),
+                ["bounds"] = expectedShape == 1 ? new JObject
+                {
+                    ["orientedBox"] = new JObject { ["half"] = bounds["box"]!.DeepClone(), ["yaw"] = yaw },
+                } : bounds,
+                ["activationCenter"] = new JArray(activeCenter), ["activationRadius"] = activeRadius, ["callbackEvent"] = callback,
+                ["dialogId"] = dialogNumber, ["dialogFinishIds"] = finishes, ["dialogOptionPaths"] = paths,
+            };
+            if (validationId != null)
+                route.Add("teleport", ValleyPassRoadLanding(jsonDir, action, validationId, actionUid, validationParent));
+            else if ((bool?)BppcScriptConstant(action, "_shouldWaitForFinish") != true)
+                throw new InvalidDataException("The Valley Pass aftermath script must await its dialogue and choice.");
+            return route;
         }
 
         private static bool HasValleyPassRoadQuests(IReadOnlyDictionary<string, JToken> quests)
@@ -176,14 +185,14 @@ namespace AnimeStudio.CLI
             return script;
         }
 
-        private static JObject ValleyPassRoadLanding(string jsonDir, JToken action, string validationId, string actionId)
+        private static JObject ValleyPassRoadLanding(string jsonDir, JToken action, string validationId, string actionId, ulong validationParent)
         {
             var validation = Data(Path.Combine(jsonDir, "GameplayConfig", "LevelScriptTeleportValidationDataTable.json"))
                 ["teleportValidationDatas"]?[validationId];
             if ((int?)action["levelIdStr"]?["paramSource"] != 1000 ||
                 (string?)BppcScriptConstant(action, "teleportId") != validationId ||
-                (validationId == ValleyPassSecondRoadValidation && (int?)BppcScriptConstant(action, "teleportUIType") != 0) ||
-                (string?)validation?["id"] != validationId || (ulong?)validation["subDataParentId"] != 200010000 ||
+                ((validationId is ValleyPassSecondRoadValidation or ValleyCampOutpostValidation) && (int?)BppcScriptConstant(action, "teleportUIType") != 0) ||
+                (string?)validation?["id"] != validationId || (ulong?)validation["subDataParentId"] != validationParent ||
                 (string?)validation["sceneId"] != ValleyPassDestination || (int?)validation["teleportReason"] != ValleyPassRoadReason ||
                 (int?)validation["uiTypeOut"] != 0 || (float?)validation["deviation"] != 0f ||
                 (bool?)validation["keepAnim"] != false || (bool?)validation["keepCam"] != false)
@@ -240,6 +249,8 @@ namespace AnimeStudio.CLI
                 return ValleyPassSecondDialogueContract(graph, options, dialogue);
             if (dialogue is ValleyPassShelterApproachDialogue or ValleyPassShelterAjiDialogue or ValleyPassShelterSothDialogue)
                 return ValleyPassShelterDialogueContract(graph, options, dialogue);
+            if (dialogue == ValleyCampOutpostDialogue)
+                return ValleyCampOutpostDialogueContract(graph, options);
             if (dialogue == ValleyPassRoadDialogue)
             {
                 var nodes = RootedDialogueNodes(graph, 2, ["TransitionNode", "TreeCinematicNode", "TreeFinishNode"],

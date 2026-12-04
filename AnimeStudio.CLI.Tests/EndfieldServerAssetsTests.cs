@@ -36,6 +36,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyPassRoadCount(root);
             TestValleyPassShelterChoices();
             TestValleyCampFightCount(root);
+            TestValleyCampOutpostPrerequisite(root);
             TestValleyBridgeRadioScript();
             TestValleyBridgeSwitchPower();
             TestRefiningDialogue(root);
@@ -1411,6 +1412,26 @@ internal static class EndfieldServerAssetsTests
         enemies[6]!["logicId"] = 200001625;
         File.WriteAllText(path, mission.ToString());
         Expect(Throws(() => EndfieldServerAssets.MissionDefinitions(json)), "the Valley Camp fight rejects a different base-scene placement");
+    }
+
+    private static void TestValleyCampOutpostPrerequisite(string root)
+    {
+        var json = Path.Combine(root, "valley-camp-outpost");
+        Expect(EndfieldServerAssets.ValleyCampOutpost(json, root) == null, "a version without the Valley Camp mission exports no outpost route");
+        var dir = Path.Combine(json, "MissionRuntimeAsset");
+        Directory.CreateDirectory(dir);
+        var mission = JObject.Parse("""
+            {"missionId":"e1m6","missionType":0,"scope":0,"missionChapterBitmask":1,"levelId":"map01_lv002",
+             "mainPathQuests":["e1m6_q#0d5","e1m6_q#1","e1m6_q#2","e1m6_q#2d7"],"questDic":{
+               "e1m6_q#2":{"questId":"e1m6_q#2","questType":0,"overrideLevelId":false,"rewardId":"",
+                 "objectiveConditionNum":1,"objectiveList":[{}],"prevQuestIdList":["e1m6_q#1"]},
+               "e1m6_q#2d7":{"questId":"e1m6_q#2d7","questType":0,"overrideLevelId":false,"rewardId":"",
+                 "objectiveConditionNum":1,"objectiveList":[{}],"prevQuestIdList":["e1m6_q#1"]}
+             }}
+            """);
+        File.WriteAllText(Path.Combine(dir, "e1m6.json"), mission.ToString());
+        Expect(Throws(() => EndfieldServerAssets.ValleyCampOutpost(json, root)),
+            "the Valley Camp outpost cannot use the briefing quest in place of the seven-enemy encounter");
     }
 
     private static void TestValleyBridgePower(string root)
