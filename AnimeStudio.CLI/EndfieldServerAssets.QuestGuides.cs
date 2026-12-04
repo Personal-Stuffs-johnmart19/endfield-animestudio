@@ -15,6 +15,8 @@ namespace AnimeStudio.CLI
         private const string RefiningGuide = "guide_group_open_furnance";
         private const string CharacterLevelGuide = "guide_group_char_levelup";
         private const string ValleyHubMarker = "fac_mark_domain_1_hub";
+        private const string BridgeAdventureGuide = "guide_group_adventure_book";
+        private const string BridgeAdventureQuest = "e1m4_q#18";
 
         internal static JObject QuestGuideRoutes(string missions, string guideAssets)
         {
@@ -28,13 +30,14 @@ namespace AnimeStudio.CLI
             AddRoute(routes, missions, guideAssets, "e1m3", GrinderGuideQuest, GrinderGuideGroup);
             AddRoute(routes, missions, guideAssets, "e1m3", OpenGrinderQuest, OpenGrinderGuide);
             AddRoute(routes, missions, guideAssets, "e1m3", SemyonWeaponQuest, SemyonWeaponGuide);
+            AddRoute(routes, missions, guideAssets, BridgeMission, BridgeAdventureQuest, BridgeAdventureGuide);
             return new JObject { ["routes"] = routes };
         }
 
         private static void AddRoute(JObject routes, string missions, string guideAssets, string missionId, string questId,
             string groupId)
         {
-            var needsMobile = groupId is TeamGuide or ValleyMapGuide or CharacterLevelGuide or GrinderGuideGroup or SemyonWeaponGuide;
+            var needsMobile = groupId is TeamGuide or ValleyMapGuide or CharacterLevelGuide or GrinderGuideGroup or SemyonWeaponGuide or BridgeAdventureGuide;
             var keyedGuide = groupId is TeamGuide or ValleyMapGuide or RefiningGuide or MiningGuide or SemyonWeaponGuide;
             var keyCount = groupId switch { RefiningGuide => 3, SemyonWeaponGuide => 2, _ => keyedGuide ? 1 : 0 };
             var missionFile = Path.Combine(missions, missionId + ".json");
@@ -44,7 +47,7 @@ namespace AnimeStudio.CLI
             var mission = Data(missionFile);
             var quest = mission["questDic"]?[questId];
             var mainPath = mission["mainPathQuests"] as JArray;
-            if ((groupId is CharacterLevelGuide or MiningGuide or GrinderGuideGroup or OpenGrinderGuide or SemyonWeaponGuide) &&
+            if ((groupId is CharacterLevelGuide or MiningGuide or GrinderGuideGroup or OpenGrinderGuide or SemyonWeaponGuide or BridgeAdventureGuide) &&
                 quest == null && mainPath?.Values<string>().Contains(questId) != true)
                 return;
             var predecessors = quest?["prevQuestIdList"] as JArray;
@@ -96,6 +99,12 @@ namespace AnimeStudio.CLI
                 (bool?)condition["useCurrentScope"] != false || mainPath == null ||
                 mainPath.Zip(mainPath.Skip(1)).Count(pair => (string?)pair.First == SemyonTalkQuest && (string?)pair.Second == questId) != 1))
                 throw new InvalidDataException($"{groupId} must follow Semyon's dialogue in the Valley MAIN scene.");
+            if (groupId == BridgeAdventureGuide && ((int?)mission["scope"] != 0 || levelId != BridgeLevel ||
+                !MainCondition(condition, "df91fb0f", "Beyond.Gameplay.CheckGuideGroupComplete, Gameplay.Beyond") ||
+                !BridgeChainQuest(quest, BridgeAdventureQuest, BridgeRepairFollowUp, 1) ||
+                !BridgeChainQuest(mission["questDic"]?["e1m4_q#20"], "e1m4_q#20", BridgeAdventureQuest, 0) ||
+                mainPath == null || !mainPath.Values<string>().TakeLast(3).SequenceEqual(new[] { BridgeRepairFollowUp, BridgeAdventureQuest, "e1m4_q#20" })))
+                throw new InvalidDataException($"{groupId} must follow the Valley bridge lowering and precede the last bridge quest.");
 
             if (!Directory.Exists(guideAssets))
                 throw new DirectoryNotFoundException($"QuestGuideRoutes needs the converted guide assets in {guideAssets}. Use --guide-assets to select that folder.");
@@ -202,6 +211,15 @@ namespace AnimeStudio.CLI
                         throw new InvalidDataException($"Guide asset {file} no longer follows the authored weapon equip and upgrade-panel paths.");
                     closeMissionId = missionId;
                 }
+                else if (groupId == BridgeAdventureGuide)
+                {
+                    var close = references?.SingleOrDefault(row => (long?)row["rid"] == closeRid);
+                    if (!MainGuideRule(rule, "InMainHud", "Beyond.Gameplay") || !MainGuideRule(close, "CheckMissionState", "Beyond.Gameplay") ||
+                        (string?)Constant(close, "_missionId") != missionId || (int?)Constant(close, "_comparer") != 0 ||
+                        (int?)Constant(close, "_targetMissionState") != 3 || !HasBridgeAdventureGuidePath(asset, name, steps, startId))
+                        throw new InvalidDataException($"Guide asset {file} no longer follows the authored Adventure Book panels and mission close.");
+                    closeMissionId = missionId;
+                }
                 else if (closeRid != -2 || (string?)start?["waitPanelOpenName"] != "EquipTech" ||
                          !RuleIs(rule, "OnUIPanelOpen", "Beyond.Gameplay.Conditions") ||
                          (int?)rule?["data"]?["_panelId"]?["paramSource"] != 0 ||
@@ -226,6 +244,7 @@ namespace AnimeStudio.CLI
                 {
                     TeamGuide => new JArray(5),
                     ValleyMapGuide => new JArray(0, 2),
+                    BridgeAdventureGuide => new JArray(652),
                     RefiningGuide or CharacterLevelGuide or MiningGuide or GrinderGuideGroup or OpenGrinderGuide or SemyonWeaponGuide => new JArray(),
                     _ => new JArray(67, 253),
                 },
@@ -235,6 +254,36 @@ namespace AnimeStudio.CLI
             if (closeMissionId != null)
                 route["closeMissionId"] = closeMissionId;
             routes.Add(groupId, route);
+        }
+
+        private static bool HasBridgeAdventureGuidePath(JToken asset, string name, JArray steps, int? start)
+        {
+            var controller = name == BridgeAdventureGuide + "_ct";
+            var pathId = name switch
+            {
+                BridgeAdventureGuide => 5462951357912086646L,
+                BridgeAdventureGuide + "_ct" => -4778770162241331762L,
+                BridgeAdventureGuide + "_mb" => -4893726404770815477L,
+                _ => 0L,
+            };
+            var origin = asset["$animestudio"];
+            int[] route = controller ? [3, 4, 8, 9, 10, 11, 12, 13, 14, 15] : [2, 3, 4, 5, 6, 7, 8, 9, 10];
+            if (pathId == 0 || (long?)origin?["pathId"] != pathId || (int?)origin["classId"] != 114 ||
+                (string?)origin["name"] != name || (bool?)origin["managedReferencesRegistryFullyDecoded"] != true || start != route[0] ||
+                (int?)asset["groupInfo"]?["clientEndActionId"] != -1 || asset["branchInfos"]?["_valueData"] is not JArray { Count: 0 } ||
+                asset["branchInfos"]?["_keyData"] is not JArray { Count: 0 } || steps.Count != route.Length ||
+                asset["stepInfos"]?["_keyData"] is not JArray keys || !keys.Values<int>().SequenceEqual(route))
+                return false;
+            for (var index = 0; index < route.Length; index++)
+            {
+                var id = route[index];
+                var panel = id == (controller ? 8 : 3) ? "AdventureBook" :
+                    id == (controller ? 12 : 7) ? "AdventureDaily" : id == route[^1] ? "AdventureTraining" : "";
+                if ((int?)steps[index]["id"] != id || (int?)steps[index]["nextStepId"] != (index + 1 < route.Length ? route[index + 1] : -1) ||
+                    (string?)steps[index]["waitPanelOpenName"] != panel)
+                    return false;
+            }
+            return true;
         }
 
         internal static bool HasMiningGuidePath(JToken asset, string name, JArray steps, int? start)

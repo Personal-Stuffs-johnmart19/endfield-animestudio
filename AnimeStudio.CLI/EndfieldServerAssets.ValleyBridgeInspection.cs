@@ -85,6 +85,13 @@ namespace AnimeStudio.CLI
 
             var template = Data(Path.Combine(jsonDir, "Interactive", "InteractiveData", "data_int_switch_electric.json"));
             var (actorRadius, actorOffset) = BridgeSwitchObserver(template, actor);
+            var switchOverrides = (actor["componentProperties"] as JArray)?.SingleOrDefault(pair =>
+                pair is JArray { Count: 2 } && (int?)pair[0] == 133)?[1];
+            if (template["propertyIdToKeyMap"] is not JArray actorKeys ||
+                !actorKeys.Any(pair => pair is JArray { Count: 2 } && (int?)pair[0] == 3 && (string?)pair[1] == "state") ||
+                !BitProperty(template["saveProperties"], "state", 3, 0) || !BitProperty(actor["properties"], "state", 3, 0) ||
+                !BitProperty(switchOverrides, "is_do_once", 1, 1))
+                throw new InvalidDataException("The Valley bridge switch no longer has its authored one-shot integer state.");
             var inspection = new JObject
             {
                 ["questId"] = BridgeInspectionQuest, ["conditionId"] = BridgeInspectionCondition, ["predecessor"] = BridgeWaveFollowUpQuest,
@@ -101,6 +108,7 @@ namespace AnimeStudio.CLI
                 ["missionId"] = BridgeMission, ["sceneId"] = BridgeScene, ["inspection"] = inspection,
                 ["survey"] = ValleyBridgeSurvey(jsonDir, storyDir, missionLayer, quests),
                 ["repair"] = BridgeSwitchRepair(quests.GetValueOrDefault(BridgeRepairQuest), quests.GetValueOrDefault(BridgeRepairFollowUp)),
+                ["lowering"] = BridgeLowering(jsonDir, missionLayer, quests.GetValueOrDefault(BridgeRepairFollowUp)),
             };
             return result;
         }
@@ -198,13 +206,13 @@ namespace AnimeStudio.CLI
             (string?)condition?["_key"]?["constValue"] == key && (bool?)condition?["_value"]?["constValue"] == true &&
             (int?)condition?["_comparer"]?["constValue"] == 0;
 
-        private static JToken BridgeInspectionScriptData(string jsonDir, JToken layer, ulong scriptId, int type, long hash, out JToken brief)
+        private static JToken BridgeInspectionScriptData(string jsonDir, JToken layer, ulong scriptId, int type, long hash, out JToken brief, int maxStage = 1)
         {
             var row = (layer["levelScriptBriefDataDict"] as JArray)?.SingleOrDefault(pair =>
                 pair is JArray { Count: 2 } && (ulong?)pair[0] == scriptId)?[1];
             var script = Data(Path.Combine(jsonDir, "LevelScriptData", BridgeLevel, FormattableString.Invariant($"{scriptId}.json")));
             if ((ulong?)row?["scriptId"] != scriptId || (int?)row["levelScriptType"] != type ||
-                (int?)row["maxStage"] != 1 || (long?)row["dataPath"]?["hash"] != hash ||
+                (int?)row["maxStage"] != maxStage || (long?)row["dataPath"]?["hash"] != hash ||
                 (ulong?)script["scriptId"] != scriptId || (int?)script["startType"] != type)
                 throw new InvalidDataException($"Valley bridge script {scriptId} no longer matches the authored mission layer.");
             brief = row;

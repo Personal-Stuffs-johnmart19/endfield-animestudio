@@ -717,6 +717,21 @@ internal static class Program
                 var bridgeRepair = switchRoute?["repair"];
                 Expect((string?)bridgeRepair?["questId"] == "e1m4_q#16" && (string?)bridgeRepair["conditionId"] == "b53c8baf" &&
                     (int?)bridgeRepair["target"] == 2, "the mounted server-assets GUI writes the authored bridge repair objective");
+                var lowering = switchRoute?["lowering"];
+                Expect((string?)lowering?["questId"] == "e1m4_q#17" && (string?)lowering["conditionId"] == "c841756e" &&
+                    (ulong?)lowering["scriptId"] == 2100170009 && (int?)lowering["triggerSlot"] == 80001 &&
+                    (float?)lowering["triggerRadius"] == 25f && (float?)lowering["activationRadius"] == 125f &&
+                    (string?)lowering["beginEvent"] == "#44685d61" && (string?)lowering["blackoutEvent"] == "#e2e0953a" &&
+                    (string?)lowering["resumeEvent"] == "#7d739247" && (string?)lowering["arrivalEvent"] == "#6c17b86f" &&
+                    (string?)lowering["actionId"] == "30ce631c" &&
+                    lowering["landingPosition"] is JArray landing && landing.Values<float>().SequenceEqual(new[] { -535.82f, 121.2f, -168.89f }) &&
+                    lowering["landingRotation"] is JArray rotation && rotation.Values<float>().SequenceEqual(new[] { 0f, 285f, 0f }),
+                    "the mounted server-assets GUI writes the bridge-lowering callbacks, receiver and verified adjacent pose");
+                var adventure = routes?["guide_group_adventure_book"];
+                Expect((string?)adventure?["questId"] == "e1m4_q#18" && (string?)adventure["conditionId"] == "df91fb0f" &&
+                    (string?)adventure["predecessor"] == "e1m4_q#17" && (string?)adventure["closeMissionId"] == "e1m4" &&
+                    (bool?)adventure["keyStep"] == false && adventure["requiredSystems"] is JArray unlocks &&
+                    unlocks.Values<int>().SequenceEqual(new[] { 652 }), "the mounted server-assets GUI writes the Adventure Book guide after lowering");
                 var bridgeArrival = ReadConfig("QuestArrivals")["routes"]?["e1m4_q#5"];
                 Expect((long?)survey?["scriptId"] == 2100170011L && (int?)survey["slot"] == 80001 && (int?)survey["stage"] == 1 &&
                     (string?)survey["stageConditionId"] == "205fc4ce" && (string?)survey["powerConditionId"] == "c400fa3f" &&

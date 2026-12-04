@@ -1216,7 +1216,10 @@ internal static class EndfieldServerAssetsTests
             """);
         var followUp = JObject.Parse("""
             {"questId":"e1m4_q#17","questType":0,"overrideLevelId":false,"rewardId":"","objectiveConditionNum":1,
-             "prevQuestIdList":["e1m4_q#16"],"objectiveList":[{}]}
+             "prevQuestIdList":["e1m4_q#16"],"objectiveList":[{"condition":{
+               "$type":"Beyond.Gameplay.GameConditionServerPlaceHolder, Gameplay.Beyond","uniqueId":"c841756e",
+               "scopeMask":1,"useCurrentScope":false,"useGraphScope":true,
+               "_comparer":{"constValue":3},"_progressToCompare":{"constValue":1}}}]}
             """);
         var binding = EndfieldServerAssets.BridgeSwitchRepair(repair, followUp);
         Expect(binding.Count == 3 && (string?)binding["questId"] == "e1m4_q#16" &&
@@ -1226,6 +1229,14 @@ internal static class EndfieldServerAssetsTests
         Expect(Throws(() => EndfieldServerAssets.BridgeSwitchRepair(repair, followUp)),
             "repair must precede the switch activation quest");
         followUp["prevQuestIdList"]![0] = "e1m4_q#16";
+        EndfieldServerAssets.ValidateBridgeLoweringObjective(followUp);
+        followUp["objectiveList"]![0]!["condition"]!["_progressToCompare"]!["constValue"] = 2;
+        Expect(Throws(() => EndfieldServerAssets.ValidateBridgeLoweringObjective(followUp)),
+            "bridge lowering requires its authored one-unit MAIN objective");
+        followUp["objectiveList"]![0]!["condition"]!["_progressToCompare"]!["constValue"] = 1;
+        followUp["objectiveList"]![0]!["condition"]!["scopeMask"] = 2;
+        Expect(Throws(() => EndfieldServerAssets.ValidateBridgeLoweringObjective(followUp)),
+            "bridge lowering rejects a dimension-scoped objective");
         repair["objectiveList"]![0]!["condition"]!["_comparer"]!["constValue"] = 0;
         Expect(Throws(() => EndfieldServerAssets.BridgeSwitchRepair(repair, followUp)),
             "a different comparer cannot replace the authored repair condition");
