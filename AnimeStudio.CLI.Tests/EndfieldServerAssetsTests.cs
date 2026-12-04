@@ -33,6 +33,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyBridgeSurveyArrival(root);
             TestValleyBridgePower(root);
             TestValleyBridgeRadioScript();
+            TestValleyBridgeSwitchPower();
             TestRefiningDialogue(root);
             TestRefiningReturn(root);
             TestOrigocrustTurnIn();
@@ -1290,6 +1291,47 @@ internal static class EndfieldServerAssetsTests
             "the Electric Nexus cannot silently round a fractional grid origin");
         Expect(Throws(() => EndfieldServerAssets.BridgePortOrigin([-527, 121, -157], [0, 0, 0], size, portCenter, portHalf, portYaw)),
             "a foreign Electric Nexus target cannot bind the bridge port quest");
+    }
+
+    private static void TestValleyBridgeSwitchPower()
+    {
+        var template = JObject.Parse("""
+            {
+                "id": "int_switch_electric",
+                "propertyIdToKeyMap": [[16, "has_power"]],
+                "propertyKeyToIdMap": [["has_power", 16]],
+                "saveProperties": [{"key": "has_power", "value": {"type": 1, "valueArray": [{"valueBit64": 0}]}}],
+                "componentList": [{
+                    "$type": "Beyond_Gameplay_Core_GameplayElectricityNodeComponentData",
+                    "propertyList": [
+                        {"key": "type", "value": {"type": 3, "valueArray": [{"valueBit64": 2}]}},
+                        {"key": "power_generated", "value": {"type": 1, "valueArray": [{"valueBit64": 0}]}},
+                        {"key": "connected_node_list", "value": {"type": 14, "valueArray": []}}
+                    ]
+                }]
+            }
+            """);
+        var actor = JObject.Parse("""
+            {
+                "levelLogicId": 2100021144,
+                "entityDataIdKey": "int_switch_electric",
+                "properties": [{"key": "has_power", "value": {"type": 1, "valueArray": [{"valueBit64": 0}]}}],
+                "componentProperties": [[0, [{"key": "check_angle_offset"}]]]
+            }
+            """);
+        var power = EndfieldServerAssets.BridgeSwitchPower(template, actor);
+        Expect((string?)power["questId"] == "e1m4_q#7" && (string?)power["conditionId"] == "4e3e1d62" &&
+            (string?)power["predecessor"] == "e1m4_q#6" && (int?)power["actorPowerPropertyId"] == 16,
+            "bridge switch power exports its authored q7 dependency and actor property");
+
+        actor["properties"]![0]!["value"]!["valueArray"]![0]!["valueBit64"] = 1;
+        Expect(Throws(() => EndfieldServerAssets.BridgeSwitchPower(template, actor)), "bridge switch rejects a changed actor power default");
+        actor["properties"]![0]!["value"]!["valueArray"]![0]!["valueBit64"] = 0;
+        template["propertyKeyToIdMap"]![0]![1] = 17;
+        Expect(Throws(() => EndfieldServerAssets.BridgeSwitchPower(template, actor)), "bridge switch rejects a mismatched property map");
+        template["propertyKeyToIdMap"]![0]![1] = 16;
+        ((JArray)template["componentList"]![0]!["propertyList"]![2]!["value"]!["valueArray"]!).Add(new JObject { ["valueBit64"] = 2100391053L });
+        Expect(Throws(() => EndfieldServerAssets.BridgeSwitchPower(template, actor)), "bridge switch rejects a newly authored circuit edge");
     }
 
     private static void TestValleyBridgeRadioScript()

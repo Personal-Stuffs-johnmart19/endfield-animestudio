@@ -743,6 +743,11 @@ internal static class Program
                     (int?)radioScript["maxPropertyId"] == 1026,
                     "the mounted server-assets GUI exports the bridge radio script lifecycle, event and progress properties");
 
+                var switchPower = bridgePower?["switchPower"];
+                Expect((string?)switchPower?["questId"] == "e1m4_q#7" && (string?)switchPower["conditionId"] == "4e3e1d62" &&
+                    (string?)switchPower["predecessor"] == "e1m4_q#6" && (int?)switchPower["actorPowerPropertyId"] == 16,
+                    "the mounted server-assets GUI exports the authored q7 switch power property");
+
                 var nexus = bridgePower?["port"];
                 Expect((string?)nexus?["questId"] == "e1m4_q#6" && (string?)nexus["conditionId"] == "5ff6cd33" &&
                     (string?)nexus["predecessor"] == "e1m4_q#11" && (string?)nexus["facilityConditionId"] == "6b8862c4" &&

@@ -61,6 +61,10 @@ namespace AnimeStudio.CLI
                 throw new InvalidDataException("The bridge power objectives are no longer bound to the authored MAIN scene and facility types.");
 
             var radioScript = BridgeRadioScript(jsonDir, layer);
+            var switchLayer = Data(Path.Combine(jsonDir, "LevelData", BridgeLevel, BridgeLevel + "_lv_data_sub_02.json"));
+            var switchTemplate = Data(Path.Combine(jsonDir, "Interactive", "InteractiveData", "data_int_switch_electric.json"));
+            var switchActor = (switchLayer["interactives"] as JArray)?.SingleOrDefault(row => (ulong?)row["levelLogicId"] == BridgeSwitchActor);
+            var switchPower = BridgeSwitchPower(switchTemplate, switchActor);
             var areas = Data(Path.Combine(jsonDir, "GameplayConfig", "MissionAreaTable.json"))
                 ["m_areas"]?[BridgeScene.ToString(CultureInfo.InvariantCulture)];
             var (center, half, yaw) = BridgePowerArea(areas?[BridgeRadioArea], BridgeRadioArea);
@@ -75,11 +79,43 @@ namespace AnimeStudio.CLI
                     ["yaw"] = yaw, ["facilityStateType"] = BridgeFacilityIdleState, ["script"] = radioScript,
                 },
                 ["port"] = ValleyBridgePort(tableDir, jsonDir, portArea, buildings[BridgeNexusFacility]!),
+                ["switchPower"] = switchPower,
                 ["pending"] = new JArray(
                     new JObject { ["questId"] = BridgePortQuest, ["conditionIds"] = new JArray(BridgePortCondition, BridgePortBuildingCondition, BridgePortPowerCondition) },
                     new JObject { ["questId"] = BridgeSupplyQuest, ["conditionIds"] = new JArray(BridgeSupplyCondition) }),
             };
             return result;
+        }
+
+        internal static JObject BridgeSwitchPower(JToken template, JToken? actor)
+        {
+            const string key = "has_power";
+            const int propertyId = 16;
+            var propertyKeys = template["propertyIdToKeyMap"] as JArray;
+            var propertyIds = template["propertyKeyToIdMap"] as JArray;
+            var node = (template["componentList"] as JArray)?.SingleOrDefault(row =>
+                (string?)row["$type"] == "Beyond_Gameplay_Core_GameplayElectricityNodeComponentData");
+            var nodeProperties = node?["propertyList"];
+            var connected = (nodeProperties as JArray)?.SingleOrDefault(row => (string?)row["key"] == "connected_node_list")?["value"];
+            var overrides = actor?["componentProperties"] as JArray;
+
+            // The template save property and placed actor both start off. The NormalSwitch graph does not declare an edge.
+            if ((string?)template["id"] != BridgeSwitchTemplate || (ulong?)actor?["levelLogicId"] != BridgeSwitchActor ||
+                (string?)actor["entityDataIdKey"] != BridgeSwitchTemplate ||
+                (string?)propertyKeys?.SingleOrDefault(row => row is JArray { Count: 2 } && (int?)row[0] == propertyId)?[1] != key ||
+                (int?)propertyIds?.SingleOrDefault(row => row is JArray { Count: 2 } && (string?)row[0] == key)?[1] != propertyId ||
+                !BitProperty(template["saveProperties"], key, 1, 0) || !BitProperty(actor["properties"], key, 1, 0) ||
+                !BitProperty(nodeProperties, "type", 3, 2) || !BitProperty(nodeProperties, "power_generated", 1, 0) ||
+                (int?)connected?["type"] != 14 || connected["valueArray"] is not JArray { Count: 0 } ||
+                overrides == null || overrides.Any(pair => pair is not JArray { Count: 2 } || pair[1] is not JArray props ||
+                    props.Any(row => (string?)row["key"] is key or "connected_node_list" or "power_generated")))
+                throw new InvalidDataException("The bridge switch no longer has the authored unpowered NormalSwitch property.");
+
+            return new JObject
+            {
+                ["questId"] = BridgeSupplyQuest, ["conditionId"] = BridgeSupplyCondition,
+                ["predecessor"] = BridgePortQuest, ["actorPowerPropertyId"] = propertyId,
+            };
         }
 
         private static JObject BridgeRadioScript(string jsonDir, JToken layer)
