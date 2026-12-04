@@ -25,7 +25,7 @@ namespace AnimeStudio.CLI
         private const string SubPacCinematicCallback = "#d34b6bec";
         private const string SubPacCinematicDialogue = "dlg_e1m6_hub1";
 
-        internal static JObject ValleySubPac(string tableDir, string jsonDir, string storyDir)
+        internal static JObject ValleySubPac(string tableDir, string jsonDir, string storyDir, string guideAssets)
         {
             var result = new JObject { ["route"] = JValue.CreateNull() };
             var missionDir = Path.Combine(jsonDir, "MissionRuntimeAsset");
@@ -57,7 +57,7 @@ namespace AnimeStudio.CLI
             if (quests.ContainsKey(SubPacDeploymentQuest) || main?.Contains(SubPacDeploymentQuest) == true)
                 route.Add("deployment", ExportSubPacDeployment(tableDir, jsonDir, quests));
             if (quests.ContainsKey(SubPacLessonQuest) || main?.Contains(SubPacLessonQuest) == true)
-                route.Add("lesson", ExportSubPacLesson(jsonDir, layer, quests));
+                route.Add("lesson", ExportSubPacLesson(jsonDir, layer, quests, guideAssets));
             result["route"] = route;
             return result;
         }

@@ -89,7 +89,7 @@ namespace AnimeStudio.CLI
             });
         }
 
-        private static JObject ExportSubPacLesson(string jsonDir, JToken layer, IReadOnlyDictionary<string, JToken> quests)
+        private static JObject ExportSubPacLesson(string jsonDir, JToken layer, IReadOnlyDictionary<string, JToken> quests, string guideAssets)
         {
             var quest = quests.GetValueOrDefault(SubPacLessonQuest);
             var condition = Only(quest?["objectiveList"])?["condition"];
@@ -138,11 +138,13 @@ namespace AnimeStudio.CLI
             const string taskCondition = "1bcff5e7";
             var tasks = Pairs(script["taskMap"], "Sub-PAC introduction tasks").ToDictionary(row => row.Key, row => row.Value);
             var task = tasks.GetValueOrDefault(taskId);
-            var guide = task is null ? null : Pairs(task["conditionDict"], "Sub-PAC introduction task conditions")
-                .SingleOrDefault(row => row.Key == taskCondition).Value?["condition"];
-            if ((string?)guide?["$type"] != "Beyond_Gameplay_CheckGuideGroupComplete" ||
-                (string?)guide["uniqueId"] != taskCondition ||
-                (string?)BppcScriptConstant(guide, "_guideGroupId") != "guide_group_depot_unloader_e1m6" ||
+            var objective = Only(task?["conditionDict"]) as JArray;
+            var guide = objective?.Count == 2 ? objective[1]["condition"] : null;
+            if (tasks.Count != 1 || (bool?)task?["canBeTracked"] != false || (bool?)task?["needManualCheck"] != false ||
+                (int?)task?["taskType"] != 0 || (string?)objective?[0] != taskCondition || (bool?)objective?[1]?["isMainObjective"] != true ||
+                (string?)guide?["$type"] != "Beyond_Gameplay_CheckGuideGroupComplete" || (string?)guide["uniqueId"] != taskCondition ||
+                (int?)guide["scopeMask"] != 1 || (bool?)guide["useGraphScope"] != true || (bool?)guide["useCurrentScope"] != false ||
+                (string?)BppcScriptConstant(guide, "_guideGroupId") != SubPacDepotGuide ||
                 (int?)BppcScriptConstant(guide, "_completeType") != 0)
                 throw new InvalidDataException("The Valley Sub-PAC introduction no longer has its separate Depot Unloader guide task.");
 
@@ -166,6 +168,7 @@ namespace AnimeStudio.CLI
                 ["doneProperty"] = Property("done", 1, 0), ["guideProperty"] = Property("guide", 1, 0),
                 ["taskProgressProperty"] = Property($"lt:p:{taskId}:{taskCondition}", 3, 0),
                 ["taskTargetProperty"] = Property($"lt:mp:{taskId}:{taskCondition}", 3, 1),
+                ["depotUnloader"] = ExportSubPacDepotGuide(guideAssets, taskId, taskCondition),
                 ["refining"] = ExportSubPacRefining(quests),
             };
         }

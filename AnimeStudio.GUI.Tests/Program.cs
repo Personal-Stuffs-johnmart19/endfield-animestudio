@@ -780,6 +780,10 @@ internal static class Program
                     subPacReturn["center"]?.Values<float>().SequenceEqual(new[] { -718.5f, 129f, 202f }) == true &&
                     subPacReturn["bounds"]?["box"]?.Values<float>().SequenceEqual(new[] { 12.5f, 5f, 12f }) == true,
                     "the mounted GUI exports the Sub-PAC panel, Crystal Shell goal and authored return box");
+                var depotGuide = subPac?["lesson"]?["depotUnloader"];
+                Expect((string?)depotGuide?["groupId"] == "guide_group_depot_unloader_e1m6" &&
+                    (string?)depotGuide["activeQuestId"] == "e1m6_q#5d1" && (string?)depotGuide["taskId"] == "1cd676f8" &&
+                    (string?)depotGuide["conditionId"] == "1bcff5e7", "the mounted GUI exports the separate Depot Unloader script task");
                 var subPacDeployment = subPac?["deployment"];
                 var subPacPanel = subPacDeployment?["panel"];
                 var subPacObjective = subPacDeployment?["objective"];

@@ -249,6 +249,7 @@ namespace AnimeStudio.CLI
                 {
                     "QuestGuideRoutes" => QuestGuideRoutes(Path.Combine(jsonDir, "MissionRuntimeAsset"), guideFolder),
                     "ValleyRelayTutorial" => ValleyRelayTutorial(jsonDir, tableDir, guideFolder),
+                    "ValleySubPac" => ValleySubPac(tableDir, jsonDir, Path.Combine(platform, "story"), guideFolder),
                     "ValleyCommFinale" => ValleyCommFinale(jsonDir, Path.Combine(platform, "story"), guideFolder, Console.WriteLine),
                     _ => Config(tableDir, schemaDir, jsonDir, Path.Combine(platform, "story"), name, text),
                 };
@@ -469,8 +470,6 @@ namespace AnimeStudio.CLI
                     return ValleyPassRoad(tableDir, jsonDir, storyDir);
                 case "ValleyCampBriefing":
                     return ValleyCampBriefing(tableDir, jsonDir, storyDir);
-                case "ValleySubPac":
-                    return ValleySubPac(tableDir, jsonDir, storyDir);
                 case "ValleyBridgePower":
                     return ValleyBridgePower(tableDir, jsonDir);
                 case "ValleyBppcGate":

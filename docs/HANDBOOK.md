@@ -351,6 +351,8 @@ Use `--config EquipmentTurnInRoutes` or add `EquipmentTurnInRoutes` in that wind
 
 `QuestGuideRoutes` joins the supported quest objectives to their converted Unity guide definitions. Extract the guide bundles from the matching install with `vfs-extract --asset-path-regex '^assets/beyond/dynamicassets/gameplay/guide/guide_group_(equip_enhance|team)(_ct|_mb)?\.asset$'` and use **Export Unity assets** with **Convert** and **MonoBehaviour**. Pass the converted folder with `--guide-assets` or select it in the **Guide assets** field in **Export server tables and configs**. The exporter checks the Equipment Enhancement and Team device variants, including whether the guide requires a key step and the character named in the Team close condition.
 
+`ValleySubPac` also uses **Guide assets** for the separate Depot Unloader script task. Include `guide_group_depot_unloader_e1m6`, `guide_group_depot_unloader_e1m6_mb` and `guide_group_depot_unloader_e1m6_ct` from the selected client build. The exporter checks each variant’s Loader quest prerequisite, Inventory path and guide completion against the authored level-script task.
+
 What `endfield-server` and its research tools read, and where it comes from (checked 2026-12-02):
 
 | Server input (corpus path) | AnimeStudio output | State |
