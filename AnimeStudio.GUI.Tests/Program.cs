@@ -693,6 +693,21 @@ internal static class Program
                     pendingPower[1]["conditionIds"]?.Values<string>().SequenceEqual(new[] { "4e3e1d62" }) == true,
                     "the mounted server-assets GUI writes the authored bridge relay and all pending port and power conditions");
 
+                var nexus = bridgePower?["port"];
+                Expect((string?)nexus?["questId"] == "e1m4_q#6" && (string?)nexus["conditionId"] == "5ff6cd33" &&
+                    (string?)nexus["predecessor"] == "e1m4_q#11" && (string?)nexus["facilityConditionId"] == "6b8862c4" &&
+                    (string?)nexus["powerConditionId"] == "37b1fab1" && (string?)nexus["facilityId"] == "power_port_1" &&
+                    (string?)nexus["areaId"] == "Power_port_1" && (int?)nexus["facilityStateType"] == 1 &&
+                    (string?)nexus["instKey"] == "map01_lv001_power_port_1_1" && (long?)nexus["actorId"] == 2100391053L &&
+                    (string?)nexus["actorTemplate"] == "int_new_e_virtual_power_port" && (int?)nexus["targetNodeType"] == 3 &&
+                    nexus["actorPosition"]?.Values<float>().SequenceEqual(new[] { -538f, 121f, -157f }) == true &&
+                    nexus["position"]?.Values<int>().SequenceEqual(new[] { -539, 121, -158 }) == true &&
+                    nexus["size"]?.Values<int>().SequenceEqual(new[] { 2, 4, 2 }) == true &&
+                    (bool?)nexus["needPower"] == true && (int?)nexus["powerCost"] == 0 && (int?)nexus["nodeType"] == 19 &&
+                    (int?)nexus["componentPosition"] == 22 && (int?)nexus["componentType"] == 17 &&
+                    (float?)nexus["maxLength"] == 0f && (bool?)nexus["allowOutput"] == false,
+                    "the mounted server-assets GUI writes the authored target and bounded Electric Nexus input");
+
                 JObject ReadConfig(string name)
                 {
                     var path = Path.Combine(dir, name + ".json");

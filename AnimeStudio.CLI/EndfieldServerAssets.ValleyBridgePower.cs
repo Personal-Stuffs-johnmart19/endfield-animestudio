@@ -45,7 +45,7 @@ namespace AnimeStudio.CLI
 
             if (!BridgeChainQuest(port, BridgePortQuest, BridgePowerIntroQuest, 1) ||
                 !BridgeOr(Only(port?["objectiveList"])?["condition"], BridgePortCondition, out var alternatives) ||
-                !BridgePowerBuildingCondition(alternatives[0], BridgePortBuildingCondition, "power_port_1", "Power_port_1", scriptTask: false) ||
+                !BridgePowerBuildingCondition(alternatives[0], BridgePortBuildingCondition, BridgeNexusFacility, BridgeNexusArea, scriptTask: false) ||
                 !BridgeSwitchBool(alternatives[1], BridgePortPowerCondition, "Check_HasPower") ||
                 !BridgeChainQuest(supply, BridgeSupplyQuest, BridgePortQuest, 1) ||
                 !BridgeSwitchBool(Only(supply?["objectiveList"])?["condition"], BridgeSupplyCondition, "Check_HasPower"))
@@ -57,14 +57,14 @@ namespace AnimeStudio.CLI
             if ((string?)scene["m_id"] != BridgeLevel || (int?)scene["m_idNum"] != BridgeScene || (int?)scene["m_scope"] != 1 ||
                 (bool?)scene["m_isDimensionLevel"] != false || (string?)layer["sceneId"] != BridgeLevel || (int?)layer["levelIdNum"] != BridgeScene ||
                 (string?)buildings[BridgeRadioPole]?["id"] != BridgeRadioPole || (int?)buildings[BridgeRadioPole]?["type"] != 2 ||
-                (string?)buildings["power_port_1"]?["id"] != "power_port_1" || (int?)buildings["power_port_1"]?["type"] != 18)
+                (string?)buildings[BridgeNexusFacility]?["id"] != BridgeNexusFacility || (int?)buildings[BridgeNexusFacility]?["type"] != 18)
                 throw new InvalidDataException("The bridge power objectives are no longer bound to the authored MAIN scene and facility types.");
 
             ValidateBridgeRadioTask(jsonDir, layer);
             var areas = Data(Path.Combine(jsonDir, "GameplayConfig", "MissionAreaTable.json"))
                 ["m_areas"]?[BridgeScene.ToString(CultureInfo.InvariantCulture)];
             var (center, half, yaw) = BridgePowerArea(areas?[BridgeRadioArea], BridgeRadioArea);
-            _ = BridgePowerArea(areas?["Power_port_1"], "Power_port_1");
+            var portArea = BridgePowerArea(areas?[BridgeNexusArea], BridgeNexusArea);
             result["route"] = new JObject
             {
                 ["missionId"] = BridgeMission, ["sceneId"] = BridgeScene,
@@ -74,6 +74,7 @@ namespace AnimeStudio.CLI
                     ["facilityId"] = BridgeRadioPole, ["areaId"] = BridgeRadioArea, ["center"] = new JArray(center), ["half"] = new JArray(half),
                     ["yaw"] = yaw, ["facilityStateType"] = BridgeFacilityIdleState,
                 },
+                ["port"] = ValleyBridgePort(tableDir, jsonDir, portArea, buildings[BridgeNexusFacility]!),
                 ["pending"] = new JArray(
                     new JObject { ["questId"] = BridgePortQuest, ["conditionIds"] = new JArray(BridgePortCondition, BridgePortBuildingCondition, BridgePortPowerCondition) },
                     new JObject { ["questId"] = BridgeSupplyQuest, ["conditionIds"] = new JArray(BridgeSupplyCondition) }),

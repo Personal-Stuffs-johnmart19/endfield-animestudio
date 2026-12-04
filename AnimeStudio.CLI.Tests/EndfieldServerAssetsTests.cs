@@ -1276,6 +1276,19 @@ internal static class EndfieldServerAssetsTests
         area["shape"]!["eulerAngles"]!["z"] = 1;
         Expect(Throws(() => EndfieldServerAssets.BridgePowerArea(area, "Power_pole_2_radio")),
             "a tilted bridge relay box cannot be represented by the yaw-only export");
+
+        float[] target = [-538, 121, -157];
+        float[] portCenter = [-537.963f, 121.33f, -156.801f];
+        float[] portHalf = [5f, 25f, 5f];
+        const float portYaw = 2.18823433f;
+        int[] size = [2, 4, 2];
+        var position = EndfieldServerAssets.BridgePortOrigin(target, [0, 0, 0], size, portCenter, portHalf, portYaw);
+        Expect(position.SequenceEqual(new[] { -539, 121, -158 }),
+            "the Electric Nexus origin keeps the authored target as the ground center of its two-by-two footprint");
+        Expect(Throws(() => EndfieldServerAssets.BridgePortOrigin([-537.75f, 121, -157], [0, 0, 0], size, portCenter, portHalf, portYaw)),
+            "the Electric Nexus cannot silently round a fractional grid origin");
+        Expect(Throws(() => EndfieldServerAssets.BridgePortOrigin([-527, 121, -157], [0, 0, 0], size, portCenter, portHalf, portYaw)),
+            "a foreign Electric Nexus target cannot bind the bridge port quest");
     }
 
     private static void TestRefiningDialogue(string root)
