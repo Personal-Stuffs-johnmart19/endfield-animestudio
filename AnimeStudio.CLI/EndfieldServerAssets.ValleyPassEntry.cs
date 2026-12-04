@@ -156,7 +156,8 @@ namespace AnimeStudio.CLI
             return layer;
         }
 
-        private static JObject ValleyPassArrival(JToken quest, string jsonDir, string level, int scene, ulong parent, string areaId, string conditionId)
+        private static JObject ValleyPassArrival(JToken quest, string jsonDir, string level, int scene, ulong parent, string areaId,
+            string conditionId, string missionId = ValleyPassMission)
         {
             var objective = quest["objectiveList"]![0]!;
             var condition = objective["condition"];
@@ -179,7 +180,7 @@ namespace AnimeStudio.CLI
                 throw new InvalidDataException($"{areaId} has unsupported Valley Pass box geometry.");
             return new JObject
             {
-                ["missionId"] = ValleyPassMission, ["conditionId"] = conditionId, ["sceneId"] = scene, ["center"] = new JArray(center),
+                ["missionId"] = missionId, ["conditionId"] = conditionId, ["sceneId"] = scene, ["center"] = new JArray(center),
                 ["bounds"] = new JObject { ["orientedBox"] = new JObject { ["half"] = new JArray(half), ["yaw"] = angles[1] } },
             };
         }

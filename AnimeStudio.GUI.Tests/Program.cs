@@ -659,6 +659,30 @@ internal static class Program
                     (string?)secondAftermath["callbackEvent"] == "#e4322bb6" && (string?)secondExit?["conditionId"] == "6e597b79" &&
                     (float?)secondExit["bounds"]?["orientedBox"]?["yaw"] == 326.49646f,
                     "the mounted server-assets GUI keeps both aftermath choices and the separate q9 oriented box");
+                var shelter = passRoad?["shelter"];
+                var shelterApproach = shelter?["approach"];
+                var shelterFlight = shelterApproach?["teleport"];
+                Expect((ulong?)shelterApproach?["scriptId"] == 200010017 && (int?)shelterApproach["volumeSlot"] == 80001 &&
+                    (string?)shelterApproach["conditionId"] == "420e2e8b" && (string?)shelterApproach["callbackEvent"] == "#c7a50011" &&
+                    (int?)shelterApproach["dialogId"] == 56 && shelterApproach["dialogOptionPaths"]?[0] is JArray { Count: 0 } &&
+                    (int?)shelterFlight?["reason"] == 1002 && (string?)shelterFlight["validationId"] == "TpForLs_200010017_6bf84d1e" &&
+                    shelterFlight["position"]?.Values<float>().SequenceEqual(new[] { -676.3255f, 117.1805f, 145.8752f }) == true,
+                    "the mounted server-assets GUI exports the shelter dialogue and its exact reason-1002 landing");
+                var aji = shelter?["conversations"]?[0];
+                var soth = shelter?["conversations"]?[1];
+                var sothChoices = soth?["dialogOptionPaths"];
+                Expect((string?)aji?["conditionId"] == "648a00d9" && (int?)aji["proxyNumId"] == 1870 && (int?)aji["slot"] == 2 &&
+                    (int?)aji["dialogId"] == 132 && aji["center"]?.Values<float>().SequenceEqual(new[] { -679f, 116.943f, 139f }) == true &&
+                    aji["dialogOptionPaths"]?[0] is JArray { Count: 0 } && (string?)soth?["conditionId"] == "79ecde3c" &&
+                    (int?)soth["proxyNumId"] == 755 && (int?)soth["slot"] == 2 && (int?)soth["dialogId"] == 276 &&
+                    soth["center"]?.Values<float>().SequenceEqual(new[] { -680.581f, 116.9134f, 145.153f }) == true &&
+                    sothChoices is JArray { Count: 40 } && sothChoices.Any(path => path.Values<int>().SequenceEqual(new[] { 230, 229, 2065, 2066, 2067, 2069 })),
+                    "the mounted server-assets GUI binds the exact Aji and Soth proxy slots and all of Soth's valid finish paths");
+                var afterShelter = arrivals?["e1m6_q#0d5"];
+                Expect((string?)afterShelter?["missionId"] == "e1m6" && (int?)afterShelter["sceneId"] == 2 &&
+                    (string?)afterShelter["conditionId"] == "9db6a719" && (float?)afterShelter["bounds"]?["orientedBox"]?["yaw"] == 0.6740828f &&
+                    afterShelter["bounds"]?["orientedBox"]?["half"]?.Values<float>().SequenceEqual(new[] { 10f, 1.5f, 5f }) == true &&
+                    arrivals?["e1m6_q#1"] == null, "the mounted server-assets GUI keeps the authored opening arrival of e1m6");
                 Expect((int?)maymay?["dialogue"]?["dialogId"] == 90 && (int?)maymay["dialogue"]?["cancelFinishId"] == 2 &&
                     (int?)maymay["submission"]?["count"] == 10 && maymay["rockQuest"]?["rocks"] is JArray { Count: 2 } &&
                     (int?)maymay["bomb"]?["spawner"]?["slot"] == 40001 && (float?)maymay["bomb"]?["spawner"]?["carryRange"] == 30,

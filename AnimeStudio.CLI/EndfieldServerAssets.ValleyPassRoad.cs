@@ -67,12 +67,19 @@ namespace AnimeStudio.CLI
                         expectedShape: 2, activationRadius: 80f),
                 };
             }
+            if (HasValleyPassShelterQuests(quests))
+            {
+                var shelter = DialogueTrigger(ValleyPassShelterApproachQuest, ValleyPassSecondExitQuest, ValleyPassShelterApproachCondition, 200010017,
+                    -8707690162206522072L, "d6c3ff77", ValleyPassShelterAction, ValleyPassShelterApproachDialogue, "#c7a50011", 56,
+                    expectedShape: 1, validationId: ValleyPassShelterValidation, trackingProxyId: "kajia_map01_e1m5lead");
+                route["shelter"] = ValleyPassShelter(tableDir, jsonDir, storyDir, quests, shelter);
+            }
             result["route"] = route;
             return result;
 
             JObject DialogueTrigger(string questId, string predecessor, string conditionId, ulong scriptId, long hash, string headerUid,
                 string actionUid, string dialogue, string callback, int dialogNumber, int expectedShape, float activationRadius = 125f,
-                string? validationId = null, bool allowSphereYaw = false)
+                string? validationId = null, bool allowSphereYaw = false, string? trackingProxyId = null)
             {
                 var objective = Only(quests[questId]["objectiveList"]);
                 var condition = objective?["condition"];
@@ -85,7 +92,9 @@ namespace AnimeStudio.CLI
                 var action = ValleyPassLeaderAction(script, headerUid, actionType, actionUid, dialogue, callback);
                 var (center, yaw, bounds) = BppcLeaderGeometry(script, ValleyPassSlot, expectedShape, allowSphereYaw);
                 var (activeCenter, activeRadius) = BridgeInspectionSphere(script["activeShapeList"], activationRadius);
-                if (!CommVectorMatches(center, activeCenter) || !CommVectorMatches(center, CommVector(tracker["trackingPos"])))
+                var trackingMatches = trackingProxyId == null ? CommVectorMatches(center, CommVector(tracker["trackingPos"])) :
+                    ValleyPassShelterTracker(tracker, trackingProxyId);
+                if (!CommVectorMatches(center, activeCenter) || !trackingMatches)
                     throw new InvalidDataException($"{questId} has different centers for its leader volume, activation sphere, or tracker.");
                 var (paths, finishes) = ValleyPassRoadDialogueContract(jsonDir, storyDir, dialogue, dialogNumber);
                 var route = new JObject
@@ -234,6 +243,8 @@ namespace AnimeStudio.CLI
             var graph = ReadDialogueGraph(storyDir, index);
             if (dialogue is ValleyPassSecondRoadDialogue or ValleyPassSecondAftermathDialogue)
                 return ValleyPassSecondDialogueContract(graph, registry["options"]!, dialogue);
+            if (dialogue is ValleyPassShelterApproachDialogue or ValleyPassShelterAjiDialogue or ValleyPassShelterSothDialogue)
+                return ValleyPassShelterDialogueContract(graph, registry["options"]!, dialogue);
             if (dialogue == ValleyPassRoadDialogue)
             {
                 var nodes = RootedDialogueNodes(graph, 2, ["TransitionNode", "TreeCinematicNode", "TreeFinishNode"],

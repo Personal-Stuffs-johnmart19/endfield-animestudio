@@ -34,6 +34,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyBridgePower(root);
             TestValleyPassGrid(root);
             TestValleyPassRoadCount(root);
+            TestValleyPassShelterChoices();
             TestValleyBridgeRadioScript();
             TestValleyBridgeSwitchPower();
             TestRefiningDialogue(root);
@@ -1364,6 +1365,20 @@ internal static class EndfieldServerAssetsTests
         secondCondition["_targetValue"]!["constValue"] = 4;
         File.WriteAllText(missionPath, mission.ToString());
         Expect(Throws(() => EndfieldServerAssets.MissionDefinitions(json)), "the second encounter rejects a four-kill target");
+    }
+
+    private static void TestValleyPassShelterChoices()
+    {
+        var paths = EndfieldServerAssets.ValleyPassShelterOptions([229, 230, 2065], [231, 2066], [1168, 2067], [2068, 2069]);
+        var formatted = paths.Select(path => string.Join(",", path.Values<int>())).ToArray();
+        Expect(paths.Count == 40 && formatted.Distinct().Count() == 40,
+            "the shelter export enumerates every distinct normalized route through Soth's dialogue");
+        Expect(paths.Count(path => path.Count() == 4) == 8 && paths.Count(path => path.Count() == 5) == 16 &&
+            paths.Count(path => path.Count() == 6) == 16,
+            "Soth's optional loops produce the distinct empty, single and ordered two-choice prefixes");
+        Expect(formatted.Contains("2065,231,1168,2068") && formatted.Contains("229,230,2065,2066,2067,2069") &&
+            formatted.Contains("230,229,2065,2066,2067,2069") && !formatted.Contains("229,230,229,2065,2066,2067,2069"),
+            "the normalized finish list keeps the final occurrence of each optional question");
     }
 
     private static void TestValleyBridgePower(string root)
