@@ -611,8 +611,8 @@ namespace AnimeStudio.CLI
                     foreach (var objective in (JArray?)quest["objectiveList"] ?? new JArray())
                     {
                         var condition = objective["condition"] as JObject ?? throw new InvalidDataException($"{file}: {questId} has an objective without a condition.");
-                        var target = id == ValleyPassMission && questId == ValleyPassFightQuest
-                            ? new JValue(ValleyPassFightTarget(condition)) : condition["_progressToCompare"]?["constValue"];
+                        var target = id == ValleyPassMission && (questId is ValleyPassFightQuest or ValleyPassSecondFightQuest)
+                            ? new JValue(ValleyPassFightTarget(condition, questId)) : condition["_progressToCompare"]?["constValue"];
                         var subIds = new JArray();
                         foreach (var sub in NestedConditions(condition))
                             subIds.Add((string)sub["uniqueId"]!);

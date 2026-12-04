@@ -616,7 +616,8 @@ internal static class Program
                 var roadFlight = roadApproach?["teleport"];
                 var roadFight = passRoad?["encounter"];
                 var roadAftermath = passRoad?["aftermath"];
-                var roadFightQuest = ReadConfig("MissionDefinitions")["missions"]?["e1m5"]?["quests"]?.Single(row => (string?)row["id"] == "e1m5_q#6");
+                var passQuests = ReadConfig("MissionDefinitions")["missions"]?["e1m5"]?["quests"];
+                var roadFightQuest = passQuests?.Single(row => (string?)row["id"] == "e1m5_q#6");
                 Expect((ulong?)roadApproach?["scriptId"] == 200010013 && (int?)roadApproach["dialogId"] == 275 &&
                     (string?)roadApproach["callbackEvent"] == "#4032b11d" && roadApproach["dialogOptionPaths"]?[0] is JArray { Count: 0 } &&
                     (string?)roadFlight?["validationId"] == "TpForLs_200010013_d8ac1951" && (int?)roadFlight["reason"] == 1002 &&
@@ -632,6 +633,32 @@ internal static class Program
                     (string?)roadAftermath["callbackEvent"] == "#712e6dd5" && (string?)arrivals?["e1m5_q#7"]?["conditionId"] == "9324df35" &&
                     (float?)arrivals["e1m5_q#7"]?["bounds"]?["sphere"] == 12f,
                     "the mounted server-assets GUI keeps the q6d5 aftermath and the separate q7 arrival sphere");
+                var secondRoad = passRoad?["second"];
+                var secondApproach = secondRoad?["approach"];
+                var secondFlight = secondApproach?["teleport"];
+                var secondFight = secondRoad?["encounter"];
+                var secondAftermath = secondRoad?["aftermath"];
+                var secondFightQuest = passQuests?.Single(row => (string?)row["id"] == "e1m5_q#8");
+                Expect((ulong?)secondApproach?["scriptId"] == 200010015 && (float?)secondApproach["bounds"]?["sphere"] == 12f &&
+                    (int?)secondApproach["dialogId"] == 87 && (string?)secondApproach["callbackEvent"] == "#8e94c0ce" &&
+                    secondApproach["dialogOptionPaths"]?[0] is JArray { Count: 0 } &&
+                    (string?)secondFlight?["validationId"] == "TpForLs_200010015_a5a62810" && (int?)secondFlight["reason"] == 1002 &&
+                    secondFlight["position"]?.Values<float>().SequenceEqual(new[] { -619.52f, 118.9634f, 125.94f }) == true,
+                    "the mounted server-assets GUI keeps the second road's spherical trigger and reason-1002 landing");
+                Expect((long?)secondFightQuest?["objectives"]?[0]?["target"] == 5 && (int?)secondFight?["target"] == 5 &&
+                    secondFight["enemies"] is JArray secondEnemies && secondEnemies.Select(enemy => (ulong)enemy["logicId"]!).SequenceEqual(
+                        new ulong[] { 200001306, 200001307, 200001271, 200001272, 200001354 }) &&
+                    secondEnemies.Select(enemy => (int)enemy["level"]!).SequenceEqual(new[] { 12, 12, 12, 15, 14 }),
+                    "the mounted server-assets GUI keeps the second fight's five authored enemies and target");
+                var secondPaths = secondAftermath?["dialogOptionPaths"];
+                var secondExit = arrivals?["e1m5_q#9"];
+                Expect((ulong?)secondAftermath?["scriptId"] == 200010016 && (float?)secondAftermath["bounds"]?["sphere"] == 30f &&
+                    (float?)secondAftermath["activationRadius"] == 80f && (int?)secondAftermath["dialogId"] == 182 &&
+                    secondPaths?[0]?.Values<int>().SequenceEqual(new[] { 130, 154, 1173 }) == true &&
+                    secondPaths?[1]?.Values<int>().SequenceEqual(new[] { 130, 154, 1174 }) == true &&
+                    (string?)secondAftermath["callbackEvent"] == "#e4322bb6" && (string?)secondExit?["conditionId"] == "6e597b79" &&
+                    (float?)secondExit["bounds"]?["orientedBox"]?["yaw"] == 326.49646f,
+                    "the mounted server-assets GUI keeps both aftermath choices and the separate q9 oriented box");
                 Expect((int?)maymay?["dialogue"]?["dialogId"] == 90 && (int?)maymay["dialogue"]?["cancelFinishId"] == 2 &&
                     (int?)maymay["submission"]?["count"] == 10 && maymay["rockQuest"]?["rocks"] is JArray { Count: 2 } &&
                     (int?)maymay["bomb"]?["spawner"]?["slot"] == 40001 && (float?)maymay["bomb"]?["spawner"]?["carryRange"] == 30,

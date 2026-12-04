@@ -40,29 +40,39 @@ namespace AnimeStudio.CLI
 
             var layer = ValleyPassLayer(jsonDir, ValleyPassDestination, ValleyPassDestinationScene, ValleyPassMission);
             var approach = DialogueTrigger(ValleyPassRoadQuest, ValleyPassRoadPredecessor, ValleyPassRoadCondition, 200010013,
-                2373493584115713250L, "dff1ef70", "StartDialogAndTeleportAction", ValleyPassRoadAction, ValleyPassRoadDialogue,
-                "#4032b11d", 275, expectedShape: 1);
+                2373493584115713250L, "dff1ef70", ValleyPassRoadAction, ValleyPassRoadDialogue, "#4032b11d", 275,
+                expectedShape: 1, validationId: ValleyPassRoadValidation);
             var aftermath = DialogueTrigger(ValleyPassAftermathQuest, ValleyPassFightQuest, ValleyPassAftermathCondition, 200010014,
-                -1092303551598269290L, "70964c5a", "StartDialogAction", "46fd041a", ValleyPassAftermathDialogue,
+                -1092303551598269290L, "70964c5a", "46fd041a", ValleyPassAftermathDialogue,
                 "#712e6dd5", 200, expectedShape: 2);
 
-            var fight = Only(quests[ValleyPassFightQuest]["objectiveList"])!["condition"]!;
-            var count = ValleyPassFightTarget(fight);
-            result["route"] = new JObject
+            var route = new JObject
             {
                 ["missionId"] = ValleyPassMission, ["levelId"] = ValleyPassDestination, ["sceneId"] = ValleyPassDestinationScene,
                 ["approach"] = approach, ["aftermath"] = aftermath,
-                ["encounter"] = new JObject
-                {
-                    ["questId"] = ValleyPassFightQuest, ["predecessor"] = ValleyPassRoadQuest, ["conditionId"] = ValleyPassFightCondition,
-                    ["comparator"] = (int)fight["_comparer"]!["constValue"]!, ["target"] = count,
-                    ["enemies"] = ExportValleyPassRoadEnemies(tableDir, jsonDir),
-                },
+                ["encounter"] = Encounter(ValleyPassFightQuest, ValleyPassRoadQuest, ValleyPassFightCondition, ValleyPassRoadEnemies, false),
             };
+            if (HasValleyPassSecondQuests(quests))
+            {
+                ValidateValleyPassSecondWall(jsonDir);
+                route["second"] = new JObject
+                {
+                    ["approach"] = DialogueTrigger(ValleyPassSecondApproachQuest, ValleyPassRoadExitQuest, ValleyPassSecondApproachCondition, 200010015,
+                        3652889954713052733L, "1b37f635", ValleyPassSecondRoadAction, ValleyPassSecondRoadDialogue,
+                        "#8e94c0ce", 87, expectedShape: 2, validationId: ValleyPassSecondRoadValidation, allowSphereYaw: true),
+                    ["encounter"] = Encounter(ValleyPassSecondFightQuest, ValleyPassSecondApproachQuest, ValleyPassSecondFightCondition,
+                        ValleyPassSecondEnemies, true),
+                    ["aftermath"] = DialogueTrigger(ValleyPassSecondAftermathQuest, ValleyPassSecondFightQuest, ValleyPassSecondAftermathCondition, 200010016,
+                        5990051876670338849L, "a7120e91", "d82ddd5f", ValleyPassSecondAftermathDialogue, "#e4322bb6", 182,
+                        expectedShape: 2, activationRadius: 80f),
+                };
+            }
+            result["route"] = route;
             return result;
 
             JObject DialogueTrigger(string questId, string predecessor, string conditionId, ulong scriptId, long hash, string headerUid,
-                string actionType, string actionUid, string dialogue, string callback, int dialogNumber, int expectedShape)
+                string actionUid, string dialogue, string callback, int dialogNumber, int expectedShape, float activationRadius = 125f,
+                string? validationId = null, bool allowSphereYaw = false)
             {
                 var objective = Only(quests[questId]["objectiveList"]);
                 var condition = objective?["condition"];
@@ -71,9 +81,10 @@ namespace AnimeStudio.CLI
                     (int?)condition?["_progressToCompare"]?["constValue"] != 1 || (string?)tracker?["sceneId"] != ValleyPassDestination)
                     throw new InvalidDataException($"{questId} has a different Valley Pass placeholder or tracker.");
                 var script = ValleyPassRoadScript(jsonDir, layer, scriptId, hash);
+                var actionType = validationId == null ? "StartDialogAction" : "StartDialogAndTeleportAction";
                 var action = ValleyPassLeaderAction(script, headerUid, actionType, actionUid, dialogue, callback);
-                var (center, yaw, bounds) = BppcLeaderGeometry(script, ValleyPassSlot, expectedShape);
-                var (activeCenter, activeRadius) = BridgeInspectionSphere(script["activeShapeList"], 125f);
+                var (center, yaw, bounds) = BppcLeaderGeometry(script, ValleyPassSlot, expectedShape, allowSphereYaw);
+                var (activeCenter, activeRadius) = BridgeInspectionSphere(script["activeShapeList"], activationRadius);
                 if (!CommVectorMatches(center, activeCenter) || !CommVectorMatches(center, CommVector(tracker["trackingPos"])))
                     throw new InvalidDataException($"{questId} has different centers for its leader volume, activation sphere, or tracker.");
                 var (paths, finishes) = ValleyPassRoadDialogueContract(jsonDir, storyDir, dialogue, dialogNumber);
@@ -88,11 +99,23 @@ namespace AnimeStudio.CLI
                     ["activationCenter"] = new JArray(activeCenter), ["activationRadius"] = activeRadius, ["callbackEvent"] = callback,
                     ["dialogId"] = dialogNumber, ["dialogFinishIds"] = finishes, ["dialogOptionPaths"] = paths,
                 };
-                if (questId == ValleyPassRoadQuest)
-                    route.Add("teleport", ValleyPassRoadLanding(jsonDir, action));
+                if (validationId != null)
+                    route.Add("teleport", ValleyPassRoadLanding(jsonDir, action, validationId, actionUid));
                 else if ((bool?)BppcScriptConstant(action, "_shouldWaitForFinish") != true)
                     throw new InvalidDataException("The Valley Pass aftermath script must await its dialogue and choice.");
                 return route;
+            }
+
+            JObject Encounter(string id, string predecessor, string conditionId, (ulong, string, int)[] actors, bool respawnable)
+            {
+                var fight = Only(quests[id]["objectiveList"])!["condition"]!;
+                var target = ValleyPassFightTarget(fight, id);
+                return new JObject
+                {
+                    ["questId"] = id, ["predecessor"] = predecessor, ["conditionId"] = conditionId,
+                    ["comparator"] = (int)fight["_comparer"]!["constValue"]!, ["target"] = target,
+                    ["enemies"] = ExportValleyPassRoadEnemies(tableDir, jsonDir, actors, respawnable),
+                };
             }
         }
 
@@ -108,16 +131,19 @@ namespace AnimeStudio.CLI
             return true;
         }
 
-        private static int ValleyPassFightTarget(JToken fight)
+        private static int ValleyPassFightTarget(JToken fight, string questId)
         {
+            var isFirst = questId == ValleyPassFightQuest;
+            var conditionId = isFirst ? ValleyPassFightCondition : ValleyPassSecondFightCondition;
+            var actors = isFirst ? ValleyPassRoadEnemies : ValleyPassSecondEnemies;
             var enemies = fight["_enemyIds"]?["constValue"] as JArray;
-            if (!MainCondition(fight, ValleyPassFightCondition, "Beyond.Gameplay.CheckMonsterKilled, Gameplay.Beyond") ||
+            if (!MainCondition(fight, conditionId, "Beyond.Gameplay.CheckMonsterKilled, Gameplay.Beyond") ||
                 (string?)fight["_sceneId"]?["constValue"] != ValleyPassDestination || (bool?)fight["needKillAll"] != false ||
-                (int?)fight["_comparer"]?["constValue"] != 3 || (int?)fight["_targetValue"]?["constValue"] != ValleyPassRoadEnemies.Length ||
-                enemies?.Count != ValleyPassRoadEnemies.Length || !ValleyPassRoadEnemies.Select((enemy, i) =>
+                (int?)fight["_comparer"]?["constValue"] != 3 || (int?)fight["_targetValue"]?["constValue"] != actors.Length ||
+                enemies?.Count != actors.Length || !actors.Select((enemy, i) =>
                     (bool?)enemies[i]["useSlotId"] == false && (ulong?)enemies[i]["slotId"] == 0 &&
                     (ulong?)enemies[i]["logicId"] == enemy.LogicId).All(match => match))
-                throw new InvalidDataException("The Valley Pass road fight no longer counts the four authored base-scene enemies.");
+                throw new InvalidDataException($"{questId} no longer counts the {actors.Length} authored Valley Pass base-scene enemies.");
             return (int)fight["_targetValue"]!["constValue"]!;
         }
 
@@ -135,13 +161,14 @@ namespace AnimeStudio.CLI
             return script;
         }
 
-        private static JObject ValleyPassRoadLanding(string jsonDir, JToken action)
+        private static JObject ValleyPassRoadLanding(string jsonDir, JToken action, string validationId, string actionId)
         {
             var validation = Data(Path.Combine(jsonDir, "GameplayConfig", "LevelScriptTeleportValidationDataTable.json"))
-                ["teleportValidationDatas"]?[ValleyPassRoadValidation];
+                ["teleportValidationDatas"]?[validationId];
             if ((int?)action["levelIdStr"]?["paramSource"] != 1000 ||
-                (string?)BppcScriptConstant(action, "teleportId") != ValleyPassRoadValidation ||
-                (string?)validation?["id"] != ValleyPassRoadValidation || (ulong?)validation["subDataParentId"] != 200010000 ||
+                (string?)BppcScriptConstant(action, "teleportId") != validationId ||
+                (validationId == ValleyPassSecondRoadValidation && (int?)BppcScriptConstant(action, "teleportUIType") != 0) ||
+                (string?)validation?["id"] != validationId || (ulong?)validation["subDataParentId"] != 200010000 ||
                 (string?)validation["sceneId"] != ValleyPassDestination || (int?)validation["teleportReason"] != ValleyPassRoadReason ||
                 (int?)validation["uiTypeOut"] != 0 || (float?)validation["deviation"] != 0f ||
                 (bool?)validation["keepAnim"] != false || (bool?)validation["keepCam"] != false)
@@ -153,12 +180,12 @@ namespace AnimeStudio.CLI
                 throw new InvalidDataException("The Valley Pass road teleport action and validator disagree on landing.");
             return new JObject
             {
-                ["validationId"] = ValleyPassRoadValidation, ["actionId"] = ValleyPassRoadAction, ["reason"] = ValleyPassRoadReason,
+                ["validationId"] = validationId, ["actionId"] = actionId, ["reason"] = ValleyPassRoadReason,
                 ["position"] = new JArray(position), ["rotation"] = new JArray(rotation),
             };
         }
 
-        private static JArray ExportValleyPassRoadEnemies(string tableDir, string jsonDir)
+        private static JArray ExportValleyPassRoadEnemies(string tableDir, string jsonDir, (ulong, string, int)[] actors, bool respawnable)
         {
             var baseLayer = Data(Path.Combine(jsonDir, "LevelData", ValleyPassDestination, ValleyPassDestination + "_lv_data.json"));
             var world = Data(Path.Combine(jsonDir, "GameplayConfig", "WorldEntityRegistry.json"))["worldEntityBriefInfos"];
@@ -169,12 +196,12 @@ namespace AnimeStudio.CLI
                 baseLayer["enemies"] is not JArray placements)
                 throw new InvalidDataException("The Valley Pass road enemies are no longer placed in the authored base scene.");
             var result = new JArray();
-            foreach (var (logicId, template, level) in ValleyPassRoadEnemies)
+            foreach (var (logicId, template, level) in actors)
             {
                 var placement = placements.SingleOrDefault(row => (ulong?)row["levelLogicId"] == logicId);
                 var brief = world?[logicId.ToString(CultureInfo.InvariantCulture)];
                 if ((ulong?)placement?["belongLevelScriptId"] != 0 || (int?)placement["enemyGroupId"] != 0 ||
-                    (int?)placement["entityType"] != 16 || (int?)placement["createState"] != 1 || (bool?)placement["respawnable"] != false ||
+                    (int?)placement["entityType"] != 16 || (int?)placement["createState"] != 1 || (bool?)placement["respawnable"] != respawnable ||
                     (int?)placement["level"] != level || (string?)placement["entityDataIdKey"] != template ||
                     (int?)brief?["entityType"] != 16 || (string?)brief["detailId"] != template ||
                     (string?)enemies[template]?["enemyId"] != template || (string?)enemies[template]?["templateId"] != template ||
@@ -205,6 +232,8 @@ namespace AnimeStudio.CLI
                 throw new InvalidDataException($"{dialogue} no longer matches the scripted Valley Pass dialogue registry.");
 
             var graph = ReadDialogueGraph(storyDir, index);
+            if (dialogue is ValleyPassSecondRoadDialogue or ValleyPassSecondAftermathDialogue)
+                return ValleyPassSecondDialogueContract(graph, registry["options"]!, dialogue);
             if (dialogue == ValleyPassRoadDialogue)
             {
                 var nodes = RootedDialogueNodes(graph, 2, ["TransitionNode", "TreeCinematicNode", "TreeFinishNode"],
@@ -251,6 +280,9 @@ namespace AnimeStudio.CLI
                 ["missionId"] = ValleyPassMission, ["conditionId"] = ValleyPassRoadExitCondition, ["sceneId"] = ValleyPassDestinationScene,
                 ["center"] = new JArray(CommVector(shape["position"])), ["bounds"] = new JObject { ["sphere"] = (float)shape["radius"]! },
             });
+            if (HasValleyPassSecondQuests(quests))
+                routes.Add(ValleyPassSecondExitQuest, ValleyPassArrival(quests[ValleyPassSecondExitQuest], jsonDir, ValleyPassDestination,
+                    ValleyPassDestinationScene, 200010000, "ma_e1m5_7", ValleyPassSecondExitCondition));
         }
     }
 }

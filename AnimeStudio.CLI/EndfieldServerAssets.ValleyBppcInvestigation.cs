@@ -186,7 +186,7 @@ namespace AnimeStudio.CLI
                 (bool?)node["useCurrentScope"] == current && (bool?)node["useGraphScope"] == true;
         }
 
-        private static (float[] Center, float Yaw, JObject Bounds) BppcLeaderGeometry(JToken script, int slot, int expectedShape)
+        private static (float[] Center, float Yaw, JObject Bounds) BppcLeaderGeometry(JToken script, int slot, int expectedShape, bool allowSphereYaw = false)
         {
             var volume = (script["triggerVolumes"] as JArray)?.SingleOrDefault(pair => pair is JArray { Count: 2 } && (int?)pair[0] == slot)?[1];
             if ((string?)volume?["$type"] != "Beyond_Gameplay_LevelScriptTriggerVolumeDataForLeader" ||
@@ -202,7 +202,7 @@ namespace AnimeStudio.CLI
                 throw new InvalidDataException($"BPPC trigger slot {slot} has a rotation other than yaw.");
             if (expectedShape == 2)
             {
-                if ((float?)shape["radius"] is not float radius || !float.IsFinite(radius) || radius <= 0f || angles[1] != 0f)
+                if ((float?)shape["radius"] is not float radius || !float.IsFinite(radius) || radius <= 0f || (!allowSphereYaw && angles[1] != 0f))
                     throw new InvalidDataException("The BPPC arrival checkpoint has an invalid sphere.");
                 return (center, 0f, new JObject { ["sphere"] = radius });
             }

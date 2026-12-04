@@ -1348,6 +1348,22 @@ internal static class EndfieldServerAssetsTests
         condition["_enemyIds"]!["constValue"]![2]!["logicId"] = 200001555;
         File.WriteAllText(missionPath, mission.ToString());
         Expect(Throws(() => EndfieldServerAssets.MissionDefinitions(json)), "the Valley Pass encounter rejects an unrelated enemy ID");
+
+        condition["_enemyIds"]!["constValue"]![2]!["logicId"] = 200001554;
+        var second = mission["questDic"]!["e1m5_q#6"]!.DeepClone();
+        var secondCondition = second["objectiveList"]![0]!["condition"]!;
+        secondCondition["uniqueId"] = "372c2cd2";
+        secondCondition["_targetValue"]!["constValue"] = 5;
+        secondCondition["_enemyIds"]!["constValue"] = new JArray(new[] { 200001306, 200001307, 200001271, 200001272, 200001354 }
+            .Select(id => new JObject { ["useSlotId"] = false, ["logicId"] = id, ["slotId"] = 0 }));
+        mission["questDic"]!["e1m5_q#8"] = second;
+        File.WriteAllText(missionPath, mission.ToString());
+        var objectives = EndfieldServerAssets.MissionDefinitions(json)["missions"]!["e1m5"]!["quests"]!;
+        Expect(objectives.Select(q => (long)q["objectives"]![0]!["target"]!).SequenceEqual(new long[] { 4, 5 }),
+            "the two Valley Pass encounters keep their separate authored kill counts");
+        secondCondition["_targetValue"]!["constValue"] = 4;
+        File.WriteAllText(missionPath, mission.ToString());
+        Expect(Throws(() => EndfieldServerAssets.MissionDefinitions(json)), "the second encounter rejects a four-kill target");
     }
 
     private static void TestValleyBridgePower(string root)
