@@ -32,6 +32,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyBridgeInspection(root);
             TestValleyBridgeSurveyArrival(root);
             TestValleyBridgePower(root);
+            TestValleyBridgeRadioScript();
             TestRefiningDialogue(root);
             TestRefiningReturn(root);
             TestOrigocrustTurnIn();
@@ -1289,6 +1290,84 @@ internal static class EndfieldServerAssetsTests
             "the Electric Nexus cannot silently round a fractional grid origin");
         Expect(Throws(() => EndfieldServerAssets.BridgePortOrigin([-527, 121, -157], [0, 0, 0], size, portCenter, portHalf, portYaw)),
             "a foreign Electric Nexus target cannot bind the bridge port quest");
+    }
+
+    private static void TestValleyBridgeRadioScript()
+    {
+        var script = JObject.Parse("""
+            {"scriptId":2100170012,"levelScriptType":0,"startType":1,"endType":1,"startShapeList":null,
+             "triggerVolumes":[],"allowStartOnTravelPole":false,
+             "activeShapeList":[{"type":2,"radius":125,"offset":{"x":-467.4,"y":116.730743,"z":-178.3},
+               "eulerAngles":{"x":0,"y":0,"z":0},"size":{"x":0,"y":0,"z":0}}],
+             "actionMap":{"paramBlackboard":{"value":[]},"dataMap":{"getterList":[],
+               "headerList":[{"$type":"Beyond_Gameplay_Actions_ScriptEvent_OnCustomEvent","_uid":"7439d82b",
+                 "_ID":8,"_nextID":9,"scopeMask":1,"useCurrentScope":false,"useGraphScope":true,
+                 "_triggerActiveDuring":0,"_triggerTarget":0,"_targetScript":null,"_eventArgsPtr":null,
+                 "_filterLevel":0,"_filterMask":0,"_filterMode":false,"_priority":0}],
+               "actionList":[{"$type":"Beyond_Gameplay_Actions_PlayRadio","_uid":"49103c38","_ID":9,"_nextID":-1,
+                 "scopeMask":1,"useCurrentScope":true,"useGraphScope":true}]}},
+             "taskMap":[["1de33fa7",{"taskType":0,"canBeTracked":false,"needManualCheck":false,
+                "conditionDict":[["45e28015",{"objectiveEnum":0,"isMainObjective":true,
+                  "condition":{"$type":"Beyond_Gameplay_CheckBuildingStateInArea","uniqueId":"45e28015",
+                    "scopeMask":1,"useCurrentScope":true,"useGraphScope":true}}]]}]]}
+            """);
+        var brief = JObject.Parse("""
+            {"propertyIdToKeyMap":[[1,"lt:p:1de33fa7:45e28015"],[1026,"lt:mp:1de33fa7:45e28015"]],
+             "properties":[{"key":"lt:p:1de33fa7:45e28015","value":{"type":3,"valueArray":[{"valueBit64":0}]}},
+                           {"key":"lt:mp:1de33fa7:45e28015","value":{"type":3,"valueArray":[{"valueBit64":1}]}}]}
+            """);
+        var graph = script["actionMap"]!["dataMap"]!;
+        var header = graph["headerList"]![0]!;
+        var action = graph["actionList"]![0]!;
+        var objective = script["taskMap"]![0]![1]!["conditionDict"]![0]![1]!["condition"]!;
+        static JObject Param(JToken value) => new()
+        {
+            ["constValue"] = value, ["idRef"] = -1, ["paramSource"] = 0, ["path"] = JValue.CreateNull(),
+        };
+        header["_validate"] = Param(true);
+        header["_eventKey"] = Param("#7439d82b");
+        action["_fromBegin"] = Param(true);
+        action["_index"] = Param(-1);
+        action["_noFlushAfterLoading"] = Param(false);
+        action["_onlyOnce"] = Param(false);
+        action["_radioId"] = Param("radio_e1m4_2");
+        objective["_facBuildingId"] = Param("power_pole_2");
+        objective["_facStateType"] = Param(1);
+        objective["_targetAreaId"] = Param("Power_pole_2_radio");
+        objective["_targetCount"] = Param(1);
+        objective["_targetMapId"] = Param("map01_lv001");
+
+        var decoded = EndfieldServerAssets.BridgeRadioScript(script, brief);
+        Expect((ulong?)decoded["scriptId"] == 2100170012 && (string?)decoded["taskId"] == "1de33fa7" &&
+            (string?)decoded["conditionId"] == "45e28015" && (string?)decoded["clientEvent"] == "#7439d82b" &&
+            decoded["activeCenter"]?.Values<float>().SequenceEqual(new[] { -467.4f, 116.730743f, -178.3f }) == true &&
+            (float?)decoded["activeRadius"] == 125f &&
+            (int?)decoded["progressPropertyId"] == 1 && (int?)decoded["maxPropertyId"] == 1026,
+            "bridge relay radio exports its authored active sphere, custom event and task properties");
+
+        var mutations = new (string Path, JToken Value)[]
+        {
+            ("endType", 2),
+            ("activeShapeList[0].offset.x", -466f),
+            ("actionMap.dataMap.headerList[0].scopeMask", 2),
+            ("actionMap.dataMap.headerList[0]._triggerActiveDuring", 1),
+            ("actionMap.dataMap.headerList[0]._targetScript", new JObject()),
+            ("actionMap.dataMap.headerList[0]._eventArgsPtr", new JObject()),
+            ("actionMap.dataMap.headerList[0]._eventKey.idRef", 0),
+            ("actionMap.dataMap.headerList[0]._eventKey.constValue", "#00000000"),
+            ("actionMap.dataMap.actionList[0]._radioId.constValue", "radio_e1m4_3"),
+            ("taskMap[0][1].conditionDict[0][1].condition._targetAreaId.constValue", "Power_port_1"),
+        };
+        foreach (var (path, value) in mutations)
+        {
+            var changed = script.DeepClone();
+            changed.SelectToken(path, errorWhenNoMatch: true)!.Replace(value);
+            Expect(Throws(() => EndfieldServerAssets.BridgeRadioScript(changed, brief)),
+                $"bridge relay radio rejects a different authored {path}");
+        }
+        brief["propertyIdToKeyMap"]![1]![0] = 1027;
+        Expect(Throws(() => EndfieldServerAssets.BridgeRadioScript(script, brief)),
+            "bridge relay radio rejects a different max progress property");
     }
 
     private static void TestRefiningDialogue(string root)

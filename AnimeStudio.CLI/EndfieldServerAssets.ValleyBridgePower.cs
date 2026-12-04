@@ -60,7 +60,7 @@ namespace AnimeStudio.CLI
                 (string?)buildings[BridgeNexusFacility]?["id"] != BridgeNexusFacility || (int?)buildings[BridgeNexusFacility]?["type"] != 18)
                 throw new InvalidDataException("The bridge power objectives are no longer bound to the authored MAIN scene and facility types.");
 
-            ValidateBridgeRadioTask(jsonDir, layer);
+            var radioScript = BridgeRadioScript(jsonDir, layer);
             var areas = Data(Path.Combine(jsonDir, "GameplayConfig", "MissionAreaTable.json"))
                 ["m_areas"]?[BridgeScene.ToString(CultureInfo.InvariantCulture)];
             var (center, half, yaw) = BridgePowerArea(areas?[BridgeRadioArea], BridgeRadioArea);
@@ -72,7 +72,7 @@ namespace AnimeStudio.CLI
                 {
                     ["questId"] = BridgeRadioQuest, ["conditionId"] = BridgeRadioCondition, ["predecessor"] = BridgePowerIntroQuest,
                     ["facilityId"] = BridgeRadioPole, ["areaId"] = BridgeRadioArea, ["center"] = new JArray(center), ["half"] = new JArray(half),
-                    ["yaw"] = yaw, ["facilityStateType"] = BridgeFacilityIdleState,
+                    ["yaw"] = yaw, ["facilityStateType"] = BridgeFacilityIdleState, ["script"] = radioScript,
                 },
                 ["port"] = ValleyBridgePort(tableDir, jsonDir, portArea, buildings[BridgeNexusFacility]!),
                 ["pending"] = new JArray(
@@ -82,26 +82,85 @@ namespace AnimeStudio.CLI
             return result;
         }
 
-        private static void ValidateBridgeRadioTask(string jsonDir, JToken layer)
+        private static JObject BridgeRadioScript(string jsonDir, JToken layer)
         {
-            const ulong radioScript = 2100170012;
+            const ulong scriptId = 2100170012;
+            var script = BridgeInspectionScriptData(jsonDir, layer, scriptId, 1, -4576240912932259643L, out var brief);
+            return BridgeRadioScript(script, brief);
+        }
+
+        internal static JObject BridgeRadioScript(JToken script, JToken brief)
+        {
+            const ulong scriptId = 2100170012;
             const string taskId = "1de33fa7";
             const string conditionId = "45e28015";
-            var script = BridgeInspectionScriptData(jsonDir, layer, radioScript, 1, -4576240912932259643L, out var brief);
+            const string clientEvent = "#7439d82b";
+            const int progressPropertyId = 1;
+            const int maxPropertyId = 1026;
+            var shapes = script["activeShapeList"];
+            var (center, radius) = BridgeInspectionSphere(shapes, 125f);
+            var shape = Only(shapes)!;
+            if ((ulong?)script["scriptId"] != scriptId || (int?)script["levelScriptType"] != 0 ||
+                (int?)script["startType"] != 1 || (int?)script["endType"] != 1 ||
+                script["startShapeList"]?.Type != JTokenType.Null || script["triggerVolumes"] is not JArray { Count: 0 } ||
+                (bool?)script["allowStartOnTravelPole"] != false ||
+                !center.SequenceEqual(new[] { -467.4f, 116.730743f, -178.3f }) ||
+                CommVector(shape["eulerAngles"]).Any(value => value != 0f) ||
+                CommVector(shape["size"]).Any(value => value != 0f))
+                throw new InvalidDataException("The bridge radio script lifecycle or active sphere changed.");
+
+            var actionMap = script["actionMap"];
+            var graph = actionMap?["dataMap"];
+            var header = Only(graph?["headerList"]);
+            var action = Only(graph?["actionList"]);
+            if (graph?["getterList"] is not JArray { Count: 0 } ||
+                actionMap?["paramBlackboard"]?["value"] is not JArray { Count: 0 } ||
+                !BridgeInspectionNode(header, "ScriptEvent_OnCustomEvent", 8, false) ||
+                (string?)header!["_uid"] != clientEvent[1..] || (int?)header["_nextID"] != 9 ||
+                (int?)header["_triggerActiveDuring"] != 0 || (int?)header["_triggerTarget"] != 0 ||
+                header["_targetScript"]?.Type != JTokenType.Null || header["_eventArgsPtr"]?.Type != JTokenType.Null ||
+                (int?)header["_filterLevel"] != 0 || (int?)header["_filterMask"] != 0 || (bool?)header["_filterMode"] != false ||
+                (int?)header["_priority"] != 0 || (bool?)BridgeRadioConstant(header, "_validate") != true ||
+                (string?)BridgeRadioConstant(header, "_eventKey") != clientEvent ||
+                !BridgeInspectionNode(action, "PlayRadio", 9, true) ||
+                (string?)action!["_uid"] != "49103c38" || (int?)action["_nextID"] != -1 ||
+                (bool?)BridgeRadioConstant(action, "_fromBegin") != true ||
+                (int?)BridgeRadioConstant(action, "_index") != -1 ||
+                (bool?)BridgeRadioConstant(action, "_noFlushAfterLoading") != false ||
+                (bool?)BridgeRadioConstant(action, "_onlyOnce") != false ||
+                (string?)BridgeRadioConstant(action, "_radioId") != "radio_e1m4_2")
+                throw new InvalidDataException("The bridge radio script no longer binds the authored custom event to PlayRadio.");
+
             var taskPair = Only(script["taskMap"]);
             var task = taskPair is JArray { Count: 2 } ? taskPair[1] : null;
             var objectivePair = Only(task?["conditionDict"]);
             var objective = objectivePair is JArray { Count: 2 } ? objectivePair[1] : null;
+            var condition = objective?["condition"];
             var property = "lt:p:" + taskId + ":" + conditionId;
             var maxProperty = "lt:mp:" + taskId + ":" + conditionId;
             var ids = (brief["propertyIdToKeyMap"] as JArray)?.ToDictionary(row => (int)row[0]!, row => (string)row[1]!);
-            if (task == null || (string?)taskPair?[0] != taskId || (int?)task["taskType"] != 0 || (bool?)task["needManualCheck"] != false ||
-                objective == null || (string?)objectivePair?[0] != conditionId || (bool?)objective["isMainObjective"] != true ||
-                !BridgePowerBuildingCondition(objective["condition"], conditionId, BridgeRadioPole, BridgeRadioArea, scriptTask: true) ||
-                ids?.GetValueOrDefault(1) != property || ids.GetValueOrDefault(1026) != maxProperty ||
+            if (task == null || (string?)taskPair?[0] != taskId || (int?)task["taskType"] != 0 ||
+                (bool?)task["canBeTracked"] != false || (bool?)task["needManualCheck"] != false ||
+                objective == null || (string?)objectivePair?[0] != conditionId || (int?)objective["objectiveEnum"] != 0 ||
+                (bool?)objective["isMainObjective"] != true ||
+                !BridgePowerBuildingCondition(condition, conditionId, BridgeRadioPole, BridgeRadioArea, scriptTask: true) ||
+                new[] { "_facBuildingId", "_facStateType", "_targetCount", "_targetAreaId", "_targetMapId" }
+                    .Any(field => BridgeRadioConstant(condition, field) == null) ||
+                ids?.GetValueOrDefault(progressPropertyId) != property || ids.GetValueOrDefault(maxPropertyId) != maxProperty ||
                 !BitProperty(brief["properties"], property, 3, 0) || !BitProperty(brief["properties"], maxProperty, 3, 1))
                 throw new InvalidDataException("The bridge radio script task no longer corroborates the authored relay placement.");
+
+            return new JObject
+            {
+                ["scriptId"] = scriptId, ["taskId"] = taskId, ["conditionId"] = conditionId,
+                ["activeCenter"] = new JArray(center), ["activeRadius"] = radius, ["clientEvent"] = clientEvent,
+                ["progressPropertyId"] = progressPropertyId, ["maxPropertyId"] = maxPropertyId,
+            };
         }
+
+        private static JToken? BridgeRadioConstant(JToken? node, string field) =>
+            node?[field] is JObject parameter && (int?)parameter["idRef"] == -1 && parameter["path"]?.Type == JTokenType.Null ?
+                BppcScriptConstant(node, field) : null;
 
         private static bool BridgePowerBuildingCondition(JToken? condition, string id, string facility, string area, bool scriptTask)
         {

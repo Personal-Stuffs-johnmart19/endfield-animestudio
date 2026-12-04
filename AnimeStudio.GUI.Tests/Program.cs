@@ -735,6 +735,14 @@ internal static class Program
                     pendingPower[1]["conditionIds"]?.Values<string>().SequenceEqual(new[] { "4e3e1d62" }) == true,
                     "the mounted server-assets GUI writes the authored bridge relay and all pending port and power conditions");
 
+                var radioScript = bridgeRadio?["script"];
+                Expect((ulong?)radioScript?["scriptId"] == 2100170012 && (string?)radioScript["taskId"] == "1de33fa7" &&
+                    (string?)radioScript["conditionId"] == "45e28015" && (string?)radioScript["clientEvent"] == "#7439d82b" &&
+                    radioScript["activeCenter"]?.Values<float>().SequenceEqual(new[] { -467.4f, 116.730743f, -178.3f }) == true &&
+                    (float?)radioScript["activeRadius"] == 125f && (int?)radioScript["progressPropertyId"] == 1 &&
+                    (int?)radioScript["maxPropertyId"] == 1026,
+                    "the mounted server-assets GUI exports the bridge radio script lifecycle, event and progress properties");
+
                 var nexus = bridgePower?["port"];
                 Expect((string?)nexus?["questId"] == "e1m4_q#6" && (string?)nexus["conditionId"] == "5ff6cd33" &&
                     (string?)nexus["predecessor"] == "e1m4_q#11" && (string?)nexus["facilityConditionId"] == "6b8862c4" &&
