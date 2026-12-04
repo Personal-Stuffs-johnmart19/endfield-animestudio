@@ -627,6 +627,7 @@ internal static class EndfieldServerAssetsTests
             ("e1m3_q#26", "e1m3_q#75", "e1m3_010", "375884fa", 19.973711f),
             ("e1m3_q#29", "e1m3_q#28", "e1m3_012", "53610ee3", 20.97498f),
             ("e1m3_q#39", "e1m3_q#66", "e1m3_014", "7a7ac529", 0f),
+            ("e1m3_q#42", "e1m3_q#38", "e1m3_016", "1b764a9b", 0f),
         })
         {
             var quest = returnQuest.DeepClone();
@@ -652,6 +653,15 @@ internal static class EndfieldServerAssetsTests
         var basement = maymay["e1m3_q#39"];
         Expect((string?)basement?["conditionId"] == "7a7ac529" && basement["bounds"]?["box"]?.Values<float>().SequenceEqual(new[] { 1f, 2f, 3f }) == true,
             "the basement arrival binds its own quest to the authored axis-aligned area");
+        var commStation = maymay["e1m3_q#42"];
+        Expect((string?)commStation?["conditionId"] == "1b764a9b" && commStation["bounds"]?["box"]?.Values<float>().SequenceEqual(new[] { 1f, 2f, 3f }) == true,
+            "the comm station arrival binds the authored axis-aligned area after the basement bridge");
+        var commQuest = mission["questDic"]!["e1m3_q#42"]!;
+        commQuest["prevQuestIdList"]![0] = "e1m3_q#22";
+        Write(Path.Combine(json, "MissionRuntimeAsset", "e1m3.json"), mission.ToString());
+        Expect(Throws(() => EndfieldServerAssets.QuestArrivals(json)), "the comm station arrival follows q38 after the basement handoff");
+        commQuest["prevQuestIdList"]![0] = "e1m3_q#38";
+        Write(Path.Combine(json, "MissionRuntimeAsset", "e1m3.json"), mission.ToString());
         bounds["m_areas"]!["21"]!["e1m3_012"]!["shape"]!["eulerAngles"]!["x"] = 12;
         Write(table, bounds.ToString());
         Expect(Throws(() => EndfieldServerAssets.QuestArrivals(json)), "the yaw-only arrival cannot drop authored pitch");

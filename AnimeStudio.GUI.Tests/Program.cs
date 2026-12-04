@@ -551,6 +551,11 @@ internal static class Program
                     basement["secondDialogue"]?["options"]?.Values<int>().SequenceEqual(new[] { 257, 241 }) == true &&
                     (string?)basement["remoteCommId"] == "remotecomm_e1m3_3",
                     "the mounted server-assets GUI writes both dialogue paths and the remote communication binding");
+                var commStation = arrivals?["e1m3_q#42"];
+                Expect((string?)commStation?["conditionId"] == "1b764a9b" &&
+                    commStation["center"]?.Values<float>().SequenceEqual(new[] { -20.65876f, 97.99737f, -373.464539f }) == true &&
+                    commStation["bounds"]?["box"]?.Values<float>().SequenceEqual(new[] { 5f, 2.5f, 5f }) == true,
+                    "the mounted server-assets GUI writes the authored comm station arrival box");
 
                 JObject ReadConfig(string name)
                 {

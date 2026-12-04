@@ -51,6 +51,8 @@ namespace AnimeStudio.CLI
                 Add("e1m3_q#29", MaymayRockQuest, "e1m3_012", 1, oriented: true, expectedConditionId: "53610ee3");
             if (quests.ContainsKey(AndreBasementApproachQuest))
                 Add(AndreBasementApproachQuest, "e1m3_q#66", "e1m3_014", 1, expectedConditionId: "7a7ac529");
+            if (quests.ContainsKey("e1m3_q#42"))
+                Add("e1m3_q#42", "e1m3_q#38", "e1m3_016", 1, expectedConditionId: "1b764a9b");
             return result;
 
             void Add(string id, string predecessor, string areaId, int expectedShape, bool oriented = false, string? expectedConditionId = null)
