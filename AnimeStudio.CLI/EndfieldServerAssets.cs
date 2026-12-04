@@ -55,7 +55,7 @@ namespace AnimeStudio.CLI
             ["ValleyBppcArrival.json"] = "Valley mission, leader trigger, rooted dialogue and level script travel: BPPC arrival",
             ["ValleyBppcInvestigation.json"] = "Valley mission and level scripts: BPPC movement checkpoints and separate Landbreaker objective",
             ["ValleyBppcCombat.json"] = "Valley level script and spawner config: BPPC Landbreaker entry, wave and completion",
-            ["ValleyBppcCrew.json"] = "Valley mission, level scripts and rooted dialogue: BPPC trapped-crew visit and travel callbacks",
+            ["ValleyBppcCrew.json"] = "Valley mission, level scripts and rooted dialogue: BPPC crew and emergency-repairs travel callbacks",
             ["NpcProxyDefinitions.json"] = "GameplayConfig/NpcProxy{,ExData}Table.json: proxy numbers, placements and ordered dialogue variants",
         };
 
@@ -86,7 +86,7 @@ namespace AnimeStudio.CLI
                                             ValleyBppcArrival (leader trigger, dialogue choices and travel callbacks),
                                             ValleyBppcInvestigation (movement checkpoint callbacks and Landbreaker objective),
                                             ValleyBppcCombat (Landbreaker entry, authored wave and completion callback),
-                                            ValleyBppcCrew (trapped-crew visit and travel callbacks),
+                                            ValleyBppcCrew (trapped-crew and emergency-repairs travel callbacks),
                                             NpcProxyDefinitions
                                             (proxy IDs, optional placements and dialogue variants), MissionGuideBindings
                                             (quest guide hooks and completion conditions), SnsDialogGraph (SNS

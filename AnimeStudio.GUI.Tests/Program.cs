@@ -455,8 +455,9 @@ internal static class Program
             Expect(File.Exists(writtenCombat) && File.ReadAllText(writtenCombat).Contains("\"combat\": null", StringComparison.Ordinal),
                 "the server assets window exports the BPPC Landbreaker wave binding to the selected folder");
             var writtenCrew = Path.Combine(server, "assets", "configs", "ValleyBppcCrew.json");
-            Expect(File.Exists(writtenCrew) && File.ReadAllText(writtenCrew).Contains("\"crew\": null", StringComparison.Ordinal),
-                "the server assets window exports the BPPC trapped-crew binding to the selected folder");
+            var crewConfig = File.Exists(writtenCrew) ? File.ReadAllText(writtenCrew) : "";
+            Expect(crewConfig.Contains("\"crew\": null", StringComparison.Ordinal) && crewConfig.Contains("\"repair\": null", StringComparison.Ordinal),
+                "the server assets window exports both BPPC crew bindings to the selected folder");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");

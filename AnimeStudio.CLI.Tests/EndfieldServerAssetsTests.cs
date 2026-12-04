@@ -988,12 +988,15 @@ internal static class EndfieldServerAssetsTests
             """);
         WriteGraph();
 
-        var crew = EndfieldServerAssets.ValleyBppcCrew(json, story)["crew"]!;
+        var original = EndfieldServerAssets.ValleyBppcCrew(json, story);
+        var crew = original["crew"]!;
         Expect(JToken.DeepEquals(crew, JObject.Parse("""
             {"missionId":"e1m3","questId":"e1m3_q#58","conditionId":"d9b24c8b","predecessor":"e1m3_q#57","value":1,"sceneId":21,
              "scriptId":2100130042,"triggerSlot":80001,"center":[1.0,2.0,3.0],"yaw":0.0,"bounds":{"box":[10.0,2.5,7.5]},
              "dialogId":126,"finishId":0,"departEvent":"#a0582423","arrivalEvent":"#51fe17c9","arrivalAction":"7964adc9"}
             """)), "the export contains the authored quest, leader box and travel handshake");
+        Expect(original["repair"]?.Type == JTokenType.Null, "a release without emergency repairs keeps the original crew route");
+        TestRepair();
         actions[5]["_shouldWaitForFinish"]!["constValue"] = false;
         Expect(Throws(() => EndfieldServerAssets.BppcCrewTrigger(script)), "departure must wait for the crew dialogue finish");
         actions[5]["_shouldWaitForFinish"]!["constValue"] = true;
@@ -1011,17 +1014,110 @@ internal static class EndfieldServerAssetsTests
         WriteGraph();
         Expect(Throws(() => EndfieldServerAssets.BppcCrewDialog(registryPath, story)), "the rooted crew dialogue path must be choice-free");
 
-        void WriteGraph()
+        void TestRepair()
         {
-            const string relative = "decoded-dialogue/chunk/dlg_e1m3_5.json";
+            const string repairName = "dlg_e1m3_5d5";
+            const string repairQuest = "e1m3_q#74";
+            var quest = (JObject)mission["questDic"]!["e1m3_q#58"]!.DeepClone();
+            quest["questId"] = repairQuest;
+            quest["prevQuestIdList"]![0] = "e1m3_q#73";
+            quest["objectiveList"]![0]!["condition"]!["uniqueId"] = "9b98d78e";
+            mission["questDic"]![repairQuest] = quest;
+            mission["questDic"]!["e1m3_q#50"] = new JObject
+            {
+                ["questId"] = "e1m3_q#50", ["prevQuestIdList"] = new JArray(repairQuest),
+            };
+            ((JArray)mission["mainPathQuests"]!).Add(repairQuest);
+            ((JArray)mission["mainPathQuests"]!).Add("e1m3_q#50");
+            Write(missionFile, mission.ToString());
+
+            var entry = (JObject)headers[0].DeepClone();
+            entry["_nextID"] = 14;
+            var arrive = (JObject)headers[2].DeepClone();
+            arrive["actionId"]!["constValue"] = "bf732ebd";
+            var dialogue = Action(14);
+            dialogue["_dialogId"]!["constValue"] = repairName;
+            var arrivalHold = Action(15);
+            arrivalHold["_ID"] = 21;
+            arrivalHold["_nextID"] = 22;
+            var repairScript = (JObject)script.DeepClone();
+            repairScript["scriptId"] = 2100130046;
+            var repairMap = repairScript["actionMap"]!["dataMap"]!;
+            repairMap["headerList"] = new JArray(entry, arrive);
+            repairMap["actionList"] = new JArray(dialogue, Action(15), Callback(16, "#e2e0953a"), arrivalHold, Callback(22, "#d8b7c3e5"));
+            Write(Path.Combine(json, "LevelScriptData", level, "2100130046.json"), repairScript.ToString());
+
+            var layerFile = Path.Combine(json, "LevelData", level, level + "_lv_data_sub_e1m3.json");
+            var layer = JObject.Parse(File.ReadAllText(layerFile));
+            var position = new[] { -1.25f, 4.5f, 12f };
+            var brief = new JObject
+            {
+                ["scriptId"] = 2100130046, ["levelScriptType"] = 1,
+                ["propertyIdToKeyMap"] = new JArray { new JArray(1025, "MoveToPos") },
+                ["properties"] = new JArray(new JObject
+                {
+                    ["key"] = "MoveToPos", ["value"] = new JObject
+                    {
+                        ["type"] = 11,
+                        ["valueArray"] = new JArray(position.Select(coordinate => new JObject { ["valueBit64"] = BitConverter.SingleToInt32Bits(coordinate) })),
+                    },
+                }),
+            };
+            ((JArray)layer["levelScriptBriefDataDict"]!).Add(new JArray(2100130046, brief));
+            Write(layerFile, layer.ToString());
+            ((JArray)registry["dialogStrToNum"]!).Add(new JArray(repairName, 901));
+            ((JArray)registry["dialogBriefInfo"]!).Add(new JArray(repairName, new JObject
+            {
+                ["dialogId"] = repairName, ["dialogType"] = 2, ["npcProxyIds"] = JValue.CreateNull(),
+            }));
+            Write(registryPath, registry.ToString());
+            WriteGraph(repairName, append: true);
+
+            var exported = EndfieldServerAssets.ValleyBppcCrew(json, story);
+            Expect(JToken.DeepEquals(exported["crew"], crew) && JToken.DeepEquals(exported["repair"], JObject.Parse("""
+                {"missionId":"e1m3","questId":"e1m3_q#74","conditionId":"9b98d78e","predecessor":"e1m3_q#73","value":1,"sceneId":21,
+                 "scriptId":2100130046,"triggerSlot":80001,"center":[1.0,2.0,3.0],"yaw":0.0,"bounds":{"box":[10.0,2.5,7.5]},
+                 "dialogId":901,"finishId":0,"departEvent":"#e2e0953a","arrivalEvent":"#d8b7c3e5","arrivalAction":"bf732ebd",
+                 "landingPosition":[-1.25,4.5,12.0]}
+                """)), "emergency repairs add their own route and authored landing candidate alongside the original crew route");
+            brief["propertyIdToKeyMap"]![0]![0] = 1026;
+            Expect(Throws(() => EndfieldServerAssets.BppcRepairLanding(brief)), "the repairs landing candidate must come from property 1025");
+            brief["propertyIdToKeyMap"]![0]![0] = 1025;
+            var vector = brief["properties"]![0]!["value"]!;
+            vector["type"] = 1;
+            Expect(Throws(() => EndfieldServerAssets.BppcRepairLanding(brief)), "the repairs property must be an authored Vector3");
+            vector["type"] = 11;
+            vector["valueArray"]![0]!["valueBit64"] = BitConverter.SingleToInt32Bits(float.NaN);
+            Expect(Throws(() => EndfieldServerAssets.BppcRepairLanding(brief)), "the repairs landing candidate must be finite");
+            repairMap["actionList"]![2]!["_eventName"]!["constValue"] = "#a0582423";
+            Expect(Throws(() => EndfieldServerAssets.BppcCrewTrigger(repairScript, repair: true)), "repairs require their own departure handshake");
+
+            JObject Action(int id) => (JObject)actions.Single(action => (int?)action["_ID"] == id).DeepClone();
+            JObject Callback(int id, string callback)
+            {
+                var node = Action(id);
+                node["_uid"] = callback[1..];
+                node["_eventName"]!["constValue"] = callback;
+                return node;
+            }
+        }
+
+        void WriteGraph(string dialogueName = name, bool append = false)
+        {
+            var relative = $"decoded-dialogue/chunk/{dialogueName}.json";
             var graphFile = Path.Combine(story, relative);
             Write(graphFile, graph.ToString());
             var bytes = File.ReadAllBytes(graphFile);
-            Write(Path.Combine(story, "dialogue-graphs.jsonl"), new JObject
+            var indexFile = Path.Combine(story, "dialogue-graphs.jsonl");
+            var row = new JObject
             {
-                ["asset_name"] = name, ["graph"] = relative, ["graph_bytes"] = bytes.Length, ["node_count"] = 3,
+                ["asset_name"] = dialogueName, ["graph"] = relative, ["graph_bytes"] = bytes.Length, ["node_count"] = 3,
                 ["graph_sha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)),
-            }.ToString(Newtonsoft.Json.Formatting.None) + "\n");
+            }.ToString(Newtonsoft.Json.Formatting.None) + "\n";
+            if (append)
+                File.AppendAllText(indexFile, row);
+            else
+                Write(indexFile, row);
         }
     }
 

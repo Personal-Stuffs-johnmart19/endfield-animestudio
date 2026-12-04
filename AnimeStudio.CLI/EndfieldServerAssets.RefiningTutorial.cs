@@ -173,14 +173,18 @@ namespace AnimeStudio.CLI
             }
         }
 
-        private static JToken LoadValleyStoryScript(string json, string level, int scene, ulong scriptId)
+        private static JToken LoadValleyStoryScript(string json, string level, int scene, ulong scriptId) =>
+            LoadValleyStoryScript(json, level, scene, scriptId, out _);
+
+        private static JToken LoadValleyStoryScript(string json, string level, int scene, ulong scriptId, out JToken brief)
         {
             var layer = Data(Path.Combine(json, "LevelData", level, level + "_lv_data_sub_e1m3.json"));
-            var brief = (layer["levelScriptBriefDataDict"] as JArray)?.SingleOrDefault(pair =>
+            var row = (layer["levelScriptBriefDataDict"] as JArray)?.SingleOrDefault(pair =>
                 pair is JArray { Count: 2 } && (ulong?)pair[0] == scriptId)?[1];
             if ((string?)layer["sceneId"] != level || (int?)layer["levelIdNum"] != scene ||
-                (ulong?)brief?["scriptId"] != scriptId || (int?)brief["levelScriptType"] != 1)
+                (ulong?)row?["scriptId"] != scriptId || (int?)row["levelScriptType"] != 1)
                 throw new InvalidDataException($"Story script {scriptId} is not bound to the Valley mission layer.");
+            brief = row;
             return Data(Path.Combine(json, "LevelScriptData", level, FormattableString.Invariant($"{scriptId}.json")));
         }
 
