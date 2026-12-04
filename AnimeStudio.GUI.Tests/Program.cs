@@ -581,7 +581,7 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "";
                 Field<TextBox>(serverAssets, "_configs").Text =
-                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, MissionDefinitions, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection, ValleyBridgePower, ValleyPassEntry, ValleyPassRoad, ValleyCampBriefing";
+                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, MissionDefinitions, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection, ValleyBridgePower, ValleyPassEntry, ValleyPassRoad, ValleyCampBriefing, ValleySubPac";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
@@ -714,6 +714,25 @@ internal static class Program
                     outpostFlight["position"]?.Values<float>().SequenceEqual(new[] { -705f, 130.383f, 201f }) == true &&
                     outpostFlight["rotation"]?.Values<float>().SequenceEqual(new[] { 359.2032f, 257.5055f, 359.9281f }) == true,
                     "the mounted server-assets GUI keeps the outpost's quest gate, dialogue, and exact position and rotation");
+                var subPac = ReadConfig("ValleySubPac")["route"];
+                var subPacBeacon = subPac?["beacon"];
+                var subPacCinematic = subPac?["cinematic"];
+                Expect((string?)subPac?["missionId"] == "e1m6" && (int?)subPac["sceneId"] == 2 &&
+                    (string?)subPacBeacon?["predecessor"] == "e1m6_q#2d7" && (string?)subPacBeacon["conditionId"] == "de0cbc1e" &&
+                    (ulong?)subPacBeacon["actorId"] == 200020010 && (string?)subPacBeacon["templateId"] == "int_mission_beacon_high" &&
+                    (ulong?)subPacBeacon["scriptId"] == 200020014 && (int?)subPacBeacon["actorProperty"] == 1025 &&
+                    (float?)subPacBeacon["radius"] == 8f && (float?)subPacBeacon["activationRadius"] == 58f &&
+                    (string?)subPacBeacon["eventName"] == "sethub" && (string?)subPacBeacon["callbackEvent"] == "#4cfe2c18" &&
+                    (string?)subPacBeacon["interactTextKey"] == "lang_int_factory_hub_activate_option",
+                    "the mounted server-assets GUI keeps the exact Valley Sub-PAC beacon binding and event");
+                Expect((string?)subPacCinematic?["predecessor"] == "e1m6_q#2d1" && (string?)subPacCinematic["conditionId"] == "694e5931" &&
+                    (ulong?)subPacCinematic["scriptId"] == 200020007 && (int?)subPacCinematic["volumeSlot"] == 80001 &&
+                    subPacCinematic["volumeHalf"]?.Values<float>().SequenceEqual(new[] { 12.5f, 5f, 12.5f }) == true &&
+                    (float?)subPacCinematic["volumeYaw"] == 0f && (float?)subPacCinematic["activationRadius"] == 125f &&
+                    (int?)subPacCinematic["dialogId"] == 277 && subPacCinematic["dialogFinishIds"]?.Values<int>().SequenceEqual(new[] { 0 }) == true &&
+                    subPacCinematic["dialogOptionPaths"]?[0] is JArray { Count: 0 } && (string?)subPacCinematic["callbackEvent"] == "#d34b6bec" &&
+                    subPac?["placement"] == null,
+                    "the mounted server-assets GUI keeps the authored Sub-PAC cinematic without a placement transform");
                 Expect((int?)maymay?["dialogue"]?["dialogId"] == 90 && (int?)maymay["dialogue"]?["cancelFinishId"] == 2 &&
                     (int?)maymay["submission"]?["count"] == 10 && maymay["rockQuest"]?["rocks"] is JArray { Count: 2 } &&
                     (int?)maymay["bomb"]?["spawner"]?["slot"] == 40001 && (float?)maymay["bomb"]?["spawner"]?["carryRange"] == 30,

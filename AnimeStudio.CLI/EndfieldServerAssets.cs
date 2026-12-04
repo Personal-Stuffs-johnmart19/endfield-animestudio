@@ -66,6 +66,7 @@ namespace AnimeStudio.CLI
             ["ValleyPassEntry.json"] = "Valley Pass scene boundary, authored leader volume and entry dialogue",
             ["ValleyPassRoad.json"] = "Valley Pass road encounters, shelter and Valley Camp outpost travel",
             ["ValleyCampBriefing.json"] = "Valley Camp briefing leader volumes, dialogue and seven fixed enemy placements",
+            ["ValleySubPac.json"] = "Valley Sub-PAC beacon interaction and authored cinematic",
             ["ValleyBppcGate.json"] = "Valley mission, interactive placements and templates, world registry and item turn-in tables: BPPC gate",
             ["ValleyBppcArrival.json"] = "Valley mission, leader trigger, rooted dialogue and level script travel: BPPC arrival",
             ["ValleyBppcInvestigation.json"] = "Valley mission and level scripts: BPPC movement checkpoints and separate Landbreaker objective",
@@ -111,6 +112,7 @@ namespace AnimeStudio.CLI
                                             ValleyPassEntry (Valley Pass boundary and entry dialogue),
                                             ValleyPassRoad (Valley Pass road encounters, shelter and Valley Camp outpost),
                                             ValleyCampBriefing (Valley Camp leader briefing and fixed battle),
+                                            ValleySubPac (Sub-PAC beacon interaction and cinematic),
                                             ValleyBridgePower (bridge radio relay, Electric Nexus and pending power objectives),
                                             ValleyBppcGate (repair and switch actors, quest objectives and item turn-in),
                                             ValleyBppcArrival (leader trigger, dialogue choices and travel callbacks),
@@ -467,6 +469,8 @@ namespace AnimeStudio.CLI
                     return ValleyPassRoad(tableDir, jsonDir, storyDir);
                 case "ValleyCampBriefing":
                     return ValleyCampBriefing(tableDir, jsonDir, storyDir);
+                case "ValleySubPac":
+                    return ValleySubPac(jsonDir, storyDir);
                 case "ValleyBridgePower":
                     return ValleyBridgePower(tableDir, jsonDir);
                 case "ValleyBppcGate":

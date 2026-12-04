@@ -37,6 +37,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyPassShelterChoices();
             TestValleyCampFightCount(root);
             TestValleyCampOutpostPrerequisite(root);
+            TestValleySubPacPrerequisite(root);
             TestValleyBridgeRadioScript();
             TestValleyBridgeSwitchPower();
             TestRefiningDialogue(root);
@@ -1432,6 +1433,28 @@ internal static class EndfieldServerAssetsTests
         File.WriteAllText(Path.Combine(dir, "e1m6.json"), mission.ToString());
         Expect(Throws(() => EndfieldServerAssets.ValleyCampOutpost(json, root)),
             "the Valley Camp outpost cannot use the briefing quest in place of the seven-enemy encounter");
+    }
+
+    private static void TestValleySubPacPrerequisite(string root)
+    {
+        var json = Path.Combine(root, "valley-subpac");
+        Expect(EndfieldServerAssets.ValleySubPac(json, root)["route"]?.Type == JTokenType.Null,
+            "a version without the Valley Camp mission exports no Sub-PAC route");
+        var dir = Path.Combine(json, "MissionRuntimeAsset");
+        Directory.CreateDirectory(dir);
+        var mission = JObject.Parse("""
+            {"missionId":"e1m6","missionType":0,"scope":0,"missionChapterBitmask":1,"levelId":"map01_lv002",
+             "mainPathQuests":["e1m6_q#0d5","e1m6_q#1","e1m6_q#2","e1m6_q#2d7","e1m6_q#2d1","e1m6_q#2d3"],"questDic":{
+               "e1m6_q#2d7":{"questId":"e1m6_q#2d7","questType":0,"overrideLevelId":false,"rewardId":"",
+                 "objectiveConditionNum":1,"objectiveList":[{}],"prevQuestIdList":["e1m6_q#2"]},
+               "e1m6_q#2d1":{"questId":"e1m6_q#2d1","questType":0,"overrideLevelId":false,"rewardId":"",
+                 "objectiveConditionNum":1,"objectiveList":[{}],"prevQuestIdList":["e1m6_q#2d7"]},
+               "e1m6_q#2d3":{"questId":"e1m6_q#2d3","questType":0,"overrideLevelId":false,"rewardId":"",
+                 "objectiveConditionNum":1,"objectiveList":[{}],"prevQuestIdList":["e1m6_q#2d7"]}
+             }}
+            """);
+        File.WriteAllText(Path.Combine(dir, "e1m6.json"), mission.ToString());
+        Expect(Throws(() => EndfieldServerAssets.ValleySubPac(json, root)), "the Valley Sub-PAC cinematic cannot bypass its beacon quest");
     }
 
     private static void TestValleyBridgePower(string root)
