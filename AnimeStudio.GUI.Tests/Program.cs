@@ -9,6 +9,7 @@ using Newtonsoft.Json.Linq;
 //   AnimeStudio.GUI.Tests <screenshot-folder> [--decompile-output DIR] [--game DIR] [--offscreen] [--export-test-video]
 //                         [--missing-test-input PARTIAL_VFS_DIR [--missing-test-version 1.7.2] [--missing-test-server global] [--missing-test-platform pc]]
 //                         [--server-assets-platform PLATFORM_DIR --server-assets-guides GUIDE_JSON_DIR]
+//                         [--placements-test-input GAME_DIR --placements-test-reference CLI_OUTPUT_DIR]
 internal static class Program
 {
     private static readonly List<string> Failures = new();
@@ -113,6 +114,15 @@ internal static class Program
             Expect(Field<CheckBox>(decompile, "_serverBlocks").Checked && Field<CheckBox>(decompile, "_vfs").Checked && !Field<CheckBox>(decompile, "_assets").Checked
                 && !Field<CheckBox>(decompile, "_flatBuffers").Checked && !Field<CheckBox>(decompile, "_cabmaps").Checked,
                 "the server preset selects the server steps and blocks without the bundle export");
+            var placements = Field<CheckBox>(decompile, "_placements");
+            var selectedSteps = typeof(DecompileGameForm).GetMethod("SelectedSteps", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            Expect(placements.Visible && placements.Text.Contains("interactive states", StringComparison.OrdinalIgnoreCase) &&
+                placements.Checked && ((List<string>)selectedSteps.Invoke(decompile, null)!).Contains("placements"),
+                "the shared placements stage exposes interactive states and is selected by the server preset");
+            placements.Checked = false;
+            Expect(!((List<string>)selectedSteps.Invoke(decompile, null)!).Contains("placements"),
+                "unchecking placements omits both placement outputs");
+            placements.Checked = true;
             foreach (var control in new[] { "_assets", "_cabmaps", "_flatBuffers", "_terrain", "_iv" })
                 Field<CheckBox>(decompile, control).Checked = Field<CheckBox>(decompile, control).Enabled;
             Field<CheckBox>(decompile, "_serverBlocks").Checked = false;
@@ -152,6 +162,38 @@ internal static class Program
                 WaitFor(() => start.Enabled, 60_000);
                 var task = AnimeStudio.Endfield.EndfieldDecompileTask.Load(output);
                 Expect(task.Steps.SequenceEqual(new[] { "index", "report" }), "the VFS index can run on its own");
+            }
+            if (Option(args, "--placements-test-input") is { } placementsInput)
+            {
+                Field<TextBox>(decompile, "_game").Text = placementsInput;
+                Field<ComboBox>(Field<GameSourcePanel>(decompile, "_source"), "_version").Text = "";
+                var output = Path.Combine(_shots, "selected-placements");
+                Field<TextBox>(decompile, "_output").Text = output;
+                foreach (var control in new[] { "_managed", "_cs", "_isil", "_vfs", "_index", "_json", "_flatBuffers",
+                    "_terrain", "_iv", "_ifix", "_story", "_cabmaps", "_assets", "_loose", "_unity", "_resources" })
+                    Field<CheckBox>(decompile, control).Checked = false;
+                placements.Checked = true;
+                var start = Field<Button>(decompile, "_start");
+                start.PerformClick();
+                var directory = Path.Combine(output, "placements");
+                WaitFor(() => start.Enabled && File.Exists(Path.Combine(output, "decompile-report.json")), 180_000);
+                var complete = AnimeStudio.Endfield.EndfieldDynamicSceneTrees.HasCompleteOutput(directory);
+                Expect(complete,
+                    $"the selected GUI placement run publishes the tree and interactive-state outputs ({Field<Label>(decompile, "_status").Text})");
+                if (complete)
+                    Expect(AnimeStudio.Endfield.EndfieldDecompileTask.Load(output).Steps.SequenceEqual(new[] { "release", "placements", "report" }),
+                        "the GUI preserves the selected placements-only task when a game folder is entered");
+                if (Option(args, "--placements-test-reference") is { } reference)
+                {
+                    foreach (var file in new[] { "trees.jsonl", "interactive-state.jsonl", "summary.json" })
+                    {
+                        var actual = Path.Combine(directory, file);
+                        var expected = Path.Combine(reference, "placements", file);
+                        Expect(File.Exists(actual) && File.Exists(expected) &&
+                            File.ReadAllBytes(actual).AsSpan().SequenceEqual(File.ReadAllBytes(expected)),
+                            $"{file} matches the CLI placement export");
+                    }
+                }
             }
             Close(decompile);
         }

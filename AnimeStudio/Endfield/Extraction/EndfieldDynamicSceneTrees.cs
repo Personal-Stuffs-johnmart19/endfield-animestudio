@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace AnimeStudio.Endfield
 {
@@ -33,11 +34,12 @@ namespace AnimeStudio.Endfield
     /// Every tree root is written with its raw values; which ones a server treats as default-visible or placed in an
     /// original scene is the reader's decision.
     /// </summary>
-    public static class EndfieldDynamicSceneTrees
+    public static partial class EndfieldDynamicSceneTrees
     {
         public const string OutputFile = "trees.jsonl";
         public const string SummaryFile = "summary.json";
         public const int ChunkVersion = 100;
+        private const string InteractiveStateFormat = "animestudio-endfield-dynamic-interactive-states-v1";
 
         private static readonly Regex Source = new(@"(?:^|/)Scene/(?<map>[^/]+)/(?<name>fb_main_[0-9]+_[0-9]+_[0-9]+|FBStreamArea)\.bytes$",
             RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
@@ -47,6 +49,7 @@ namespace AnimeStudio.Endfield
             public int Maps { get; set; }
             public int Chunks { get; set; }
             public int Trees { get; set; }
+            public int InteractiveStates { get; set; }
             public List<(string Map, string Error)> Failures { get; } = new();
         }
 
@@ -58,7 +61,24 @@ namespace AnimeStudio.Endfield
         public sealed record TreeRoot(string Map, string Chunk, uint Grid, int Ordinal, int State, AreaGroups Areas, int? HitType,
             uint? TreeGrid, int? TreeOrdinal, string? TypeId, int? ResourceKind, IReadOnlyList<ModelDescription> Models);
 
-        /// <summary>Decodes every map of the block and writes trees.jsonl and summary.json under <paramref name="outputRoot"/>.</summary>
+        public static bool HasCompleteOutput(string outputRoot)
+        {
+            if (!File.Exists(Path.Combine(outputRoot, OutputFile)) || !File.Exists(Path.Combine(outputRoot, InteractiveStateFile)))
+                return false;
+            try
+            {
+                var summary = JObject.Parse(File.ReadAllText(Path.Combine(outputRoot, SummaryFile)));
+                return summary["interactive_state_format"] is JValue { Value: string format } && format == InteractiveStateFormat &&
+                    summary["chunk_version"] is JValue { Value: long version } && version == ChunkVersion &&
+                    summary["failures"] is JValue { Value: long failures } && failures == 0;
+            }
+            catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>Writes tree placements, interactive states and coverage under <paramref name="outputRoot"/>.</summary>
         public static Summary DecodeTree(EndfieldFileTree input, string outputRoot, Action<int, int>? progress = null)
         {
             var maps = new SortedDictionary<string, SortedDictionary<string, string>>(StringComparer.Ordinal);
@@ -75,7 +95,9 @@ namespace AnimeStudio.Endfield
             var summary = new Summary();
             var areas = new SortedDictionary<string, object>(StringComparer.Ordinal);
             var temp = Path.Combine(outputRoot, OutputFile + ".tmp");
+            var interactiveTemp = Path.Combine(outputRoot, InteractiveStateFile + ".tmp");
             using (var writer = new StreamWriter(temp, false, new UTF8Encoding(false)) { NewLine = "\n" })
+            using (var interactiveWriter = new StreamWriter(interactiveTemp, false, new UTF8Encoding(false)) { NewLine = "\n" })
             {
                 var done = 0;
                 foreach (var (map, files) in maps)
@@ -87,13 +109,42 @@ namespace AnimeStudio.Endfield
                         var areaPath = files.GetValueOrDefault("FBStreamArea");
                         var chunks = files.Where(pair => pair.Key != "FBStreamArea").ToDictionary(pair => pair.Value, pair => input.Read(pair.Value), StringComparer.Ordinal);
                         var rootVisible = areaPath == null ? null : RootVisible(input.Read(areaPath));
-                        var trees = Decode(map, chunks);
+                        var grids = ReadGrids(chunks);
+                        var trees = DecodeTrees(map, grids);
                         foreach (var tree in trees)
                             writer.WriteLine(JsonConvert.SerializeObject(Row(tree)));
-                        areas[map] = new { area = areaPath, chunks = chunks.Count, trees = trees.Count, root_visible = rootVisible };
                         summary.Maps++;
                         summary.Chunks += chunks.Count;
                         summary.Trees += trees.Count;
+                        try
+                        {
+                            var hashes = HashChunks(chunks);
+                            var states = DecodeInteractiveStates(map, grids, hashes);
+                            foreach (var state in states)
+                                interactiveWriter.WriteLine(JsonConvert.SerializeObject(InteractiveRow(state)));
+                            summary.InteractiveStates += states.Count;
+                            var counts = states.GroupBy(state => state.Chunk).ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+                            areas[map] = new
+                            {
+                                area = areaPath,
+                                chunks = chunks.Count,
+                                trees = trees.Count,
+                                root_visible = rootVisible,
+                                interactive_states = states.Count,
+                                interactive_state_chunks = chunks.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => new
+                                {
+                                    chunk = pair.Key,
+                                    source_sha256 = hashes[pair.Key],
+                                    bytes = pair.Value.Length,
+                                    records = counts.GetValueOrDefault(pair.Key),
+                                }).ToArray(),
+                            };
+                        }
+                        catch (Exception e) when (e is InvalidDataException or ArgumentOutOfRangeException or IndexOutOfRangeException or OverflowException)
+                        {
+                            summary.Failures.Add((map, $"Interactive states: {e.Message}"));
+                            areas[map] = new { area = areaPath, chunks = chunks.Count, trees = trees.Count, root_visible = rootVisible, interactive_state_error = e.Message };
+                        }
                     }
                     catch (Exception e) when (e is InvalidDataException or ArgumentOutOfRangeException or IndexOutOfRangeException)
                     {
@@ -104,16 +155,19 @@ namespace AnimeStudio.Endfield
                 progress?.Invoke(maps.Count, maps.Count);
             }
             File.Move(temp, Path.Combine(outputRoot, OutputFile), true);
-            File.WriteAllText(Path.Combine(outputRoot, SummaryFile), JsonConvert.SerializeObject(new
+            File.Move(interactiveTemp, Path.Combine(outputRoot, InteractiveStateFile), true);
+            EndfieldDecompileTask.WriteAtomic(Path.Combine(outputRoot, SummaryFile), JsonConvert.SerializeObject(new
             {
                 format = "animestudio-endfield-dynamic-trees-v1",
+                interactive_state_format = InteractiveStateFormat,
                 chunk_version = ChunkVersion,
                 maps = summary.Maps,
                 chunks = summary.Chunks,
                 trees = summary.Trees,
+                interactive_states = summary.InteractiveStates,
                 failures = summary.Failures.Count,
                 per_map = areas,
-            }, Formatting.Indented).ReplaceLineEndings("\n") + "\n", new UTF8Encoding(false));
+            }, Formatting.Indented).ReplaceLineEndings("\n") + "\n");
             return summary;
         }
 
@@ -151,16 +205,21 @@ namespace AnimeStudio.Endfield
         }
 
         /// <summary>The tree roots of one map, from its main chunks (path to bytes), ordered by grid and ordinal.</summary>
-        public static List<TreeRoot> Decode(string map, IReadOnlyDictionary<string, byte[]> chunks)
+        public static List<TreeRoot> Decode(string map, IReadOnlyDictionary<string, byte[]> chunks) =>
+            DecodeTrees(map, ReadGrids(chunks));
+
+        private sealed record SceneGrid(string Path, byte[] Data, int Chunk, int Table);
+
+        private static SortedDictionary<uint, SceneGrid> ReadGrids(IReadOnlyDictionary<string, byte[]> chunks)
         {
-            var grids = new SortedDictionary<uint, (string Path, byte[] Data, int Chunk, int Table)>();
+            var grids = new SortedDictionary<uint, SceneGrid>();
             foreach (var (path, data) in chunks.OrderBy(pair => pair.Key, StringComparer.Ordinal))
             {
                 var root = UInt(data, 0);
                 var version = Scalar(data, root, 0);
                 if (version != ChunkVersion)
                     throw new InvalidDataException($"{path}: chunk version {version?.ToString() ?? "absent"}, expected {ChunkVersion}.");
-                var (count, start) = Vector(data, root, 3);
+                var (count, start) = FixedVector(data, root, 3, 4);
                 for (var item = start; item < start + 4 * count; item += 4)
                 {
                     var grid = item + UInt(data, item);
@@ -169,10 +228,14 @@ namespace AnimeStudio.Endfield
                         throw new InvalidDataException($"{path}: grid {id} is in more than one chunk.");
                     if (Vector(data, grid, 48).Count != 0)
                         throw new InvalidDataException($"{path}: grid {id} has an inline remap.");
-                    grids[id] = (path, data, root, grid);
+                    grids[id] = new SceneGrid(path, data, root, grid);
                 }
             }
+            return grids;
+        }
 
+        private static List<TreeRoot> DecodeTrees(string map, SortedDictionary<uint, SceneGrid> grids)
+        {
             int[] Record(uint gridId, int slot, int stride, int index, int words)
             {
                 if (!grids.TryGetValue(gridId, out var grid))

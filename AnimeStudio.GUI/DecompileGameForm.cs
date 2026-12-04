@@ -23,7 +23,7 @@ namespace AnimeStudio.GUI
             ["index"] = "Game file index",
             ["memorypack"] = "Gameplay and lip-sync JSON",
             ["flatbuffers"] = "Scene and streaming data",
-            ["placements"] = "Tree placements",
+            ["placements"] = "Tree placements and interactive states",
             ["terrain"] = "Terrain maps",
             ["iv"] = "Irradiance volumes",
             ["ifix"] = "Gameplay hot patches (iFix)",
@@ -55,7 +55,7 @@ namespace AnimeStudio.GUI
         private readonly CheckBox _index = new() { Text = "VFS index", Checked = true, AutoSize = true };
         private readonly CheckBox _json = new() { Text = "Gameplay and lip-sync JSON", Checked = true, AutoSize = true };
         private readonly CheckBox _flatBuffers = new() { Text = "Scene and streaming data", Checked = true, AutoSize = true };
-        private readonly CheckBox _placements = new() { Text = "Tree placements", Checked = true, AutoSize = true };
+        private readonly CheckBox _placements = new() { Text = "Tree placements and interactive states", Checked = true, AutoSize = true };
         private readonly CheckBox _terrain = new() { Text = "Terrain maps", Checked = true, AutoSize = true };
         private readonly CheckBox _iv = new() { Text = "Irradiance volumes", Checked = true, AutoSize = true };
         private readonly CheckBox _ifix = new() { Text = "Gameplay hot patches (iFix)", Checked = true, AutoSize = true };
@@ -174,7 +174,11 @@ namespace AnimeStudio.GUI
             _tips.SetToolTip(_openUnity, "Open unity-project/ in the installed Unity editor of the game's release.");
             _openUnity.Click += (_, _) => OpenInUnity();
             UpdateRepositoryChoices();
-            _game.TextChanged += (_, _) => ProposeVersion();
+            _game.TextChanged += (_, _) =>
+            {
+                ProposeVersion();
+                UpdateNativeChoices();
+            };
             ProposeVersion();
             _output.TextChanged += (_, _) => UpdateOutputButtons();
             UpdateOutputButtons();
@@ -498,7 +502,7 @@ namespace AnimeStudio.GUI
 
         /// <summary>
         /// Selects what the local server reads (decompile-game --profile server): managed code, game files limited to the
-        /// server's blocks, the index, gameplay JSON, tree placements, iFix and dialogue graphs; no bundle export, other scene data or media.
+        /// server's blocks, the index, gameplay JSON, placements and interactive states, iFix and dialogue graphs.
         /// </summary>
         private void ApplyServerPreset()
         {

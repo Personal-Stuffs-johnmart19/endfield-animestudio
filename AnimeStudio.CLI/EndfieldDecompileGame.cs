@@ -68,8 +68,8 @@ namespace AnimeStudio.CLI
               memorypack  JsonData and JsonLip* MemoryPack binaries to JSON                  -> json-decoded/
               flatbuffers DynamicStreaming and Streaming FlatBuffers to JSON (schemas from the
                           managed dump; native-schema buffers decoded structurally)          -> flatbuffers/
-              placements  tree placements of the DynamicStreaming scene chunks: per tree root its map, grid,
-                          ordinal, tree type, hit type, model level, position and area groups  -> placements/trees.jsonl
+              placements  DynamicStreaming main chunks: tree placements and typed interactive state bindings
+                          -> placements/trees.jsonl, placements/interactive-state.jsonl and coverage summary
               terrain     Terrain block tiles (TRET height, control and albedo maps) to PNG   -> terrain/
               iv          Irradiance volumes: index JSON, inflated bricks, region cells   -> iv/
               ifix        InjectFix hot patches (IFixPatchOut): VM methods, patched methods
@@ -664,10 +664,11 @@ namespace AnimeStudio.CLI
                     }
                 });
 
-            // Tree placements: the DynamicStreaming main chunks, read from the VFS chunks in memory (seconds).
+            // Tree placements and interactive states share the DynamicStreaming main chunks.
             var placementsDir = Path.Combine(output, "placements");
             var hasDynamicStreaming = catalog.Any(e => e.CanonicalInfo is { } info && info.Chunks.Count > 0 && info.BlockType.ToString() == "DynamicStreaming");
-            if (Should("placements", !state.Failures.Any(f => f.Step == "vfs") && (!hasDynamicStreaming || File.Exists(Path.Combine(placementsDir, EndfieldDynamicSceneTrees.SummaryFile)))))
+            if (Should("placements", !state.Failures.Any(f => f.Step == "vfs") &&
+                (!hasDynamicStreaming || EndfieldDynamicSceneTrees.HasCompleteOutput(placementsDir))))
                 RunStep("placements", () =>
                 {
                     if (!hasDynamicStreaming)
@@ -679,7 +680,7 @@ namespace AnimeStudio.CLI
                         return;
                     }
                     var summary = EndfieldDynamicSceneTrees.DecodeTree(input, placementsDir, (done, total) => Progress("placements", done, total));
-                    Console.WriteLine($"[placements] {summary.Trees} tree roots in {summary.Chunks} chunks of {summary.Maps} maps");
+                    Console.WriteLine($"[placements] {summary.Trees} tree roots and {summary.InteractiveStates} interactive states in {summary.Chunks} chunks of {summary.Maps} maps");
                     foreach (var (map, error) in summary.Failures)
                         Fail("placements", map, error);
                 });

@@ -600,7 +600,7 @@ static class Program
         TestEndfieldAudioAuditConditionalMissing();
         IFixPatchDecoderTests.Run();
         EndfieldIrradianceVolumeTests.Run();
-        EndfieldDynamicSceneTreeTests.Run();
+        EndfieldDynamicSceneTreeTests.Run((root, file, bytes) => WriteAuditBlock(root, EndfieldVfsBlockType.DynamicStreaming, file, bytes));
         EndfieldServerAssetsTests.Run();
         StreamExtensionsTests.Run();
         BundleFileTests.Run();

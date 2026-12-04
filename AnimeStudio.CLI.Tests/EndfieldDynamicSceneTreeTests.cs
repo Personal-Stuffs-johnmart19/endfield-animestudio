@@ -1,14 +1,16 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using AnimeStudio.CLI;
 using AnimeStudio.Endfield;
 
-/// <summary>A synthetic DynamicStreaming map: one main chunk with one tree root, built by a minimal FlatBuffers writer.</summary>
+/// <summary>Synthetic DynamicStreaming chunks built by a minimal FlatBuffers writer.</summary>
 internal static class EndfieldDynamicSceneTreeTests
 {
-    public static void Run()
+    public static void Run(Action<string, string, byte[]> writeVfsBlock)
     {
         var position = new[] { 1.5f, -2f, 300.25f };
         var chunk = Chunk(EndfieldDynamicSceneTrees.ChunkVersion, position);
@@ -22,6 +24,107 @@ internal static class EndfieldDynamicSceneTreeTests
         Expect(EndfieldDynamicSceneTrees.RootVisible(Write(new Table { [1] = new IntVector(0, 4) })).SequenceEqual(new[] { 0, 4 }), "root-visible areas are read");
         Expect(Throws(() => EndfieldDynamicSceneTrees.Decode("map01", new Dictionary<string, byte[]> { ["a"] = Chunk(99, position) })), "another chunk version is rejected");
         Expect(Throws(() => EndfieldDynamicSceneTrees.Decode("map01", new Dictionary<string, byte[]> { ["a"] = chunk, ["b"] = chunk })), "a grid in two chunks is rejected");
+        TestInteractiveStates();
+        TestInteractiveResume(writeVfsBlock);
+    }
+
+    private const ulong WatchedId = 0xFEDCBA9876543210;
+    private const ulong OwnerId = 0xEABC000012345678;
+    private const ulong OverrideId = 0xDCBA000012345678;
+
+    private static void TestInteractiveStates()
+    {
+        const string source = "Scene/map01/fb_main_1_0_0.bytes";
+        const string reference = "Scene/map01/fb_main_2_0_0.bytes";
+        var chunks = new Dictionary<string, byte[]>
+        {
+            [source] = Write(new Table { [0] = 100, [3] = new Tables(InteractiveGrid()), [4] = new Strings("isOnline") }),
+            [reference] = Write(new Table { [0] = 100, [3] = new Tables(ReferenceGrid()) }),
+        };
+        var state = EndfieldDynamicSceneTrees.DecodeInteractiveStates("map01", chunks).Single();
+        Expect(state.Chunk == source && state.WatchedId == WatchedId && state.Grid == 42 && state.Ordinal == 0,
+            "the watched logic ID stays a full unsigned integer");
+        Expect(state.ControlLoad && state.StateGetter == 2 && state.CompareOperator == 3 && state.CompareTarget == 17 &&
+            state.PropertyKeyIndex == 0 && state.PropertyKey == "isOnline", "the authored fields and owning chunk string are read");
+        var owner = state.References.Single();
+        Expect(owner.Chunk == reference && owner.Grid == 9 && owner.Ordinal == 0 && owner.Kind == 1 &&
+            owner.UniqueId == OwnerId && owner.OverrideId == OverrideId, "cross-chunk references preserve the separate root identities");
+        Expect(state.SourceSha256 == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(chunks[source])) &&
+            owner.SourceSha256 == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(chunks[reference])),
+            "both records identify the exact input bytes");
+
+        chunks[reference] = Write(new Table { [0] = 100, [3] = new Tables(ReferenceGrid(interactiveOrdinal: 1)) });
+        Expect(Throws(() => EndfieldDynamicSceneTrees.DecodeInteractiveStates("map01", chunks)), "a missing component is rejected");
+        chunks[reference] = Write(new Table { [0] = 100, [3] = new Tables(ReferenceGrid()) });
+        chunks[source] = Write(new Table { [0] = 100, [3] = new Tables(InteractiveGrid(controlLoad: 2)) });
+        Expect(Throws(() => EndfieldDynamicSceneTrees.DecodeInteractiveStates("map01", chunks)), "a malformed native boolean is rejected");
+        chunks[source] = Write(new Table { [0] = 99, [3] = new Tables(InteractiveGrid()) });
+        Expect(Throws(() => EndfieldDynamicSceneTrees.DecodeInteractiveStates("map01", chunks)), "the interactive decoder rejects unsupported chunk versions");
+    }
+
+    private static Table InteractiveGrid(byte controlLoad = 1)
+    {
+        var state = Words(32, 0, 0, controlLoad, 2, 3, 17, 0);
+        BinaryPrimitives.WriteUInt64LittleEndian(state, WatchedId);
+        var identity = new byte[16];
+        BinaryPrimitives.WriteUInt64LittleEndian(identity, OwnerId);
+        BinaryPrimitives.WriteUInt64LittleEndian(identity.AsSpan(8), OverrideId);
+        return new Table { [0] = 42, [17] = new Structs(identity), [25] = new Structs(state) };
+    }
+
+    private static Table ReferenceGrid(int interactiveOrdinal = 0) => new()
+    {
+        [0] = 9,
+        [5] = new Structs(Words(16, 0, 23, 42, interactiveOrdinal), Words(16, 0, 15, 42, 0)),
+        [33] = new Structs(Words(84, 1, 0, 0, 0, 9, 0, 2)),
+    };
+
+    private static void TestInteractiveResume(Action<string, string, byte[]> writeVfsBlock)
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"animestudio-interactive-resume-{Guid.NewGuid():N}");
+        var game = Path.Combine(root, "game");
+        var output = Path.Combine(root, "out");
+        var placements = Path.Combine(output, "placements");
+        var summary = Path.Combine(placements, EndfieldDynamicSceneTrees.SummaryFile);
+        var states = Path.Combine(placements, EndfieldDynamicSceneTrees.InteractiveStateFile);
+        var resume = new[] { "decompile-game", "--resume", output };
+        try
+        {
+            var chunk = Write(new Table
+            {
+                [0] = 100,
+                [3] = new Tables(InteractiveGrid(), ReferenceGrid()),
+                [4] = new Strings("isOnline"),
+            });
+            writeVfsBlock(Path.Combine(game, "Endfield_Data", "StreamingAssets"), "Data/DynamicStreaming/PC/Scene/map01/fb_main_1_0_0.bytes", chunk);
+            Expect(EndfieldDecompileGame.Run(["decompile-game", game, "-o", output, "--steps", "placements"]) == 0 &&
+                EndfieldDynamicSceneTrees.HasCompleteOutput(placements), "the CLI publishes all placement outputs");
+            var expected = File.ReadAllText(states);
+            using (var row = System.Text.Json.JsonDocument.Parse(expected))
+            {
+                Expect(row.RootElement.GetProperty("watched_id").GetString() == WatchedId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    "the JSONL stores unsigned IDs as exact decimal strings");
+            }
+
+            File.WriteAllText(summary, """{"format":"animestudio-endfield-dynamic-trees-v1","chunk_version":100,"failures":0}""");
+            File.WriteAllText(states, "interrupted");
+            Expect(!EndfieldDynamicSceneTrees.HasCompleteOutput(placements) && EndfieldDecompileGame.Run(resume) == 0 &&
+                File.ReadAllText(states) == expected && EndfieldDynamicSceneTrees.HasCompleteOutput(placements),
+                "resume rebuilds a completed legacy step with partially migrated output");
+            var stamp = new DateTime(2022, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(states, stamp);
+            Expect(EndfieldDecompileGame.Run(resume) == 0 && File.GetLastWriteTimeUtc(states) == stamp,
+                "resume keeps a complete placement export");
+        }
+        finally
+        {
+            var temp = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar);
+            var target = Path.GetFullPath(root);
+            if (!string.Equals(Path.GetDirectoryName(target), temp, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Unsafe interactive resume fixture cleanup target.");
+            if (Directory.Exists(target))
+                Directory.Delete(target, recursive: true);
+        }
     }
 
     private static byte[] Chunk(int version, float[] position)
