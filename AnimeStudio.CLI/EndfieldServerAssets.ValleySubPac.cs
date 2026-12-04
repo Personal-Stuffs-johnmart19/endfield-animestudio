@@ -65,6 +65,8 @@ namespace AnimeStudio.CLI
             }
             if (quests.ContainsKey(SubPacDefenseReportQuest) || main?.Contains(SubPacDefenseReportQuest) == true)
                 route.Add("defenseReport", ExportSubPacDefenseReport(jsonDir, storyDir, quests));
+            if (quests.ContainsKey(DefenseCinematicQuest) || main?.Contains(DefenseCinematicQuest) == true)
+                route.Add("defenseEncounter", ExportDefenseEncounter(jsonDir, quests));
             result["route"] = route;
             return result;
         }
