@@ -421,7 +421,7 @@ internal static class Program
                 "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, " +
                 "EquipmentTurnInRoutes, QuestGuideRoutes, QuestArrivals, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, " +
                 "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew, ValleyMaymay, ValleySemyon, " +
-                "ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath";
+                "ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave";
             var guideAssets = Path.Combine(_shots, "converted guide assets");
             Directory.CreateDirectory(guideAssets);
             var guideField = Field<TextBox>(serverAssets, "_guideAssets");
@@ -493,6 +493,9 @@ internal static class Program
             var aftermathPath = Path.Combine(server, "assets", "configs", "ValleyBridgeAftermath.json");
             Expect(File.Exists(aftermathPath) && JObject.Parse(File.ReadAllText(aftermathPath))["route"]?.Type == JTokenType.Null,
                 "the server assets window leaves the bridge aftermath empty without its quest");
+            var wavePath = Path.Combine(server, "assets", "configs", "ValleyBridgeWave.json");
+            Expect(File.Exists(wavePath) && JObject.Parse(File.ReadAllText(wavePath))["route"]?.Type == JTokenType.Null,
+                "the server assets window leaves the bridge wave empty without its quest");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");
@@ -526,7 +529,7 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "";
                 Field<TextBox>(serverAssets, "_configs").Text =
-                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath";
+                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
@@ -622,6 +625,17 @@ internal static class Program
                     aftermath["landingPosition"]?.Values<float>().SequenceEqual(new[] { -534.38336f, 121.2018f, -169.23239f }) == true &&
                     aftermath["landingRotation"]?.Values<float>().SequenceEqual(new[] { 0f, 105.67006f, 0f }) == true,
                     "the mounted server-assets GUI writes the stage-two bridge callbacks, their shared leader box and authored landing");
+
+                var wave = ReadConfig("ValleyBridgeWave")["route"];
+                Expect((long?)wave?["scriptId"] == 2100170005L && (long?)wave["spawnerId"] == 2100170000L &&
+                    (int?)wave["waveId"] == 1 && (int?)wave["groupId"] == 2 && (int?)wave["spawnerPropertyId"] == 11 &&
+                    (string?)wave["conditionId"] == "16f3c24e" && (string?)wave["predecessor"] == "e1m4_q#12" &&
+                    (string?)wave["followUpQuestId"] == "e1m4_q#22" && (string?)wave["spawnerConditionId"] == "8f4ca96b" &&
+                    wave["enemies"] is JArray waveEnemies && waveEnemies.Select(row => (int?)row["actionId"]).SequenceEqual(new int?[] { 7, 11, 6, 12 }) &&
+                    waveEnemies.All(row => (int?)row["spawnIndex"] == 0 && (int?)row["level"] == 12 &&
+                        (string?)row["templateId"] == "eny_0029_lbmob" && (string?)row["libraryKey"] == "E10A6545" &&
+                        JToken.DeepEquals(row["position"], bridge?["activationCenter"])),
+                    "the mounted server-assets GUI writes the authored wave mappings, common anchor and follow-up quest");
 
                 JObject ReadConfig(string name)
                 {

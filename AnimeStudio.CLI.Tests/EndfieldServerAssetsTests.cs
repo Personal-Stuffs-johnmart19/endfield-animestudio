@@ -27,6 +27,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyCommFinale(root);
             TestValleyBridgeEncounter(root);
             TestValleyBridgeAftermath(root);
+            TestValleyBridgeWave(root);
             TestRefiningDialogue(root);
             TestRefiningReturn(root);
             TestOrigocrustTurnIn();
@@ -1101,6 +1102,57 @@ internal static class EndfieldServerAssetsTests
             ["key"] = key, ["value"] = new JObject { ["type"] = 11, ["valueArray"] =
                 new JArray(coordinates.Select(value => new JObject { ["valueBit64"] = BitConverter.SingleToInt32Bits(value) })) },
         };
+    }
+
+    private static void TestValleyBridgeWave(string root)
+    {
+        var json = Path.Combine(root, "bridge-wave-json");
+        var mission = Path.Combine(json, "MissionRuntimeAsset", "e1m4.json");
+        Write(mission, """{"questDic":{"e1m4_q#12":{}},"mainPathQuests":["e1m4_q#12"]}""");
+        Expect(EndfieldServerAssets.ValleyBridgeWave(json)["route"]?.Type == JTokenType.Null,
+            "a source with only the bridge aftermath has no wave binding");
+        Write(mission, """{"questDic":{"e1m4_q#13":{}},"mainPathQuests":["e1m4_q#13"]}""");
+        Expect(Throws(() => EndfieldServerAssets.ValleyBridgeWave(json)),
+            "a bridge wave without its authored quest prerequisites cannot be projected");
+
+        (int Id, float Delay)[] slots = [(7, 0f), (11, 0.2f), (6, 0.1f), (12, 0.2f)];
+        var actions = new JArray(slots.Select((slot, index) => new JArray(index + 1, new JObject
+        {
+            ["$type"] = "Beyond_Gameplay_SpawnerActions_SpawnMonsterFromTemplateV2", ["libraryKey"] = "E10A6545",
+            ["actionId"] = slot.Id, ["routeId"] = slot.Id, ["timestamp"] = slot.Delay, ["spawnCount"] = 1, ["spawnInterval"] = 0f,
+            ["defaultDisable"] = false, ["startPointInvalid"] = false, ["faceMainCharacter"] = true,
+            ["randomizeRadius"] = 0f, ["randomizeEndPointRadius"] = 0f, ["position"] = Vec(index, 0, 0), ["rotation"] = Vec(0, 280, 0),
+        })));
+        var routes = new JArray(slots.Select(slot => new JArray(slot.Id, new JObject
+        {
+            ["routeId"] = slot.Id, ["patrolData"] = new JObject { ["actions"] = new JArray(new JObject { ["actionType"] = 1, ["position"] = Vec(14, 0, 0) }) },
+        })));
+        var group = new JObject { ["groupId"] = 2, ["groupMode"] = 1, ["timestamp"] = 0f, ["defaultDisable"] = false,
+            ["limitGroupMaxCount"] = false, ["hasDeadlineBegin"] = false, ["actionMap"] = actions };
+        var wave = new JObject { ["waveId"] = 1, ["waveMode"] = 0, ["timestamp"] = 0f, ["defaultDisable"] = false,
+            ["isHidden"] = false, ["repeatable"] = false, ["hasDeadlineBegin"] = false, ["groupMap"] = new JArray { new JArray(1, group) } };
+        var config = new JObject
+        {
+            ["configId"] = "sc_map01_lv001_2100170000", ["routeMap"] = routes, ["waveMap"] = new JArray { new JArray(1, wave) },
+            ["enemyLibrary"] = new JArray(new JObject { ["key"] = "E10A6545", ["enemyId"] = "eny_0029_lbmob",
+                ["enemyLevel"] = 12, ["forceToBattle"] = true }),
+            ["settings"] = new JObject { ["autoComplete"] = true, ["enemyLevelUseLevelGrade"] = false, ["forbidDrop"] = true,
+                ["noNavmeshMove"] = false, ["stopExploreMusic"] = true },
+        };
+        float[] anchor = [-525.56335f, 121.27989f, -171.99239f];
+        var projected = EndfieldServerAssets.BridgeWaveEnemies(config, anchor, [0, 0, 0]);
+        Expect(projected.Select(row => (int)row["actionId"]!).SequenceEqual(slots.Select(slot => slot.Id)) &&
+            projected.All(row => (string?)row["libraryKey"] == "E10A6545" && row["position"]!.Values<float>().SequenceEqual(anchor)),
+            "the wave projects four exact spawn mappings from one library and keeps the common anchor");
+        group["groupId"] = 1;
+        Expect(Throws(() => EndfieldServerAssets.BridgeWaveEnemies(config, anchor, [0, 0, 0])),
+            "the wave rejects the dictionary group key in place of the real wire group ID");
+        group["groupId"] = 2;
+        config["settings"]!["forbidDrop"] = false;
+        Expect(Throws(() => EndfieldServerAssets.BridgeWaveEnemies(config, anchor, [0, 0, 0])),
+            "the wave rejects changes to the authored no-drop policy");
+
+        static JObject Vec(float x, float y, float z) => new() { ["x"] = x, ["y"] = y, ["z"] = z };
     }
 
     private static void TestRefiningDialogue(string root)

@@ -59,6 +59,7 @@ namespace AnimeStudio.CLI
             ["ValleyCommFinale.json"] = "Valley communications debrief, farewell and authored equipment guides",
             ["ValleyBridgeEncounter.json"] = "Valley bridge approach, fixed combat actors and aftermath gate",
             ["ValleyBridgeAftermath.json"] = "Valley bridge aftermath cutscenes, callbacks and authored teleport landing",
+            ["ValleyBridgeWave.json"] = "Valley bridge four-enemy spawner wave and follow-up quest gate",
             ["ValleyBppcGate.json"] = "Valley mission, interactive placements and templates, world registry and item turn-in tables: BPPC gate",
             ["ValleyBppcArrival.json"] = "Valley mission, leader trigger, rooted dialogue and level script travel: BPPC arrival",
             ["ValleyBppcInvestigation.json"] = "Valley mission and level scripts: BPPC movement checkpoints and separate Landbreaker objective",
@@ -98,6 +99,7 @@ namespace AnimeStudio.CLI
                                             ValleyCommFinale (communications debrief, farewell and equipment guides),
                                             ValleyBridgeEncounter (bridge approach, fixed combat and aftermath gate),
                                             ValleyBridgeAftermath (bridge stage-two sequence and teleport landing),
+                                            ValleyBridgeWave (bridge spawner wave and follow-up quest gate),
                                             ValleyBppcGate (repair and switch actors, quest objectives and item turn-in),
                                             ValleyBppcArrival (leader trigger, dialogue choices and travel callbacks),
                                             ValleyBppcInvestigation (movement checkpoint callbacks and Landbreaker objective),
@@ -441,6 +443,8 @@ namespace AnimeStudio.CLI
                     return ValleyBridgeEncounter(jsonDir);
                 case "ValleyBridgeAftermath":
                     return ValleyBridgeAftermath(jsonDir);
+                case "ValleyBridgeWave":
+                    return ValleyBridgeWave(jsonDir);
                 case "ValleyBppcGate":
                     return ValleyBppcGate(tableDir, jsonDir);
                 case "ValleyBppcArrival":
