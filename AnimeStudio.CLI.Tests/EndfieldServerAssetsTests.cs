@@ -26,6 +26,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyBppcArrival(root);
             TestValleyBppcInvestigation(root);
             TestValleyBppcCombat(root);
+            TestValleyBppcCrew(root);
             TestRefiningPlacement(root);
             TestRefiningProduction(root);
             TestRefiningGuide(root);
@@ -903,6 +904,125 @@ internal static class EndfieldServerAssetsTests
         actions[2]["_nextID"] = 4;
         script["triggerVolumes"]![0]![1]!["triggerCountLimit"] = 2;
         Expect(Throws(() => EndfieldServerAssets.BppcArrivalTrigger(script)), "a repeatable BPPC trigger fails the binding");
+    }
+
+    private static void TestValleyBppcCrew(string root)
+    {
+        const string level = "map01_lv001";
+        const string name = "dlg_e1m3_5";
+        var json = Path.Combine(root, "bppc-crew", "json");
+        var story = Path.Combine(root, "bppc-crew", "story");
+        Expect(EndfieldServerAssets.ValleyBppcCrew(json, story)["crew"]?.Type == JTokenType.Null,
+            "a release without the Valley mission exports no BPPC trapped-crew route");
+        var missionFile = Path.Combine(json, "MissionRuntimeAsset", "e1m3.json");
+        var mission = JObject.Parse("""
+            {"missionId":"e1m3","levelId":"map01_lv001","scope":0,"mainPathQuests":["e1m3_q#57","e1m3_q#58","e1m3_q#73"],"questDic":{
+              "e1m3_q#58":{"questId":"e1m3_q#58","overrideLevelId":false,"rewardId":"","objectiveConditionNum":1,
+                "prevQuestIdList":["e1m3_q#57"],"objectiveList":[{"description":{"key":"objective_e1m3_12d5_001"},"condition":{
+                  "$type":"Beyond.Gameplay.GameConditionServerPlaceHolder, Gameplay.Beyond","uniqueId":"d9b24c8b","scopeMask":1,
+                  "useCurrentScope":false,"useGraphScope":true,"_comparer":{"constValue":0},"_progressToCompare":{"constValue":1}}}]},
+              "e1m3_q#73":{"questId":"e1m3_q#73","prevQuestIdList":["e1m3_q#58"]}}}
+            """);
+        Write(missionFile, mission.ToString());
+        Write(Path.Combine(json, "LevelConfig", level + ".json"),
+            """{"m_id":"map01_lv001","m_idNum":21,"m_scope":1,"m_isDimensionLevel":false}""");
+        Write(Path.Combine(json, "LevelData", level, level + "_lv_data_sub_e1m3.json"), """
+            {"sceneId":"map01_lv001","levelIdNum":21,"levelScriptBriefDataDict":[[2100130042,{"scriptId":2100130042,"levelScriptType":1}]]}
+            """);
+        var scriptFile = Path.Combine(json, "LevelScriptData", level, "2100130042.json");
+        var script = JObject.Parse("""
+            {"scriptId":2100130042,"startType":1,"endType":1,"triggerVolumes":[[80001,{
+              "$type":"Beyond_Gameplay_LevelScriptTriggerVolumeDataForLeader","slotId":80001,"triggerCountLimit":1,"waitSrvRes":false,
+              "triggerOnPole":false,"enterCheckOnGround":false,"usePointCheck":false,"exitShapeStartIndex":-1,
+              "shapeList":[{"shapeType":1,"position":{"x":1,"y":2,"z":3},"rotation":{"x":0,"y":0,"z":0},"size":{"x":20,"y":5,"z":15}}]}]],
+             "actionMap":{"dataMap":{"headerList":[
+              {"$type":"ScriptEvent_OnLeaderEnterTriggerVolume","_nextID":5,"_filterMode":true,"_validate":true,"_triggerSlotIdFilter":80001},
+              {"$type":"LevelEvent_OnDialogEnter","_nextID":6,"_filterMode":true,"_validate":true,"_filteredDialogId":"dlg_e1m3_5"},
+              {"$type":"LevelEvent_OnTeleportFinish","_nextID":21,"_filterMode":false,"_validate":true,"actionId":"7964adc9"}],"actionList":[
+              {"$type":"StartLevelCustomPerformance","_ID":5,"_nextID":10},{"$type":"SetCharacterGait","_ID":10,"_nextID":11},
+              {"$type":"LevelCameraLookAt","_ID":11,"_nextID":12},{"$type":"AddCameraControlState","_ID":12,"_nextID":13},
+              {"$type":"WaitForSeconds","_ID":13,"_nextID":14,"_seconds":3.2},
+              {"$type":"StartDialogAction","_ID":14,"_nextID":15,"_dialogId":"dlg_e1m3_5","_shouldWaitForFinish":true},
+              {"$type":"BlackScreenFadeIn","_ID":15,"_nextID":16,"_black":true,"_blockInput":true,"_duration":0},
+              {"$type":"CallServer","_ID":16,"_nextID":-1,"_uid":"a0582423","_eventName":"#a0582423"},
+              {"$type":"ExitLevelCustomPerformance","_ID":6,"_nextID":7},{"$type":"RestoreCharacterGait","_ID":7,"_nextID":8},
+              {"$type":"RemoveCameraControlState","_ID":8,"_nextID":9},{"$type":"RemoveCameraControlState","_ID":9,"_nextID":-1},
+              {"$type":"BlackScreenFadeInAndOut","_ID":21,"_nextID":22,"_isBlack":true,"_isBlock":true,"_fadeInTime":0,"_fadeWaitTime":0,"_fadeOutTime":0.5},
+              {"$type":"CallServer","_ID":22,"_nextID":-1,"_uid":"51fe17c9","_eventName":"#51fe17c9"}]}}}
+            """);
+        var map = script["actionMap"]!["dataMap"]!;
+        var headers = (JArray)map["headerList"]!;
+        var actions = (JArray)map["actionList"]!;
+        foreach (var node in headers.Concat(actions))
+        {
+            var type = (string)node["$type"]!;
+            node["$type"] = "Beyond_Gameplay_Actions_" + type;
+            node["scopeMask"] = 1;
+            node["useGraphScope"] = true;
+            node["useCurrentScope"] = !headers.Contains(node);
+            if (type == "CallServer")
+            {
+                node["_waitForCallback"] = true;
+                node["_useCustomEvent"] = false;
+                node["_withEventArgs"] = false;
+            }
+            foreach (var field in new[] { "_validate", "_triggerSlotIdFilter", "_filteredDialogId", "actionId", "_seconds", "_dialogId",
+                "_shouldWaitForFinish", "_black", "_blockInput", "_duration", "_eventName", "_isBlack", "_isBlock", "_fadeInTime", "_fadeWaitTime", "_fadeOutTime" })
+                if (node[field] is JToken value)
+                    node[field] = new JObject { ["paramSource"] = 0, ["constValue"] = value.DeepClone() };
+        }
+        Write(scriptFile, script.ToString());
+        var registryPath = Path.Combine(json, "GameplayConfig", "DialogIdTable.json");
+        var registry = JObject.Parse("""
+            {"dialogStrToNum":[["dlg_e1m3_5",126]],"dialogOptionStrToNum":[],
+             "dialogBriefInfo":[["dlg_e1m3_5",{"dialogId":"dlg_e1m3_5","dialogType":2,"npcProxyIds":null}]]}
+            """);
+        Write(registryPath, registry.ToString());
+        var graph = JObject.Parse("""
+            {"type":"Beyond.Gameplay.DialogTree","derivedData":{"_dialogType":2},
+             "nodes":[{"$id":"0","$type":"Beyond.Gameplay.DialogTreeTrunkNode"},
+                      {"$id":"1","$type":"Beyond.Gameplay.DialogTreeTrunkNode"},
+                      {"$id":"2","$type":"Beyond.Gameplay.DialogTreeFinishNode"}],
+             "connections":[{"_sourceNode":{"$ref":"0"},"_targetNode":{"$ref":"1"}},
+                            {"_sourceNode":{"$ref":"1"},"_targetNode":{"$ref":"2"}}]}
+            """);
+        WriteGraph();
+
+        var crew = EndfieldServerAssets.ValleyBppcCrew(json, story)["crew"]!;
+        Expect(JToken.DeepEquals(crew, JObject.Parse("""
+            {"missionId":"e1m3","questId":"e1m3_q#58","conditionId":"d9b24c8b","predecessor":"e1m3_q#57","value":1,"sceneId":21,
+             "scriptId":2100130042,"triggerSlot":80001,"center":[1.0,2.0,3.0],"yaw":0.0,"bounds":{"box":[10.0,2.5,7.5]},
+             "dialogId":126,"finishId":0,"departEvent":"#a0582423","arrivalEvent":"#51fe17c9","arrivalAction":"7964adc9"}
+            """)), "the export contains the authored quest, leader box and travel handshake");
+        actions[5]["_shouldWaitForFinish"]!["constValue"] = false;
+        Expect(Throws(() => EndfieldServerAssets.BppcCrewTrigger(script)), "departure must wait for the crew dialogue finish");
+        actions[5]["_shouldWaitForFinish"]!["constValue"] = true;
+        headers[2]["actionId"]!["constValue"] = "deadbeef";
+        Expect(Throws(() => EndfieldServerAssets.BppcCrewTrigger(script)), "arrival requires the exact crew teleport action");
+        mission["questDic"]!["e1m3_q#73"]!["prevQuestIdList"]![0] = "e1m3_q#57";
+        Write(missionFile, mission.ToString());
+        Expect(Throws(() => EndfieldServerAssets.ValleyBppcCrew(json, story)), "the crew quest must precede its authored successor");
+        registry["dialogBriefInfo"]![0]![1]!["npcProxyIds"] = new JArray("crew_proxy");
+        Write(registryPath, registry.ToString());
+        Expect(Throws(() => EndfieldServerAssets.BppcCrewDialog(registryPath, story)), "the crew dialogue must come from the level script");
+        registry["dialogBriefInfo"]![0]![1]!["npcProxyIds"] = JValue.CreateNull();
+        Write(registryPath, registry.ToString());
+        graph["nodes"]![1]!["$type"] = "Beyond.Gameplay.DialogTreeOptionNode";
+        WriteGraph();
+        Expect(Throws(() => EndfieldServerAssets.BppcCrewDialog(registryPath, story)), "the rooted crew dialogue path must be choice-free");
+
+        void WriteGraph()
+        {
+            const string relative = "decoded-dialogue/chunk/dlg_e1m3_5.json";
+            var graphFile = Path.Combine(story, relative);
+            Write(graphFile, graph.ToString());
+            var bytes = File.ReadAllBytes(graphFile);
+            Write(Path.Combine(story, "dialogue-graphs.jsonl"), new JObject
+            {
+                ["asset_name"] = name, ["graph"] = relative, ["graph_bytes"] = bytes.Length, ["node_count"] = 3,
+                ["graph_sha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)),
+            }.ToString(Newtonsoft.Json.Formatting.None) + "\n");
+        }
     }
 
     private static void TestValleyBppcCombat(string root)

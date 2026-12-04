@@ -418,7 +418,7 @@ internal static class Program
             Field<TextBox>(serverAssets, "_configs").Text =
                 "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, " +
                 "EquipmentTurnInRoutes, QuestGuideRoutes, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, " +
-                "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat";
+                "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew";
             var guideAssets = Path.Combine(_shots, "converted guide assets");
             Directory.CreateDirectory(guideAssets);
             var guideField = Field<TextBox>(serverAssets, "_guideAssets");
@@ -454,6 +454,9 @@ internal static class Program
             var writtenCombat = Path.Combine(server, "assets", "configs", "ValleyBppcCombat.json");
             Expect(File.Exists(writtenCombat) && File.ReadAllText(writtenCombat).Contains("\"combat\": null", StringComparison.Ordinal),
                 "the server assets window exports the BPPC Landbreaker wave binding to the selected folder");
+            var writtenCrew = Path.Combine(server, "assets", "configs", "ValleyBppcCrew.json");
+            Expect(File.Exists(writtenCrew) && File.ReadAllText(writtenCrew).Contains("\"crew\": null", StringComparison.Ordinal),
+                "the server assets window exports the BPPC trapped-crew binding to the selected folder");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");
