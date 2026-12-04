@@ -581,7 +581,7 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "";
                 Field<TextBox>(serverAssets, "_configs").Text =
-                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection, ValleyBridgePower";
+                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection, ValleyBridgePower, ValleyPassEntry";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
@@ -597,6 +597,20 @@ internal static class Program
                     "the mounted server-assets GUI exports Shredding Unit production and preserves Refining Unit recipes");
                 var maymay = ReadConfig("ValleyMaymay")["route"];
                 var arrivals = ReadConfig("QuestArrivals")["routes"];
+                var pass = ReadConfig("ValleyPassEntry")["route"];
+                Expect((string?)pass?["previousMissionId"] == "e1m4" && (int?)pass["sourceScene"] == 21 &&
+                    (int?)pass["destinationScene"] == 2 && (int?)pass["gridSide"] == 16 && pass["levelIds"] is JArray { Count: 256 } &&
+                    (ulong?)pass["scriptId"] == 200010009 && (int?)pass["volumeSlot"] == 80001 && (float?)pass["volumeYaw"] == 324.0976f &&
+                    pass["volumeHalf"]?.Values<float>().SequenceEqual(new[] { 11.5f, 5f, 5f }) == true && (float?)pass["activationRadius"] == 58f &&
+                    (string?)pass["callbackEvent"] == "#8e52d936" && (int?)pass["dialogId"] == 154 &&
+                    pass["dialogFinishIds"]?.Values<int>().SequenceEqual(new[] { 0 }) == true &&
+                    pass["dialogOptionPaths"] is JArray { Count: 2 } passOptions &&
+                    passOptions[0].Values<int>().SequenceEqual(new[] { 115, 3470 }) && passOptions[1].Values<int>().SequenceEqual(new[] { 88, 3470 }),
+                    "the mounted server-assets GUI keeps the Valley Pass boundary, leader box, dialogue branches and callback");
+                Expect((int?)arrivals?["e1m5_q#1"]?["sceneId"] == 21 && arrivals["e1m5_q#2"] == null &&
+                    (int?)arrivals["e1m5_q#3"]?["sceneId"] == 2 && (int?)arrivals["e1m5_q#4"]?["sceneId"] == 2 &&
+                    (int?)arrivals["e1m5_q#4d5"]?["sceneId"] == 2 && (float?)arrivals["e1m5_q#4d5"]?["bounds"]?["orientedBox"]?["yaw"] == 359.799683f,
+                    "the mounted server-assets GUI keeps the separate Valley Pass move zones in their respective scenes");
                 Expect((int?)maymay?["dialogue"]?["dialogId"] == 90 && (int?)maymay["dialogue"]?["cancelFinishId"] == 2 &&
                     (int?)maymay["submission"]?["count"] == 10 && maymay["rockQuest"]?["rocks"] is JArray { Count: 2 } &&
                     (int?)maymay["bomb"]?["spawner"]?["slot"] == 40001 && (float?)maymay["bomb"]?["spawner"]?["carryRange"] == 30,

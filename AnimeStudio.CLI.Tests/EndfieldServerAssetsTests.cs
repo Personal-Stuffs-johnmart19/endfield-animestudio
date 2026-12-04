@@ -32,6 +32,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyBridgeInspection(root);
             TestValleyBridgeSurveyArrival(root);
             TestValleyBridgePower(root);
+            TestValleyPassGrid(root);
             TestValleyBridgeRadioScript();
             TestValleyBridgeSwitchPower();
             TestRefiningDialogue(root);
@@ -1296,6 +1297,25 @@ internal static class EndfieldServerAssetsTests
         var route = EndfieldServerAssets.QuestArrivals(json)["routes"]?["e1m4_q#5"];
         Expect((string?)route?["conditionId"] == "bb0cb6ef" && (float?)route["bounds"]?["sphere"] == 15f &&
             route["bounds"]?["box"] == null, "the q5 authored area owns the OR objective and uses its sphere without box yaw");
+    }
+
+    private static void TestValleyPassGrid(string root)
+    {
+        var json = Path.Combine(root, "pre-valley-pass");
+        Expect(EndfieldServerAssets.ValleyPassEntry(json, root)["route"]?.Type == JTokenType.Null,
+            "a version without the Valley Pass mission exports no entry route");
+        var map = JObject.Parse("""
+            {"mapIdStr":"map01","sideGridNum":3,"levelIds":[0,21,0,0,2,0,0,0,0]}
+            """);
+        var (side, levels) = EndfieldServerAssets.ValleyPassGrid(map);
+        Expect(side == 3 && levels.SequenceEqual(new[] { 0, 21, 0, 0, 2, 0, 0, 0, 0 }),
+            "the Valley Pass export preserves the whole authored grid with a cardinal boundary");
+        map["levelIds"] = new JArray(0, 0, 21, 2, 0, 0, 0, 0, 0);
+        Expect(Throws(() => EndfieldServerAssets.ValleyPassGrid(map)),
+            "the final cell of a row is not adjacent to the first cell of the following row");
+        map["sideGridNum"] = 65;
+        map["levelIds"] = new JArray(Enumerable.Range(0, 65 * 65).Select(i => i == 0 ? 21 : i == 1 ? 2 : 0));
+        Expect(Throws(() => EndfieldServerAssets.ValleyPassGrid(map)), "the server and exporter share the same grid size limit");
     }
 
     private static void TestValleyBridgePower(string root)

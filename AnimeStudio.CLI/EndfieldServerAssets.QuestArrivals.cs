@@ -15,6 +15,7 @@ namespace AnimeStudio.CLI
             var routes = new JObject();
             AddRefiningArrivals(json, routes);
             AddBridgeSurveyArrival(json, routes);
+            AddValleyPassArrivals(json, routes);
             return new JObject { ["routes"] = routes };
         }
 
