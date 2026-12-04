@@ -415,7 +415,7 @@ internal static class Program
             Field<TextBox>(serverAssets, "_source").Text = platform;
             Field<TextBox>(serverAssets, "_server").Text = server;
             Field<TextBox>(serverAssets, "_tables").Text = "StageTable";
-            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, EquipmentTurnInRoutes, QuestGuideRoutes, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, RefiningProduction, ValleyBppcGate";
+            Field<TextBox>(serverAssets, "_configs").Text = "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, EquipmentTurnInRoutes, QuestGuideRoutes, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, RefiningProduction, ValleyBppcGate, ValleyBppcArrival";
             var guideAssets = Path.Combine(_shots, "converted guide assets");
             Directory.CreateDirectory(guideAssets);
             var guideField = Field<TextBox>(serverAssets, "_guideAssets");
@@ -442,6 +442,9 @@ internal static class Program
             var writtenGate = Path.Combine(server, "assets", "configs", "ValleyBppcGate.json");
             Expect(File.Exists(writtenGate) && File.ReadAllText(writtenGate).Contains("\"gate\": null", StringComparison.Ordinal),
                 "the server assets window exports the Valley BPPC gate binding to the selected folder");
+            var writtenArrival = Path.Combine(server, "assets", "configs", "ValleyBppcArrival.json");
+            Expect(File.Exists(writtenArrival) && File.ReadAllText(writtenArrival).Contains("\"arrival\": null", StringComparison.Ordinal),
+                "the server assets window exports the BPPC arrival binding to the selected folder");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");

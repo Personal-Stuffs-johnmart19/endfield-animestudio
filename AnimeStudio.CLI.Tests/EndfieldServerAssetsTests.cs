@@ -23,6 +23,7 @@ internal static class EndfieldServerAssetsTests
             TestRefiningHandoffCallback();
             TestRefiningTravel();
             TestValleyBppcGate(root);
+            TestValleyBppcArrival(root);
             TestRefiningPlacement(root);
             TestRefiningProduction(root);
             TestRefiningGuide(root);
@@ -813,6 +814,93 @@ internal static class EndfieldServerAssetsTests
                 }),
             }),
         };
+    }
+
+    private static void TestValleyBppcArrival(string root)
+    {
+        const string name = "dlg_e1m3_4d5";
+        const string choice = "option_dlg_e1m3_4d5_1_001";
+        Expect(EndfieldServerAssets.ValleyBppcArrival(Path.Combine(root, "no-bppc-arrival"), root)["arrival"]?.Type == JTokenType.Null,
+            "a release without the Valley mission exports no BPPC arrival");
+        var graph = JObject.Parse("""
+            {"nodes":[
+              {"$id":"0","$type":"Beyond.Gameplay.DialogTransitionNode"},
+              {"$id":"1","$type":"Beyond.Gameplay.DialogTreeOptionNode","_normalOptions":[{"_optionId":"option_dlg_e1m3_4d5_1_001","logicId":12}]},
+              {"$id":"2","$type":"Beyond.Gameplay.DialogTreeFinishNode"},
+              {"$id":"3","$type":"Beyond.Gameplay.DialogTreeExActorNode"}],
+             "connections":[
+              {"_sourceNode":{"$ref":"0"},"_targetNode":{"$ref":"1"}},
+              {"_sourceNode":{"$ref":"1"},"_targetNode":{"$ref":"2"}},
+              {"_sourceNode":{"$ref":"0"},"_targetNode":{"$ref":"3"}}]}
+            """);
+        Expect(EndfieldServerAssets.RefiningDialogueFinish(graph, name, requiredOption: choice) == 0,
+            "the BPPC transition root reaches its named choice and default finish");
+        graph["connections"]![0]!["_targetNode"]!["$ref"] = "2";
+        Expect(Throws(() => EndfieldServerAssets.RefiningDialogueFinish(graph, name, requiredOption: choice)),
+            "a detached choice cannot authorize the BPPC departure");
+        graph["connections"]![0]!["_targetNode"]!["$ref"] = "1";
+        var choices = (JArray)graph["nodes"]![1]!["_normalOptions"]!;
+        choices.Add(new JObject { ["_optionId"] = "unexpected_choice", ["logicId"] = 20 });
+        Expect(Throws(() => EndfieldServerAssets.RefiningDialogueFinish(graph, name, requiredOption: choice)),
+            "an unhandled alternate choice invalidates the BPPC departure");
+        choices.RemoveAt(1);
+        graph["nodes"]![1]!["_canSkip"] = true;
+        Expect(Throws(() => EndfieldServerAssets.RefiningDialogueFinish(graph, name, requiredOption: choice)),
+            "a skippable choice cannot prove that BPPC departure uses the authored selection");
+
+        var script = JObject.Parse("""
+            {"scriptId":2100130032,"startType":1,
+             "triggerVolumes":[[80001,{"$type":"Beyond_Gameplay_LevelScriptTriggerVolumeDataForLeader","slotId":80001,
+              "triggerCountLimit":1,"waitSrvRes":false,"triggerOnPole":false,"shapeList":[{"shapeType":2,"radius":5,
+                "position":{"x":1,"y":2,"z":3},"rotation":{"x":0,"y":0,"z":0}}]}]],
+             "actionMap":{"dataMap":{"headerList":[
+               {"$type":"ScriptEvent_OnLeaderEnterTriggerVolume","_ID":0,"_nextID":1,"_filterMode":true,"_validate":true,"_triggerSlotIdFilter":80001},
+               {"$type":"LevelEvent_OnTeleportFinish","_ID":17,"_nextID":18,"_filterMode":false,"_validate":true,"actionId":"c1ef5ac9"}],
+              "actionList":[
+               {"$type":"BlackScreenFadeIn","_ID":1,"_nextID":2,"_duration":0.5},
+               {"$type":"BlackScreenFadeOut","_ID":2,"_nextID":3,"_duration":0},
+               {"$type":"PlayDialogAndHideSceneObjectAction","_ID":3,"_nextID":4,"_dialogId":"dlg_e1m3_4d5",
+                "_hideInteractive":[{"logicId":2100021157,"slotId":0,"useSlotId":false}],"_hideSceneObject":[]},
+               {"$type":"BlackScreenFadeIn","_ID":4,"_nextID":5,"_duration":0},
+               {"$type":"CallServer","_ID":5,"_nextID":-1,"_uid":"1a5b5735","_eventName":"#1a5b5735"},
+               {"$type":"BlackScreenFadeIn","_ID":18,"_nextID":19,"_duration":0},
+               {"$type":"WaitForSeconds","_ID":19,"_nextID":20,"_seconds":0.2},
+               {"$type":"BlackScreenFadeOut","_ID":20,"_nextID":21,"_duration":0.5},
+               {"$type":"CallServer","_ID":21,"_nextID":-1,"_uid":"7efcd79f","_eventName":"#7efcd79f"}]}}}
+            """);
+        var map = script["actionMap"]!["dataMap"]!;
+        var headers = (JArray)map["headerList"]!;
+        var actions = (JArray)map["actionList"]!;
+        foreach (var node in headers.Concat(actions))
+        {
+            var type = (string)node["$type"]!;
+            node["$type"] = "Beyond_Gameplay_Actions_" + type;
+            node["scopeMask"] = 1;
+            node["useGraphScope"] = true;
+            node["useCurrentScope"] = !headers.Contains(node);
+            if (type is "BlackScreenFadeIn" or "BlackScreenFadeOut")
+            {
+                node["_black"] = true;
+                node["_blockInput"] = true;
+            }
+            if (type == "CallServer")
+            {
+                node["_waitForCallback"] = true;
+                node["_useCustomEvent"] = false;
+                node["_withEventArgs"] = false;
+            }
+            foreach (var field in new[] { "_validate", "_triggerSlotIdFilter", "actionId", "_black", "_blockInput", "_duration",
+                "_seconds", "_dialogId", "_hideInteractive", "_hideSceneObject", "_eventName" })
+                if (node[field] is JToken value)
+                    node[field] = new JObject { ["paramSource"] = 0, ["constValue"] = value.DeepClone() };
+        }
+        var (center, radius) = EndfieldServerAssets.BppcArrivalTrigger(script);
+        Expect(radius == 5f && center.SequenceEqual(new[] { 1f, 2f, 3f }), "the BPPC arrival exports the exact leader sphere");
+        actions[2]["_nextID"] = 5;
+        Expect(Throws(() => EndfieldServerAssets.BppcArrivalTrigger(script)), "a departure that bypasses the post-dialogue fade fails the binding");
+        actions[2]["_nextID"] = 4;
+        script["triggerVolumes"]![0]![1]!["triggerCountLimit"] = 2;
+        Expect(Throws(() => EndfieldServerAssets.BppcArrivalTrigger(script)), "a repeatable BPPC trigger fails the binding");
     }
 
     private static void TestRefiningPlacement(string root)

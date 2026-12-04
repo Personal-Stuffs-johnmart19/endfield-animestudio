@@ -218,11 +218,14 @@ namespace AnimeStudio.CLI
                 (bool?)node["useCurrentScope"] == current && (bool?)node["useGraphScope"] == true;
         }
 
-        internal static int RefiningDialogueFinish(JObject graph, string name, string? requiredEvent = null)
+        internal static int RefiningDialogueFinish(JObject graph, string name, string? requiredEvent = null, string? requiredOption = null)
         {
             const string prefix = "Beyond.Gameplay.DialogTree";
             const string trunk = prefix + "TrunkNode";
-            if (graph["nodes"] is not JArray { Count: > 0 } nodes || (string?)nodes[0]["$type"] != trunk ||
+            const string transitionType = "Beyond.Gameplay.DialogTransitionNode";
+            const string optionType = prefix + "OptionNode";
+            if (graph["nodes"] is not JArray { Count: > 0 } nodes ||
+                (string?)nodes[0]["$type"] != (requiredOption == null ? trunk : transitionType) ||
                 (string?)nodes[0]["$id"] is not { Length: > 0 } entry || graph["connections"] is not JArray connections)
                 throw new InvalidDataException($"Refining dialogue {name} has no usable graph entry.");
             var byId = nodes.Where(node => (string?)node["$id"] != null)
@@ -235,13 +238,14 @@ namespace AnimeStudio.CLI
             var outgoing = edges.ToLookup(edge => edge.From, edge => edge.To!, StringComparer.Ordinal);
             var visited = new HashSet<string>(StringComparer.Ordinal);
             var matchingEvents = 0;
+            var choiceVisited = false;
             // Only follow playable edges from the entry node. Detached finishes are absent from this conversation.
             while (visited.Add(entry))
             {
                 var node = byId[entry];
                 var type = (string?)node["$type"];
                 var next = outgoing[entry].Where(id => !IsDecoration(id)).Take(2).ToArray();
-                if (requiredEvent != null && type == "Beyond.Gameplay.DialogTransitionNode" && node["_transitionData"] is JObject transition)
+                if (requiredEvent != null && type == transitionType && node["_transitionData"] is JObject transition)
                 {
                     var direct = transition["actions"] as JArray ?? new JArray();
                     var groups = transition["_actionGroups"] as JArray ?? new JArray();
@@ -251,9 +255,19 @@ namespace AnimeStudio.CLI
                 }
                 if (type == prefix + "FinishNode" && next.Length == 0 && node["finishNum"] == null &&
                     ((int?)node["dialogFinishType"] ?? 0) == 0 && ((int?)node["finishId"] ?? 0) is >= 0 and int finish &&
-                    (requiredEvent == null || matchingEvents == 1))
+                    (requiredEvent == null || matchingEvents == 1) && (requiredOption == null || choiceVisited))
                     return finish;
-                if (type is not (trunk or "Beyond.Gameplay.DialogTransitionNode") || node["finishId"] != null || next.Length != 1)
+                if (node["finishId"] != null || next.Length != 1)
+                    break;
+                if (type == optionType)
+                {
+                    if (requiredOption == null || choiceVisited || node["_normalOptions"] is not JArray { Count: 1 } options ||
+                        (bool?)node["_canSkip"] == true || (bool?)node["_hasExOption"] == true ||
+                        (string?)options[0]["_optionId"] != requiredOption || (int?)options[0]["logicId"] is not >= 0)
+                        break;
+                    choiceVisited = true;
+                }
+                else if (type is not (trunk or transitionType))
                     break;
                 entry = next[0];
             }
