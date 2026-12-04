@@ -21,6 +21,7 @@ namespace AnimeStudio.GUI
             ["il2cpp"] = "Managed code",
             ["vfs"] = "Game files",
             ["index"] = "Game file index",
+            ["release"] = "Release identity",
             ["memorypack"] = "Gameplay and lip-sync JSON",
             ["flatbuffers"] = "Scene and streaming data",
             ["placements"] = "Tree placements and scene controls",
@@ -28,6 +29,9 @@ namespace AnimeStudio.GUI
             ["iv"] = "Irradiance volumes",
             ["ifix"] = "Gameplay hot patches (iFix)",
             ["story"] = "Story dialogue graphs",
+            ["tables"] = "Config tables",
+            ["features"] = "Feature catalogue",
+            ["protocol"] = "Protocol database",
             ["cabmaps"] = "Bundle dependencies",
             ["assets"] = "Unity assets",
             ["loose"] = "Loose Unity files",
@@ -454,8 +458,8 @@ namespace AnimeStudio.GUI
                 _process = process;
                 try { _rememberGame(game); }
                 catch (Exception error) when (error is IOException or System.Configuration.ConfigurationErrorsException) { }
-                process.OutputDataReceived += (_, e) => QueueLine(e.Data);
-                process.ErrorDataReceived += (_, e) => QueueLine(e.Data);
+                process.OutputDataReceived += (_, e) => QueueLine(process, e.Data);
+                process.ErrorDataReceived += (_, e) => QueueLine(process, e.Data);
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
                 await process.WaitForExitAsync();
@@ -555,13 +559,13 @@ namespace AnimeStudio.GUI
             _openOutput.Enabled = Directory.Exists(_output.Text);
         }
 
-        private void QueueLine(string? line)
+        private void QueueLine(Process process, string? line)
         {
             if (line == null || !IsHandleCreated || IsDisposed || Disposing)
                 return;
             try
             {
-                BeginInvoke(() => { if (!IsDisposed && !Disposing && _process != null) OnLine(line); });
+                BeginInvoke(() => { if (!IsDisposed && !Disposing && _process == process) OnLine(line); });
             }
             catch (InvalidOperationException) when (!IsHandleCreated || IsDisposed || Disposing) { }
         }
@@ -570,31 +574,49 @@ namespace AnimeStudio.GUI
         {
             if (line.StartsWith("[progress] ", StringComparison.Ordinal))
             {
-                var fields = line.Split(' ');
+                var fields = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 if (fields.Length == 4 && fields[1] == _activeStep && int.TryParse(fields[2], out var done) && int.TryParse(fields[3], out var total) && total > 0)
                 {
                     _progress.Style = ProgressBarStyle.Blocks;
                     _progress.Maximum = total;
                     _progress.Value = Math.Clamp(done, 0, total);
-                    _status.Text = $"{StepNames[fields[1]]} · {done:N0} / {total:N0}";
+                    _status.Text = $"{StepName(fields[1])} · {_progress.Value:N0} / {total:N0}";
                 }
                 return;
             }
             if (_log.TextLength > 4_000_000)
                 _log.Text = _log.Text[^1_000_000..];
             _log.AppendText(line + Environment.NewLine);
-            var index = _activeSteps.FindIndex(step => line.StartsWith($"[{step}] starting", StringComparison.Ordinal) || line.StartsWith($"[{step}] already done", StringComparison.Ordinal));
-            if (index >= 0)
+            var tagEnd = line.IndexOf("] ", StringComparison.Ordinal);
+            if (!line.StartsWith('[') || tagEnd <= 1)
+                return;
+            var message = line[(tagEnd + 2)..];
+            var skipped = message is "already done" or "already done; skipping.";
+            if (message != "starting" && !skipped)
+                return;
+
+            var step = line[1..tagEnd];
+            var index = _activeSteps.IndexOf(step);
+            if (index < 0)
             {
-                _activeStep = _activeSteps[index];
-                _steps.Value = index;
-                _progress.Style = ProgressBarStyle.Marquee;
-                _status.Text = $"{index + 1} / {_activeSteps.Count} · {StepNames[_activeStep]}";
+                // The extractor can enable an additional stage or come from a newer build.
+                index = _activeStep == null ? 0 : _activeSteps.IndexOf(_activeStep) + 1;
+                _activeSteps.Insert(index, step);
+                _steps.Maximum = _activeSteps.Count;
             }
+
+            _activeStep = step;
+            _steps.Value = skipped ? index + 1 : index;
+            _progress.Style = skipped ? ProgressBarStyle.Blocks : ProgressBarStyle.Marquee;
+            _progress.Value = skipped ? _progress.Maximum : 0;
+            _status.Text = $"{index + 1} / {_activeSteps.Count} · {StepName(step)}" + (skipped ? " · already completed" : "");
         }
+
+        private static string StepName(string step) => StepNames.TryGetValue(step, out var name) ? name : step;
 
         private void ShowResult(string output, int exit)
         {
+            _results.Text = "";
             if (_cancelled)
             {
                 _status.Text = File.Exists(EndfieldDecompileTask.ReceiptPath(output))
@@ -610,29 +632,59 @@ namespace AnimeStudio.GUI
             try
             {
                 var report = JObject.Parse(File.ReadAllText(Path.Combine(output, "decompile-report.json")));
-                var vfs = report["vfs"] as JObject;
-                var bundle = report["assets"] as JObject;
-                var index = report["index"] as JObject;
-                var json = (report["memoryPack"] as JObject)?.Properties().Sum(block => (int?)block.Value["Decoded"] ?? 0) ?? 0;
-                int Count(JObject? section, string name) => (int?)section?[name] ?? 0;
-                var failedSteps = (report["state"]?["Failures"] as JArray)?.Count ?? 0;
-                _results.Text = $"VFS decoded {Count(vfs, "decoded"):N0}   Raw {Count(vfs, "raw"):N0}   JSON decoded {json:N0}   Bundles {Count(bundle, "chunksExported"):N0}/{Count(bundle, "chunksTotal"):N0}   Loose files {Count(report["loose"] as JObject, "raw"):N0}\r\n"
+                var vfs = ReportObject(report["vfs"], "vfs");
+                var bundle = ReportObject(report["assets"], "assets");
+                var index = ReportObject(report["index"], "index");
+                var loose = ReportObject(report["loose"], "loose");
+                var json = ReportObject(report["memoryPack"], "memoryPack")?.Properties()
+                    .Sum(block => (long)Count(ReportObject(block.Value, $"memoryPack.{block.Name}"), "Decoded")) ?? 0;
+                var failedSteps = ReportObject(report["state"], "state")?["Failures"] switch
+                {
+                    null or { Type: JTokenType.Null } => 0,
+                    JArray failures => failures.Count,
+                    _ => throw new InvalidDataException("Report field 'state.Failures' must be an array."),
+                };
+                var fullyDecoded = ReportFlag(report, "fullyDecoded");
+                var fullRunComplete = ReportFlag(report, "fullRunComplete");
+                var selectionComplete = ReportFlag(report, "selectionComplete");
+                _results.Text = $"VFS decoded {Count(vfs, "decoded"):N0}   Raw {Count(vfs, "raw"):N0}   JSON decoded {json:N0}   Bundles {Count(bundle, "chunksExported"):N0}/{Count(bundle, "chunksTotal"):N0}   Loose files {Count(loose, "raw"):N0}\r\n"
                     + $"VFS MD5 verified {Count(index, "verifiedFileCount"):N0}   Missing {Count(vfs, "missing"):N0}   Read failures {Count(vfs, "failed"):N0}   Decode failures {Count(vfs, "decodeFailures"):N0}   Decryption failures {Count(vfs, "decryptionFailures"):N0}   Unresolved issues {failedSteps:N0}";
-                _status.Text = (bool?)report["fullyDecoded"] == true ? "All tracked decoder stages completed. See the report for coverage."
+                _status.Text = fullyDecoded ? "All tracked decoder stages completed. See the report for coverage."
                     : _strict.Checked && exit == 2 ? "Full decoding was required. See the coverage report and failures log."
-                    : (bool?)report["fullRunComplete"] == true ? "The workflow finished with unresolved coverage. See decompile-report.json for details."
+                    : fullRunComplete ? "The workflow finished with unresolved coverage. See decompile-report.json for details."
                     : failedSteps > 0 ? "Extraction has unresolved issues. See failures.jsonl and decompile-report.json."
                     : "Selected stages completed. See decompile-report.json for coverage.";
-                if ((bool?)report["selectionComplete"] == true)
+                if (selectionComplete)
                 {
                     _steps.Value = _steps.Maximum;
                     _progress.Value = _progress.Maximum;
                 }
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
             {
                 _status.Text = $"Could not read the extraction report. {e.Message}";
             }
+
+            static JObject? ReportObject(JToken? value, string field) => value switch
+            {
+                null or { Type: JTokenType.Null } => null,
+                JObject section => section,
+                _ => throw new InvalidDataException($"Report field '{field}' must be an object."),
+            };
+
+            static int Count(JObject? section, string field) => section?[field] switch
+            {
+                null or { Type: JTokenType.Null } => 0,
+                JValue { Type: JTokenType.Integer, Value: long value } when value is >= 0 and <= int.MaxValue => (int)value,
+                _ => throw new InvalidDataException($"Report field '{field}' must be a nonnegative integer."),
+            };
+
+            static bool ReportFlag(JObject report, string field) => report[field] switch
+            {
+                null or { Type: JTokenType.Null } => false,
+                JValue { Type: JTokenType.Boolean, Value: bool value } => value,
+                _ => throw new InvalidDataException($"Report field '{field}' must be a boolean."),
+            };
         }
 
         private void Cancel()

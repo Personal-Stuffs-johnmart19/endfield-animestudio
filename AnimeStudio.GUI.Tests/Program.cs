@@ -96,6 +96,7 @@ internal static class Program
             Expect(Field<Button>(decompile, "_openUnity").Visible, "decompile offers to open the Unity project");
             Expect(!Field<ProgressBar>(decompile, "_steps").Visible && Field<ProgressBar>(decompile, "_steps").Height >= 16 && Field<ProgressBar>(decompile, "_progress").Height >= 16,
                 "the progress rows stay hidden until a run and have a visible height");
+            TestDecompileProgress();
             var openOutput = Field<TextBox>(decompile, "_output").Text;
             var unityProject = Path.Combine(_shots, "unity-output");
             Directory.CreateDirectory(Path.Combine(unityProject, "unity-project", "ProjectSettings"));
@@ -946,6 +947,81 @@ internal static class Program
         File.WriteAllLines(report, Failures.Count == 0 ? new[] { "GUI smoke test passed." } : Failures);
         Console.WriteLine(Failures.Count == 0 ? "GUI smoke test passed." : string.Join(Environment.NewLine, Failures));
         return Failures.Count == 0 ? 0 : 1;
+    }
+
+    private static void TestDecompileProgress()
+    {
+        using var form = new DecompileGameForm(null, _ => { });
+        var steps = Field<List<string>>(form, "_activeSteps");
+        steps.AddRange(new[] { "release", "saved-addon", "report" });
+        var overall = Field<ProgressBar>(form, "_steps");
+        overall.Maximum = steps.Count;
+        var progress = Field<ProgressBar>(form, "_progress");
+        var status = Field<Label>(form, "_status");
+        var onLine = typeof(DecompileGameForm).GetMethod("OnLine", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        void Line(string line) => onLine.Invoke(form, new object[] { line });
+
+        Line("[release] starting");
+        Expect(status.Text.Contains("Release identity", StringComparison.Ordinal) && progress.Style == ProgressBarStyle.Marquee,
+            "the automatic release stage starts without a missing label");
+        Line("[progress] release 2 5");
+        Expect(status.Text.Contains("Release identity · 2 / 5", StringComparison.Ordinal) && progress.Value == 2 && progress.Maximum == 5,
+            "release progress uses its known label and updates the bar");
+        Line("[release] already done; skipping.");
+        Expect(status.Text.Contains("already completed", StringComparison.Ordinal) && overall.Value == 1 && progress.Value == progress.Maximum,
+            "an already-completed stage advances overall progress");
+
+        Line("[saved-addon] starting");
+        Line("[progress] saved-addon 1 2");
+        Expect(status.Text.Contains("saved-addon · 1 / 2", StringComparison.Ordinal) && progress.Value == 1 && overall.Maximum == 3,
+            "a saved stage with no GUI label uses its key");
+        foreach (var (step, label) in new[] { ("tables", "Config tables"), ("features", "Feature catalogue"), ("protocol", "Protocol database") })
+        {
+            Line($"[{step}] starting");
+            Line($"[progress] {step} 1 4");
+            Expect(status.Text.Contains($"{label} · 1 / 4", StringComparison.Ordinal) && progress.Value == 1,
+                $"the emitted {step} stage updates its own progress");
+        }
+        Line("[future-stage] starting");
+        Line("[progress] future-stage 12 10");
+        Expect(status.Text.Contains("future-stage · 10 / 10", StringComparison.Ordinal) && progress.Value == 10 &&
+            overall.Maximum == 7 && steps[^1] == "report", "a future stage is counted and its progress is clamped");
+        var previousStatus = status.Text;
+        Line("[progress] tables 2 4");
+        Line("[progress] future-stage invalid 10");
+        Line("[progress] future-stage 1 0");
+        Line("[future-stage] starting postprocessing data");
+        Expect(status.Text == previousStatus && progress.Value == 10 && overall.Maximum == 7,
+            "stale or malformed progress and ordinary logs leave the active stage untouched");
+
+        var reportDir = Path.Combine(_shots, "report-progress-fixture");
+        Directory.CreateDirectory(reportDir);
+        var reportFile = Path.Combine(reportDir, "decompile-report.json");
+        var showResult = typeof(DecompileGameForm).GetMethod("ShowResult", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var results = Field<Label>(form, "_results");
+        void Report(string json)
+        {
+            File.WriteAllText(reportFile, json);
+            showResult.Invoke(form, new object[] { reportDir, 0 });
+        }
+        Report("""{"selectionComplete":true,"state":{"Failures":[]},"vfs":{"decoded":2},"memoryPack":{"Table":{"Decoded":3}},"index":null}""");
+        Expect(status.Text.StartsWith("Selected stages completed.", StringComparison.Ordinal) &&
+            results.Text.Contains("VFS decoded 2", StringComparison.Ordinal) && results.Text.Contains("JSON decoded 3", StringComparison.Ordinal) &&
+            overall.Value == overall.Maximum, "a valid report summarizes counts and completes overall progress");
+        foreach (var (json, field) in new[]
+        {
+            ("""{"state":"invalid"}""", "state"),
+            ("""{"state":{"Failures":0}}""", "state.Failures"),
+            ("""{"memoryPack":{"Table":33}}""", "memoryPack.Table"),
+            ("""{"vfs":{"decoded":{}}}""", "decoded"),
+            ("""{"selectionComplete":"yes"}""", "selectionComplete"),
+        })
+        {
+            Report(json);
+            Expect(status.Text.StartsWith("Could not read the extraction report.", StringComparison.Ordinal) &&
+                status.Text.Contains($"'{field}'", StringComparison.Ordinal) && results.Text.Length == 0,
+                $"an invalid {field} report field shows an error without an exception or stale counts");
+        }
     }
 
     /// <summary>
