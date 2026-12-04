@@ -116,12 +116,12 @@ internal static class Program
                 "the server preset selects the server steps and blocks without the bundle export");
             var placements = Field<CheckBox>(decompile, "_placements");
             var selectedSteps = typeof(DecompileGameForm).GetMethod("SelectedSteps", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            Expect(placements.Visible && placements.Text.Contains("interactive states", StringComparison.OrdinalIgnoreCase) &&
+            Expect(placements.Visible && placements.Text.Contains("scene controls", StringComparison.OrdinalIgnoreCase) &&
                 placements.Checked && ((List<string>)selectedSteps.Invoke(decompile, null)!).Contains("placements"),
-                "the shared placements stage exposes interactive states and is selected by the server preset");
+                "the shared placements stage exposes scene controls and is selected by the server preset");
             placements.Checked = false;
             Expect(!((List<string>)selectedSteps.Invoke(decompile, null)!).Contains("placements"),
-                "unchecking placements omits both placement outputs");
+                "unchecking placements omits the placements step");
             placements.Checked = true;
             foreach (var control in new[] { "_assets", "_cabmaps", "_flatBuffers", "_terrain", "_iv" })
                 Field<CheckBox>(decompile, control).Checked = Field<CheckBox>(decompile, control).Enabled;
