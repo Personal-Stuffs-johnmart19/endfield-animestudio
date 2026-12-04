@@ -2070,6 +2070,17 @@ static class Program
             var saved = EndfieldDecompileTask.Load(output);
             AssertEqual(install, saved.GameFolder, "task retains the input folder");
             AssertEqual("vfs,report", string.Join(",", saved.Steps), "task retains the selected stages");
+            AssertEqual(false, saved.ReleaseOnline, "release queries are opt-in");
+            var releaseOutput = Path.Combine(root, "release");
+            // The synthetic install has no launcher channel, so this exercises the option without going online.
+            var releaseArgs = new[] { "decompile-game", install, "-o", releaseOutput, "--steps", "release", "--release-online" };
+            AssertEqual(0, EndfieldDecompileGame.Run(releaseArgs), "write release identity and attempted launcher lookup");
+            AssertEqual(true, EndfieldDecompileTask.Load(releaseOutput).ReleaseOnline, "task retains the launcher lookup option");
+            var releaseFile = Path.Combine(releaseOutput, "release", "release.json");
+            File.Delete(releaseFile);
+            AssertEqual(0, EndfieldDecompileGame.Run(["decompile-game", "--resume", releaseOutput]), "rebuild release identity on resume");
+            using (var release = JsonDocument.Parse(File.ReadAllText(releaseFile)))
+                AssertEqual(true, release.RootElement.TryGetProperty("online", out _), "resumed release identity retains the opted-in launcher lookup");
             var resume = new[] { "decompile-game", "--resume", output };
             AssertEqual(2, EndfieldDecompileGame.Run(resume), "missing payload still fails after resume");
             File.WriteAllBytes(Path.Combine(streaming, "VFS", hash, new string('0', 32) + ".chk"), content);

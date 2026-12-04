@@ -97,6 +97,7 @@ internal static class Program
             Expect(!Field<ProgressBar>(decompile, "_steps").Visible && Field<ProgressBar>(decompile, "_steps").Height >= 16 && Field<ProgressBar>(decompile, "_progress").Height >= 16,
                 "the progress rows stay hidden until a run and have a visible height");
             TestDecompileProgress();
+            TestExtractionOptions(decompile);
             var openOutput = Field<TextBox>(decompile, "_output").Text;
             var unityProject = Path.Combine(_shots, "unity-output");
             Directory.CreateDirectory(Path.Combine(unityProject, "unity-project", "ProjectSettings"));
@@ -136,7 +137,8 @@ internal static class Program
                 Field<TextBox>(decompile, "_game").Text = extractionInput;
                 var output = Path.Combine(_shots, "selected-vfs");
                 Field<TextBox>(decompile, "_output").Text = output;
-                foreach (var control in new[] { "_assets", "_cabmaps", "_managed", "_json", "_flatBuffers", "_terrain", "_loose" })
+                foreach (var control in new[] { "_assets", "_cabmaps", "_managed", "_vfs", "_json", "_flatBuffers",
+                    "_placements", "_terrain", "_iv", "_ifix", "_story", "_loose", "_unity" })
                     Field<CheckBox>(decompile, control).Checked = false;
                 var repository = Path.Combine(_shots, "generated-repository");
                 Field<TextBox>(decompile, "_repository").Text = repository;
@@ -152,7 +154,7 @@ internal static class Program
                     using var extractionReport = System.Text.Json.JsonDocument.Parse(File.ReadAllText(reportPath));
                     var root = extractionReport.RootElement;
                     Expect(root.GetProperty("selectionComplete").GetBoolean(), "the chosen VFS stages complete");
-                    Expect(root.GetProperty("selectedSteps").EnumerateArray().Select(s => s.GetString()).SequenceEqual(new[] { "vfs", "index", "report", "resources" }),
+                    Expect(root.GetProperty("selectedSteps").EnumerateArray().Select(s => s.GetString()).SequenceEqual(new[] { "vfs", "index", "release", "report", "resources" }),
                         "the GUI passes only the requested stages");
                 }
                 Expect(File.Exists(Path.Combine(repository, "test-pc", "export-manifest.json")),
@@ -162,7 +164,7 @@ internal static class Program
                 start.PerformClick();
                 WaitFor(() => start.Enabled, 60_000);
                 var task = AnimeStudio.Endfield.EndfieldDecompileTask.Load(output);
-                Expect(task.Steps.SequenceEqual(new[] { "index", "report" }), "the VFS index can run on its own");
+                Expect(task.Steps.SequenceEqual(new[] { "index", "release", "report" }), "the VFS index runs with release identity and reporting");
             }
             if (Option(args, "--placements-test-input") is { } placementsInput)
             {
@@ -1182,9 +1184,10 @@ internal static class Program
             File.WriteAllText(reportFile, json);
             showResult.Invoke(form, new object[] { reportDir, 0 });
         }
-        Report("""{"selectionComplete":true,"state":{"Failures":[]},"vfs":{"decoded":2},"memoryPack":{"Table":{"Decoded":3}},"index":null}""");
+        Report("""{"selectionComplete":true,"state":{"Failures":[]},"vfs":{"decoded":2},"memoryPack":{"Table":{"Decoded":3}},"assets":{"chunksExported":3,"chunksTotal":5,"chunksVerifiedOnly":2},"index":null}""");
         Expect(status.Text.StartsWith("Selected stages completed.", StringComparison.Ordinal) &&
             results.Text.Contains("VFS decoded 2", StringComparison.Ordinal) && results.Text.Contains("JSON decoded 3", StringComparison.Ordinal) &&
+            results.Text.Contains("Bundles 3/5 (2 verified only)", StringComparison.Ordinal) &&
             overall.Value == overall.Maximum, "a valid report summarizes counts and completes overall progress");
         foreach (var (json, field) in new[]
         {
@@ -1200,6 +1203,45 @@ internal static class Program
                 status.Text.Contains($"'{field}'", StringComparison.Ordinal) && results.Text.Length == 0,
                 $"an invalid {field} report field shows an error without an exception or stale counts");
         }
+    }
+
+    private static void TestExtractionOptions(DecompileGameForm form)
+    {
+        Expect(Field<Button>(form, "_extractionOptions").Visible, "the extraction settings are available from the main window");
+        var defaults = new AnimeStudio.Endfield.EndfieldDecompileTask();
+        var options = Field<AnimeStudio.Endfield.EndfieldDecompileTask>(form, "_options");
+        using var dialog = new DecompileOptionsDialog(defaults);
+        Show(dialog, "extraction-options", 80);
+        Field<NumericUpDown>(dialog, "_jobs").Value = 3;
+        foreach (var control in new[] { "_verifyAssets", "_keepRaw", "_flatBuffersStructure", "_releaseOnline" })
+            Field<CheckBox>(dialog, control).Checked = true;
+        dialog.Apply(options);
+        Close(dialog);
+
+        var method = typeof(DecompileGameForm).GetMethod("SelectedArguments", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        IReadOnlyList<string> Arguments() => (IReadOnlyList<string>)method.Invoke(form, new object[] { _shots, _shots })!;
+        var assets = Field<CheckBox>(form, "_assets");
+        var flatBuffers = Field<CheckBox>(form, "_flatBuffers");
+        var unity = Field<CheckBox>(form, "_unity");
+        var limit = Field<NumericUpDown>(form, "_maxChunks");
+        var state = (assets.Checked, flatBuffers.Checked, unity.Checked, limit.Value);
+        assets.Checked = flatBuffers.Checked = true;
+        var args = Arguments();
+        foreach (var flag in new[] { "--verify-assets", "--keep-raw", "--flatbuffers-structure", "--release-online" })
+            Expect(args.Contains(flag), $"the selected extraction option passes {flag} to the CLI");
+        Expect(args.Zip(args.Skip(1)).Contains(("--jobs", "3")), "the configured converter count goes to the CLI");
+
+        assets.Checked = flatBuffers.Checked = false;
+        unity.Checked = true;
+        limit.Value = 4;
+        args = Arguments();
+        Expect(args.Zip(args.Skip(1)).Contains(("--max-chunks", "4")), "a Unity-only run honors the bundle chunk limit");
+        Expect(!args.Contains("--verify-assets") && !args.Contains("--flatbuffers-structure"),
+            "stage-specific options only affect selected stages");
+        (assets.Checked, flatBuffers.Checked, unity.Checked, limit.Value) = state;
+        using var defaultsDialog = new DecompileOptionsDialog(defaults);
+        defaultsDialog.Apply(options);
+        Expect(!Arguments().Contains("--release-online") && !Arguments().Contains("--jobs"), "default settings keep release lookup opt-in and workers automatic");
     }
 
     /// <summary>

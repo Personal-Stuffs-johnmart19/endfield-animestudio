@@ -23,6 +23,7 @@ namespace AnimeStudio.Endfield
         public bool KeepRaw { get; set; }
         /// <summary>Write inferred structures of native-schema FlatBuffers (decompile-game --flatbuffers-structure).</summary>
         public bool FlatBuffersStructure { get; set; }
+        public bool ReleaseOnline { get; set; }
         /// <summary>VFS block types the vfs step writes (decompile-game --vfs-blocks, comma list); null for every non-bundle block.</summary>
         public string? VfsBlocks { get; set; }
         /// <summary>Bundle chunks converted at the same time (decompile-game --jobs); null for the default.</summary>
@@ -98,6 +99,8 @@ namespace AnimeStudio.Endfield
                 args.Add("--keep-raw");
             if (FlatBuffersStructure)
                 args.Add("--flatbuffers-structure");
+            if (ReleaseOnline)
+                args.Add("--release-online");
             if (DownloadMissing)
                 args.Add("--download-missing");
             return args.ToArray();

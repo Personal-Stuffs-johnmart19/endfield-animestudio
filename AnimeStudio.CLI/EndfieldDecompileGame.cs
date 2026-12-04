@@ -119,7 +119,7 @@ namespace AnimeStudio.CLI
                   --flatbuffers-structure  Also write an inferred structure (.structure.json) for every native-schema
                                        FlatBuffer (63k files, 6 GB on PC 1.7.2); without it they are written as .fb only.
                   --release-online     In the release step, also ask the public launcher API for this channel's CDN
-                                       package and resource roots (not saved with the task).
+                                       package and resource roots. This choice is kept when resuming.
                   --verify-md5         Explicitly request the default MD5 verification.
                   --require-fully-decoded  Return exit code 2 unless the default workflow completed with no undecoded VFS entries.
                   --redo <LIST>        Rebuild these finished steps (for example after an AnimeStudio update fixed them).
@@ -424,6 +424,7 @@ namespace AnimeStudio.CLI
                 VerifyAssets = verifyAssets,
                 KeepRaw = keepRaw,
                 FlatBuffersStructure = flatBufferStructure,
+                ReleaseOnline = releaseOnline,
                 VfsBlocks = vfsBlocks == null ? null : string.Join(",", vfsBlocks),
                 Jobs = jobsOption,
                 ResourcesRepository = resourcesRepo == null ? null : Path.GetFullPath(resourcesRepo),
@@ -1986,6 +1987,7 @@ namespace AnimeStudio.CLI
             var assetTypes = new SortedDictionary<string, int>(StringComparer.Ordinal);
             var assets = Path.Combine(output, "assets");
             var chunksDone = 0;
+            var chunksVerifiedOnly = 0;
             if (Directory.Exists(assets))
             {
                 foreach (var (entry, chunk) in catalog.Where(IsBundle).SelectMany(e => e.CanonicalInfo!.Chunks.Select(c => (e, c))))
@@ -1996,6 +1998,7 @@ namespace AnimeStudio.CLI
                     chunksDone++;
                     if (File.Exists(Path.Combine(chunkDir, VerifyOnlyMarker)))
                     {
+                        chunksVerifiedOnly++;
                         // Verified without keeping the files: count the converted assets from the manifest.
                         foreach (var line in File.ReadLines(Path.Combine(chunkDir, "_export-manifest.jsonl")))
                             if (JObject.Parse(line) is { } row && (string?)row["kind"] == "output" && (string?)row["type"] is { } type)
@@ -2063,7 +2066,13 @@ namespace AnimeStudio.CLI
                 memoryPack,
                 flatBuffers,
                 terrain,
-                assets = new { chunksExported = chunksDone, chunksTotal = catalog.Where(IsBundle).Sum(e => e.CanonicalInfo!.Chunks.Count), filesByType = assetTypes },
+                assets = new
+                {
+                    chunksExported = chunksDone,
+                    chunksVerifiedOnly,
+                    chunksTotal = catalog.Where(IsBundle).Sum(e => e.CanonicalInfo!.Chunks.Count),
+                    filesByType = assetTypes,
+                },
                 loose = new { total = looseFiles.Length, raw = state.Done.ContainsKey("loose") ? looseFiles.Length : 0, files = looseFiles },
             };
         }

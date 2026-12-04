@@ -53,6 +53,8 @@ namespace AnimeStudio.GUI
         private readonly Label _detectedVersion = new() { AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = SystemColors.GrayText };
         private readonly TextBox _resourcesPlatform = new() { Width = 74, Text = "pc", AccessibleName = "Repository platform" };
         private readonly NumericUpDown _maxChunks = new() { Width = 90, Maximum = int.MaxValue, AccessibleName = "Bundle chunk limit" };
+        private readonly Button _extractionOptions = new() { Text = "Extraction options…", AutoSize = true };
+        private readonly EndfieldDecompileTask _options = new();
         private readonly FlowLayoutPanel _advanced = new() { AutoSize = true, Dock = DockStyle.Fill };
         private readonly CheckBox _managed = new() { Text = "Managed code", Checked = true, AutoSize = true };
         private readonly CheckBox _vfs = new() { Text = "Game files", Checked = true, AutoSize = true };
@@ -133,7 +135,7 @@ namespace AnimeStudio.GUI
             layout.SetColumnSpan(_selection, 2);
             _advanced.Controls.AddRange(new Control[] { RowLabel("Bundle chunk limit (0 = all)"), _maxChunks,
                 RowLabel("Repository platform"), _resourcesPlatform, RowLabel("Version"), _resourcesLabel, _detectedVersion,
-                RowLabel("MD5 verification and report are automatic") });
+                _extractionOptions, RowLabel("MD5 verification and report are automatic") });
             layout.Controls.Add(RowLabel("Options"), 0, 5);
             layout.Controls.Add(_advanced, 1, 5);
             layout.SetColumnSpan(_advanced, 2);
@@ -174,6 +176,12 @@ namespace AnimeStudio.GUI
             _resources.CheckedChanged += (_, _) => UpdateRepositoryChoices();
             _assets.CheckedChanged += (_, _) => _maxChunks.Enabled = _assets.Checked || _unity.Checked;
             _unity.CheckedChanged += (_, _) => _maxChunks.Enabled = _assets.Checked || _unity.Checked;
+            _extractionOptions.Click += (_, _) =>
+            {
+                using var dialog = new DecompileOptionsDialog(_options);
+                if (dialog.ShowDialog(this) == DialogResult.OK)
+                    dialog.Apply(_options);
+            };
             _tips.SetToolTip(_unity, "Write a Unity project (prefabs, materials, meshes, textures, animations, and the game's assemblies for scripts) into unity-project/ to open with the game's Unity release.");
             _tips.SetToolTip(_openUnity, "Open unity-project/ in the installed Unity editor of the game's release.");
             _openUnity.Click += (_, _) => OpenInUnity();
@@ -398,6 +406,11 @@ namespace AnimeStudio.GUI
                 _isil.Checked = task.ManagedOutputs?.Split(',').Contains("isil") == true;
                 _strict.Checked = task.RequireFullyDecoded;
                 _serverBlocks.Checked = task.VfsBlocks != null;
+                _options.Jobs = task.Jobs;
+                _options.VerifyAssets = task.VerifyAssets;
+                _options.KeepRaw = task.KeepRaw;
+                _options.FlatBuffersStructure = task.FlatBuffersStructure;
+                _options.ReleaseOnline = task.ReleaseOnline;
                 _source.Load(task);
                 await StartAsync(task);
             }
@@ -518,28 +531,34 @@ namespace AnimeStudio.GUI
 
         private IReadOnlyList<string> SelectedArguments(string game, string output)
         {
-            var args = new List<string> { "decompile-game", game, "-o", output, "--steps", string.Join(",", _activeSteps.Where(step => step != "resources")) };
-            if (_metadata.Text.Trim() is { Length: > 0 } metadata)
-                args.AddRange(new[] { "--metadata", metadata });
-            if (_cs.Checked || _isil.Checked)
-                args.AddRange(new[] { "--il2cpp-outputs", _cs.Checked && _isil.Checked ? "cs,isil" : _cs.Checked ? "cs" : "isil" });
-            if (_strict.Checked)
-                args.Add("--require-fully-decoded");
-            // With a repository, blocks left out are published as indexed but not extracted.
-            if (_serverBlocks.Checked && _vfs.Checked)
-                args.AddRange(new[] { "--vfs-blocks", string.Join(",", EndfieldDecompileTask.ServerVfsBlocks) });
-            if (_assets.Checked && _maxChunks.Value > 0)
-                args.AddRange(new[] { "--max-chunks", _maxChunks.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) });
-            if (_resources.Checked)
+            var task = new EndfieldDecompileTask
             {
-                args.AddRange(new[] { "--resources-repo", _repository.Text.Trim() });
-                if (_resourcesPlatform.Text.Trim() is { Length: > 0 } platform)
-                    args.AddRange(new[] { "--resources-platform", platform });
-                if (_resourcesLabel.Text.Trim() is { Length: > 0 } label)
-                    args.AddRange(new[] { "--resources-label", label });
-            }
-            args.AddRange(_source.Arguments());
-            return args;
+                GameFolder = game,
+                Steps = _activeSteps.ToArray(),
+                Metadata = OptionalText(_metadata),
+                ManagedOutputs = (_cs.Checked, _isil.Checked) switch
+                {
+                    (true, true) => "cs,isil",
+                    (true, false) => "cs",
+                    (false, true) => "isil",
+                    _ => null,
+                },
+                RequireFullyDecoded = _strict.Checked,
+                VfsBlocks = _serverBlocks.Checked && (_vfs.Checked || _resources.Checked)
+                    ? string.Join(",", EndfieldDecompileTask.ServerVfsBlocks) : null,
+                MaxChunks = (_assets.Checked || _unity.Checked) && _maxChunks.Value > 0 ? (int)_maxChunks.Value : null,
+                Jobs = _options.Jobs,
+                VerifyAssets = _assets.Checked && _options.VerifyAssets,
+                KeepRaw = _options.KeepRaw,
+                FlatBuffersStructure = _flatBuffers.Checked && _options.FlatBuffersStructure,
+                ReleaseOnline = _options.ReleaseOnline,
+                ResourcesRepository = _resources.Checked ? OptionalText(_repository) : null,
+                ResourcesPlatform = _resources.Checked ? OptionalText(_resourcesPlatform) : null,
+                ResourcesLabel = _resources.Checked ? OptionalText(_resourcesLabel) : null,
+            };
+            return task.Arguments(output).Concat(_source.Arguments()).ToArray();
+
+            static string? OptionalText(TextBox box) => box.Text.Trim() is { Length: > 0 } text ? text : null;
         }
 
         /// <summary>The progress rows appear once a run starts; an idle, empty bar does not render in the dark theme.</summary>
@@ -647,7 +666,9 @@ namespace AnimeStudio.GUI
                 var fullyDecoded = ReportFlag(report, "fullyDecoded");
                 var fullRunComplete = ReportFlag(report, "fullRunComplete");
                 var selectionComplete = ReportFlag(report, "selectionComplete");
-                _results.Text = $"VFS decoded {Count(vfs, "decoded"):N0}   Raw {Count(vfs, "raw"):N0}   JSON decoded {json:N0}   Bundles {Count(bundle, "chunksExported"):N0}/{Count(bundle, "chunksTotal"):N0}   Loose files {Count(loose, "raw"):N0}\r\n"
+                var verifiedOnly = Count(bundle, "chunksVerifiedOnly");
+                var bundleNote = verifiedOnly == 0 ? "" : $" ({verifiedOnly:N0} verified only)";
+                _results.Text = $"VFS decoded {Count(vfs, "decoded"):N0}   Raw {Count(vfs, "raw"):N0}   JSON decoded {json:N0}   Bundles {Count(bundle, "chunksExported"):N0}/{Count(bundle, "chunksTotal"):N0}{bundleNote}   Loose files {Count(loose, "raw"):N0}\r\n"
                     + $"VFS MD5 verified {Count(index, "verifiedFileCount"):N0}   Missing {Count(vfs, "missing"):N0}   Read failures {Count(vfs, "failed"):N0}   Decode failures {Count(vfs, "decodeFailures"):N0}   Decryption failures {Count(vfs, "decryptionFailures"):N0}   Unresolved issues {failedSteps:N0}";
                 _status.Text = fullyDecoded ? "All tracked decoder stages completed. See the report for coverage."
                     : _strict.Checked && exit == 2 ? "Full decoding was required. See the coverage report and failures log."
