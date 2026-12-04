@@ -9,6 +9,9 @@ namespace AnimeStudio.CLI
 {
     internal static partial class EndfieldServerAssets
     {
+        private const string RefiningHandoffTrigger = "E1M3ShowSharedBuilding";
+        private const ulong RefiningHandoffScript = 2100130038;
+
         internal static JObject RefiningTutorial(string jsonDir, string storyDir)
         {
             const string missionId = "e1m3";
@@ -16,6 +19,9 @@ namespace AnimeStudio.CLI
             const string introId = "e1m3_q#3";
             const string oreId = "e1m3_q#4";
             const string followUpId = "e1m3_q#5";
+            const string productionId = "e1m3_q#9";
+            const string handoffPredecessor = "e1m3_q#64";
+            const string handoffId = "e1m3_q#16";
             const string oreItem = "item_originium_ore";
             var missionPath = Path.Combine(jsonDir, "MissionRuntimeAsset", missionId + ".json");
             if (!File.Exists(missionPath)) return new JObject { ["tutorial"] = JValue.CreateNull() };
@@ -24,7 +30,11 @@ namespace AnimeStudio.CLI
             Require((string?)mission["missionId"] == missionId && (string?)mission["levelId"] == levelId,
                 "Valley story mission identity");
             var mainPath = (JArray)mission["mainPathQuests"]!;
-            Require(mainPath.Values<string>().Take(5).SequenceEqual(new[] { "e1m3_q#40", "e1m3_q#51", introId, followUpId, "e1m3_q#6" }),
+            Require(mainPath.Values<string>().Take(11).SequenceEqual(new[]
+            {
+                "e1m3_q#40", "e1m3_q#51", introId, followUpId, "e1m3_q#6", "e1m3_q#7",
+                "e1m3_q#8", productionId, handoffPredecessor, handoffId, "e1m3_q#72",
+            }),
                 "Refining Unit main quest sequence");
             var quests = Pairs(mission["questDic"], missionPath).ToDictionary(row => row.Key, row => row.Value, StringComparer.Ordinal);
             var intro = Objective(introId, "e1m3_q#51");
@@ -32,6 +42,15 @@ namespace AnimeStudio.CLI
             var ore = Objective(oreId, "e1m3_q#2");
             var followUp = Objective(followUpId, oreId, introId);
             _ = Objective("e1m3_q#6", followUpId);
+            _ = Objective(productionId, "e1m3_q#8");
+            var handoff = Objective(handoffId, handoffPredecessor);
+            var travel = Objective("e1m3_q#72", handoffId);
+            var bridge = quests.GetValueOrDefault(handoffPredecessor);
+            Require((string?)bridge?["questId"] == handoffPredecessor && (bool?)bridge["overrideLevelId"] == false &&
+                (string?)bridge["rewardId"] == "" && (int?)bridge["objectiveConditionNum"] == 0 &&
+                bridge["objectiveList"] is JArray { Count: 0 } &&
+                bridge["prevQuestIdList"] is JArray { Count: 1 } bridgePredecessors && (string?)bridgePredecessors[0] == productionId &&
+                (string?)travel["condition"]?["$type"] == ServerPlaceholder, "production-to-dialogue handoff before travel");
             var oreCondition = ore["condition"]!;
             Require((string?)oreCondition["$type"] == "Beyond.Gameplay.PlayerHasItemInItemBag, Gameplay.Beyond" &&
                 (string?)oreCondition["_itemId"]?["constValue"] == oreItem &&
@@ -45,8 +64,8 @@ namespace AnimeStudio.CLI
             var config = Path.Combine(jsonDir, "GameplayConfig");
             var proxies = NpcProxyDefinitions(config)["proxies"]!;
             var proxyId = TrackingProxy(intro);
-            Require(proxyId == "andrew_map01_e1m3Factory" && TrackingProxy(followUp) == proxyId,
-                "both conversations are tracked to Andre's factory proxy");
+            Require(proxyId == "andrew_map01_e1m3Factory" && TrackingProxy(followUp) == proxyId && TrackingProxy(handoff) == proxyId,
+                "conversations are tracked to Andre's factory proxy");
             var proxy = proxies[proxyId];
             Require((string?)proxy?["npcId"] == "andrew_map01" && (string?)proxy["mapId"] == "map01" &&
                 (int?)proxy["proxyNumId"] is > 0 && (int?)proxy["npcProxyType"] == 0 &&
@@ -59,6 +78,8 @@ namespace AnimeStudio.CLI
             var brief = Pairs(Data(registryPath)["dialogBriefInfo"], registryPath).ToDictionary(row => row.Key, row => row.Value, StringComparer.Ordinal);
             var sources = File.ReadLines(Path.Combine(storyDir, EndfieldStoryGraphs.IndexFile)).Where(line => !string.IsNullOrWhiteSpace(line))
                 .Select(JObject.Parse).ToLookup(row => (string?)row["asset_name"], StringComparer.Ordinal);
+            var handoffDialog = Dialog(handoffId, handoff, 6, RefiningHandoffTrigger);
+            var callback = LoadRefiningHandoffCallback(jsonDir, levelId, (int)level["m_idNum"]!, handoffId);
 
             return new JObject
             {
@@ -72,6 +93,9 @@ namespace AnimeStudio.CLI
                     },
                     ["intro"] = Dialog(introId, intro, 2),
                     ["followUp"] = Dialog(followUpId, followUp, 4),
+                    ["handoff"] = handoffDialog,
+                    ["handoffPredecessor"] = handoffPredecessor,
+                    ["handoffCallback"] = callback,
                 },
             };
 
@@ -99,7 +123,7 @@ namespace AnimeStudio.CLI
                 return id;
             }
 
-            JObject Dialog(string questId, JToken objective, int expectedSlot)
+            JObject Dialog(string questId, JToken objective, int expectedSlot, string? requiredEvent = null)
             {
                 var condition = objective["condition"]!;
                 if ((string?)condition["$type"] != "Beyond.Gameplay.CheckTalkOptionFinish, Gameplay.Beyond" ||
@@ -116,7 +140,7 @@ namespace AnimeStudio.CLI
                 var graph = ReadDialogueGraph(storyDir, matches[0]);
                 Require(brief.TryGetValue(name, out var info) && (int?)info["dialogType"] is int dialogType &&
                     (int?)graph["derivedData"]?["_dialogType"] == dialogType, $"{name} dialog type");
-                var finishId = RefiningDialogueFinish(graph, name);
+                var finishId = RefiningDialogueFinish(graph, name, requiredEvent);
                 Require(authoredFinish == -1 || authoredFinish == finishId, $"{name} quest finish check");
                 return new JObject
                 {
@@ -131,7 +155,53 @@ namespace AnimeStudio.CLI
             }
         }
 
-        internal static int RefiningDialogueFinish(JObject graph, string name)
+        private static JObject LoadRefiningHandoffCallback(string json, string level, int scene, string questId)
+        {
+            var layer = Data(Path.Combine(json, "LevelData", level, level + "_lv_data_sub_e1m3.json"));
+            var brief = (layer["levelScriptBriefDataDict"] as JArray)?.SingleOrDefault(pair =>
+                pair is JArray { Count: 2 } && (ulong?)pair[0] == RefiningHandoffScript)?[1];
+            if ((string?)layer["sceneId"] != level || (int?)layer["levelIdNum"] != scene ||
+                (ulong?)brief?["scriptId"] != RefiningHandoffScript || (int?)brief["levelScriptType"] != 1)
+                throw new InvalidDataException("The Refining Unit handoff script is not bound to the Valley mission layer.");
+            var script = Data(Path.Combine(json, "LevelScriptData", level, FormattableString.Invariant($"{RefiningHandoffScript}.json")));
+            return RefiningHandoffCallback(script, questId);
+        }
+
+        internal static JObject RefiningHandoffCallback(JToken script, string questId)
+        {
+            const string prefix = "Beyond_Gameplay_Actions_";
+            const string packetEvent = "#99b5a692";
+            var map = script["actionMap"]?["dataMap"];
+            var header = (map?["headerList"] as JArray)?.SingleOrDefault(row =>
+                (string?)row["$type"] == prefix + "LevelEvent_OnCustomEvent" &&
+                (string?)Const(row, "_eventKey") == RefiningHandoffTrigger);
+            var guard = (map?["getterList"] as JArray)?.SingleOrDefault(row =>
+                (int?)row["_ID"] == (int?)Indirection(header, "_validate"));
+            var quest = (map?["getterList"] as JArray)?.SingleOrDefault(row =>
+                (int?)row["_ID"] == (int?)Indirection(guard, "_valueA"));
+            var send = (map?["actionList"] as JArray)?.SingleOrDefault(row => (int?)row["_ID"] == (int?)header?["_nextID"]);
+            if ((ulong?)script["scriptId"] != RefiningHandoffScript || (int?)script["startType"] != 1 ||
+                !Main(header, false) || (bool?)header?["_filterMode"] != false ||
+                !Main(guard, false) || (string?)guard?["$type"] != prefix + "CompareQuestState" ||
+                (int?)Const(guard, "_comparer") != 0 || (int?)Const(guard, "_valueB") != 2 ||
+                !Main(quest, false) || (string?)quest?["$type"] != prefix + "GetQuestState" ||
+                (string?)Const(quest, "_questId") != questId ||
+                !Main(send, true) || (string?)send?["$type"] != prefix + "CallServer" ||
+                (string?)send["_uid"] != packetEvent[1..] || (string?)Const(send, "_eventName") != packetEvent ||
+                (bool?)send["_useCustomEvent"] != false || (bool?)send["_withEventArgs"] != false ||
+                (bool?)send["_waitForCallback"] != true || (int?)send["_nextID"] != -1)
+                throw new InvalidDataException("The Refining Unit handoff is not a guarded MAIN callback without arguments.");
+            return new JObject { ["scriptId"] = RefiningHandoffScript, ["eventName"] = packetEvent };
+
+            static JToken? Const(JToken? node, string field) =>
+                (int?)node?[field]?["paramSource"] == 0 ? node[field]?["constValue"] : null;
+            static JToken? Indirection(JToken? node, string field) =>
+                (int?)node?[field]?["paramSource"] == -1 ? node[field]?["idRef"] : null;
+            static bool Main(JToken? node, bool current) => (int?)node?["scopeMask"] == 1 &&
+                (bool?)node["useCurrentScope"] == current && (bool?)node["useGraphScope"] == true;
+        }
+
+        internal static int RefiningDialogueFinish(JObject graph, string name, string? requiredEvent = null)
         {
             const string prefix = "Beyond.Gameplay.DialogTree";
             const string trunk = prefix + "TrunkNode";
@@ -147,14 +217,24 @@ namespace AnimeStudio.CLI
                 throw new InvalidDataException($"Refining dialogue {name} has invalid graph connections.");
             var outgoing = edges.ToLookup(edge => edge.From, edge => edge.To!, StringComparer.Ordinal);
             var visited = new HashSet<string>(StringComparer.Ordinal);
+            var matchingEvents = 0;
             // Only follow playable edges from the entry node. Detached finishes are absent from this conversation.
             while (visited.Add(entry))
             {
                 var node = byId[entry];
                 var type = (string?)node["$type"];
                 var next = outgoing[entry].Where(id => !IsDecoration(id)).Take(2).ToArray();
+                if (requiredEvent != null && type == "Beyond.Gameplay.DialogTransitionNode" && node["_transitionData"] is JObject transition)
+                {
+                    var direct = transition["actions"] as JArray ?? new JArray();
+                    var groups = transition["_actionGroups"] as JArray ?? new JArray();
+                    matchingEvents += direct.Concat(groups.OfType<JObject>().SelectMany(group => group["actions"] as JArray ?? new JArray())).Count(action =>
+                        (string?)action["$type"] == "Beyond.Gameplay.DialogLevelEventActionData" &&
+                        (string?)action["eventName"] == requiredEvent);
+                }
                 if (type == prefix + "FinishNode" && next.Length == 0 && node["finishNum"] == null &&
-                    ((int?)node["dialogFinishType"] ?? 0) == 0 && ((int?)node["finishId"] ?? 0) is >= 0 and int finish)
+                    ((int?)node["dialogFinishType"] ?? 0) == 0 && ((int?)node["finishId"] ?? 0) is >= 0 and int finish &&
+                    (requiredEvent == null || matchingEvents == 1))
                     return finish;
                 if (type is not (trunk or "Beyond.Gameplay.DialogTransitionNode") || node["finishId"] != null || next.Length != 1)
                     break;

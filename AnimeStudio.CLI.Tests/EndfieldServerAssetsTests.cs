@@ -20,6 +20,7 @@ internal static class EndfieldServerAssetsTests
             TestDoodadHarvest(root);
             TestQuestArrivals(root);
             TestRefiningDialogue(root);
+            TestRefiningHandoffCallback();
             TestRefiningPlacement(root);
             TestRefiningProduction(root);
             TestRefiningGuide(root);
@@ -573,8 +574,45 @@ internal static class EndfieldServerAssetsTests
         ((JObject)graph["nodes"]![2]!).Remove("finishId");
         Expect(EndfieldServerAssets.RefiningDialogueFinish(graph, "follow-up") == 0,
             "an authored finish with no ID uses the native zero default");
+        const string eventName = "E1M3ShowSharedBuilding";
+        Expect(Throws(() => EndfieldServerAssets.RefiningDialogueFinish(graph, "handoff", eventName)),
+            "the handoff must have its authored prefinish event on the playable path");
+        graph["nodes"]![1]!["_transitionData"] = JObject.Parse("""
+            {"_actionGroups":[{"actions":[{"$type":"Beyond.Gameplay.DialogLevelEventActionData","eventName":"E1M3ShowSharedBuilding"}]}],"actions":[]}
+            """);
+        Expect(EndfieldServerAssets.RefiningDialogueFinish(graph, "handoff", eventName) == 0,
+            "a rooted transition emits the handoff event before finish zero");
         ((JArray)graph["connections"]!).Add(JObject.Parse("""{"_sourceNode":{"$ref":"0"},"_targetNode":{"$ref":"5"}}"""));
         Expect(Throws(() => EndfieldServerAssets.RefiningDialogueFinish(graph, "ambiguous")), "a second playable branch fails preflight");
+    }
+
+    private static void TestRefiningHandoffCallback()
+    {
+        var script = JObject.Parse("""
+            {"scriptId":2100130038,"startType":1,"actionMap":{"dataMap":{
+             "headerList":[{"$type":"Beyond_Gameplay_Actions_LevelEvent_OnCustomEvent","_ID":4,"_nextID":5,
+               "scopeMask":1,"useCurrentScope":false,"useGraphScope":true,"_filterMode":false,
+               "_validate":{"paramSource":-1,"idRef":3},"_eventKey":{"paramSource":0,"constValue":"E1M3ShowSharedBuilding"}}],
+             "getterList":[{"$type":"Beyond_Gameplay_Actions_GetQuestState","_ID":2,"scopeMask":1,"useCurrentScope":false,
+               "useGraphScope":true,"_questId":{"paramSource":0,"constValue":"e1m3_q#16"}},
+               {"$type":"Beyond_Gameplay_Actions_CompareQuestState","_ID":3,"scopeMask":1,"useCurrentScope":false,"useGraphScope":true,
+               "_comparer":{"paramSource":0,"constValue":0},"_valueA":{"paramSource":-1,"idRef":2},
+               "_valueB":{"paramSource":0,"constValue":2}}],
+             "actionList":[{"$type":"Beyond_Gameplay_Actions_CallServer","_ID":5,"_uid":"99b5a692","_nextID":-1,
+               "scopeMask":1,"useCurrentScope":true,"useGraphScope":true,"_useCustomEvent":false,"_withEventArgs":false,
+               "_waitForCallback":true,"_eventName":{"paramSource":0,"constValue":"#99b5a692"}}]}}}
+            """);
+        const string quest = "e1m3_q#16";
+        var callback = EndfieldServerAssets.RefiningHandoffCallback(script, quest);
+        Expect((ulong?)callback["scriptId"] == 2100130038 && (string?)callback["eventName"] == "#99b5a692",
+            "the Refining Unit handoff exports the guarded no-args wait event");
+        var actionMap = script["actionMap"]!["dataMap"]!;
+        var guard = actionMap["getterList"]![1]!["_valueB"]!;
+        guard["constValue"] = 3;
+        Expect(Throws(() => EndfieldServerAssets.RefiningHandoffCallback(script, quest)), "a completed-state getter is not the prefinish guard");
+        guard["constValue"] = 2;
+        actionMap["actionList"]![0]!["_withEventArgs"] = true;
+        Expect(Throws(() => EndfieldServerAssets.RefiningHandoffCallback(script, quest)), "a callback with event arguments fails preflight");
     }
 
     private static void TestRefiningPlacement(string root)
