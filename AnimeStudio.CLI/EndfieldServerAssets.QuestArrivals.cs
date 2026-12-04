@@ -12,13 +12,19 @@ namespace AnimeStudio.CLI
     {
         internal static JObject QuestArrivals(string json)
         {
+            var routes = new JObject();
+            AddRefiningArrivals(json, routes);
+            AddBridgeSurveyArrival(json, routes);
+            return new JObject { ["routes"] = routes };
+        }
+
+        private static void AddRefiningArrivals(string json, JObject routes)
+        {
             const string missionId = "e1m3";
             const string conditionType = "Beyond.Gameplay.ReachDestination, Gameplay.Beyond";
-            var routes = new JObject();
-            var result = new JObject { ["routes"] = routes };
             var missionFile = Path.Combine(json, "MissionRuntimeAsset", missionId + ".json");
             if (!File.Exists(missionFile))
-                return result;
+                return;
 
             var mission = Data(missionFile);
             if ((string?)mission["missionId"] != missionId || (string?)mission["levelId"] != "map01_lv001")
@@ -53,7 +59,6 @@ namespace AnimeStudio.CLI
                 Add(AndreBasementApproachQuest, "e1m3_q#66", "e1m3_014", 1, expectedConditionId: "7a7ac529");
             if (quests.ContainsKey("e1m3_q#42"))
                 Add("e1m3_q#42", "e1m3_q#38", "e1m3_016", 1, expectedConditionId: "1b764a9b");
-            return result;
 
             void Add(string id, string predecessor, string areaId, int expectedShape, bool oriented = false, string? expectedConditionId = null)
             {

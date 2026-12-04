@@ -29,6 +29,8 @@ internal static class EndfieldServerAssetsTests
             TestValleyBridgeAftermath(root);
             TestValleyBridgeWave(root);
             TestValleyBridgeReturn(root);
+            TestValleyBridgeInspection(root);
+            TestValleyBridgeSurveyArrival(root);
             TestRefiningDialogue(root);
             TestRefiningReturn(root);
             TestOrigocrustTurnIn();
@@ -1189,6 +1191,66 @@ internal static class EndfieldServerAssetsTests
         {
             ["_sourceNode"] = new JObject { ["$ref"] = source }, ["_targetNode"] = new JObject { ["$ref"] = target },
         };
+    }
+
+    private static void TestValleyBridgeInspection(string root)
+    {
+        var json = Path.Combine(root, "bridge-inspection-json");
+        var mission = Path.Combine(json, "MissionRuntimeAsset", "e1m4.json");
+        Write(mission, """{"questDic":{"e1m4_q#22":{}},"mainPathQuests":["e1m4_q#22"]}""");
+        Expect(EndfieldServerAssets.ValleyBridgeInspection(root, json, root)["route"]?.Type == JTokenType.Null,
+            "a source with only the bridge return has no switch inspection route");
+        Write(mission, """{"questDic":{"e1m4_q#2":{}},"mainPathQuests":["e1m4_q#2"]}""");
+        Expect(Throws(() => EndfieldServerAssets.ValleyBridgeInspection(root, json, root)),
+            "a switch inspection without the return predecessor cannot be projected");
+
+        const string option = "option_dlg_e1m4_4_1_001";
+        (string Id, string Type)[] controls = [("0", "TransitionNode"), ("1", "TreeTrunkNode"), ("5", "TreeOptionNode"),
+            ("6", "TreeTrunkNode"), ("8", "TreeFinishNode")];
+        var nodes = new JArray(controls.Select(node => new JObject { ["$id"] = node.Id, ["$type"] = "Beyond.Gameplay.Dialog" + node.Type }));
+        nodes[2]["_normalOptions"] = new JArray(new JObject { ["_optionId"] = option, ["logicId"] = 1042 });
+        var links = new JArray(controls.Zip(controls.Skip(1)).Select(pair => new JObject
+        {
+            ["_sourceNode"] = new JObject { ["$ref"] = pair.First.Id }, ["_targetNode"] = new JObject { ["$ref"] = pair.Second.Id },
+        }));
+        var graph = new JObject { ["nodes"] = nodes, ["connections"] = links, ["derivedData"] = new JObject { ["_dialogType"] = 2 } };
+        var numbers = new JObject { [option] = 2105 };
+        Expect(EndfieldServerAssets.BridgeSurveyChoice(graph, numbers) == (2105, 0),
+            "the survey offers only the authored choice and finish");
+        nodes[2]["_normalOptions"]![0]!["logicId"] = 1043;
+        Expect(Throws(() => EndfieldServerAssets.BridgeSurveyChoice(graph, numbers)),
+            "a different survey choice cannot substitute for the authored logic ID");
+    }
+
+    private static void TestValleyBridgeSurveyArrival(string root)
+    {
+        var json = Path.Combine(root, "bridge-survey-arrival-json");
+        Write(Path.Combine(json, "MissionRuntimeAsset", "e1m4.json"), """
+            {"missionId":"e1m4","levelId":"map01_lv001","scope":0,"questDic":{
+              "e1m4_q#10":{"questId":"e1m4_q#10","questType":0,"overrideLevelId":false,"rewardId":"","objectiveConditionNum":1,
+                "prevQuestIdList":["e1m4_q#2"],"objectiveList":[{}]},
+              "e1m4_q#5":{"questId":"e1m4_q#5","questType":0,"overrideLevelId":false,"rewardId":"","objectiveConditionNum":1,
+                "prevQuestIdList":["e1m4_q#10"],"objectiveList":[{"condition":{
+                  "$type":"Beyond.Gameplay.CombineCondition, Gameplay.Beyond","uniqueId":"bb0cb6ef","scopeMask":1,
+                  "useGraphScope":true,"useCurrentScope":false,"conditionEvalString":"{0}or{1}","subConditions":[
+                    {"$type":"Beyond.Gameplay.ReachDestination, Gameplay.Beyond","uniqueId":"a0af44db","scopeMask":1,
+                     "useGraphScope":true,"useCurrentScope":false,"_mapId":{"constValue":"map01_lv001"},"_areaId":{"constValue":"e1m4_5"}},
+                    {"$type":"Beyond.Gameplay.CheckLevelScriptPropertyBool, Gameplay.Beyond","uniqueId":"56bbfbdf","scopeMask":1,
+                     "useGraphScope":true,"useCurrentScope":false,"_mapId":{"constValue":"map01_lv001"},"_scriptId":{"constValue":{"scriptId":2100170003}},
+                     "_key":{"constValue":"Check_HasPower"},"_value":{"constValue":true},"_comparer":{"constValue":0}}
+                  ]}}]}
+            }}
+            """);
+        Write(Path.Combine(json, "LevelConfig", "map01_lv001.json"),
+            """{"m_id":"map01_lv001","m_idNum":21,"m_scope":1,"m_isDimensionLevel":false}""");
+        Write(Path.Combine(json, "GameplayConfig", "MissionAreaTable.json"), """
+            {"m_areas":{"21":{"e1m4_5":{"missionAreaId":"e1m4_5","subDataParentId":2100170000,"activeOnTravelLine":false,
+              "shape":{"type":2,"radius":15,"position":{"x":-378.62,"y":121.33,"z":-171.91},
+               "size":{"x":50,"y":8,"z":40},"eulerAngles":{"x":0,"y":20,"z":0}}}}}}
+            """);
+        var route = EndfieldServerAssets.QuestArrivals(json)["routes"]?["e1m4_q#5"];
+        Expect((string?)route?["conditionId"] == "bb0cb6ef" && (float?)route["bounds"]?["sphere"] == 15f &&
+            route["bounds"]?["box"] == null, "the q5 authored area owns the OR objective and uses its sphere without box yaw");
     }
 
     private static void TestRefiningDialogue(string root)

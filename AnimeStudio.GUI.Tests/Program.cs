@@ -421,7 +421,7 @@ internal static class Program
                 "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, " +
                 "EquipmentTurnInRoutes, QuestGuideRoutes, QuestArrivals, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, " +
                 "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew, ValleyMaymay, ValleySemyon, " +
-                "ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn";
+                "ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection";
             var guideAssets = Path.Combine(_shots, "converted guide assets");
             Directory.CreateDirectory(guideAssets);
             var guideField = Field<TextBox>(serverAssets, "_guideAssets");
@@ -499,6 +499,9 @@ internal static class Program
             var bridgeReturnPath = Path.Combine(server, "assets", "configs", "ValleyBridgeReturn.json");
             Expect(File.Exists(bridgeReturnPath) && JObject.Parse(File.ReadAllText(bridgeReturnPath))["route"]?.Type == JTokenType.Null,
                 "the server assets window leaves the bridge return empty without its quest");
+            var inspectionPath = Path.Combine(server, "assets", "configs", "ValleyBridgeInspection.json");
+            Expect(File.Exists(inspectionPath) && JObject.Parse(File.ReadAllText(inspectionPath))["route"]?.Type == JTokenType.Null,
+                "the server assets window leaves the bridge inspection empty without its quest");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");
@@ -532,7 +535,7 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "";
                 Field<TextBox>(serverAssets, "_configs").Text =
-                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn";
+                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
@@ -655,6 +658,24 @@ internal static class Program
                     bridgeReturn["landingPosition"]?.Values<float>().SequenceEqual(new[] { -533.8999f, 121.1987f, -165.9109f }) == true &&
                     bridgeReturn["landingRotation"]?.Values<float>().SequenceEqual(new[] { 0f, 308.5234f, 0f }) == true,
                     "the mounted server-assets GUI writes the separate stage-three return paths, shared geometry and required dialogue choice");
+
+                var switchRoute = ReadConfig("ValleyBridgeInspection")["route"];
+                var inspection = switchRoute?["inspection"];
+                var survey = switchRoute?["survey"];
+                Expect((int?)switchRoute?["sceneId"] == 21 && (long?)inspection?["actorId"] == 2100021144L &&
+                    (int?)inspection["inspectionPropertyId"] == 7 && (int?)inspection["powerPropertyId"] == 6 &&
+                    (float?)inspection["actorRadius"] == 1.2f && inspection["actorCenterOffset"]?.Values<float>().SequenceEqual(new[] { 0f, 0.2f, 0f }) == true &&
+                    (float?)inspection["startRadius"] == 10f && (float?)inspection["activationRadius"] == 125f &&
+                    (string?)inspection["terminalEvent"] == "#d41cca92" &&
+                    (string?)inspection["submission"]?["submitId"] == "submit_e1m4_fixtool" && (int?)inspection["submission"]?["itemNumId"] == 2240,
+                    "the mounted server-assets GUI keeps the authored switch scope and the separate repair bill");
+                var bridgeArrival = ReadConfig("QuestArrivals")["routes"]?["e1m4_q#5"];
+                Expect((long?)survey?["scriptId"] == 2100170011L && (int?)survey["slot"] == 80001 && (int?)survey["stage"] == 1 &&
+                    (string?)survey["stageConditionId"] == "205fc4ce" && (string?)survey["powerConditionId"] == "c400fa3f" &&
+                    (int?)survey["dialogId"] == 189 && (int?)survey["optionId"] == 2105 && (int?)survey["finishId"] == 0 &&
+                    (string?)survey["terminalEvent"] == "#e2e0953a" &&
+                    (string?)bridgeArrival?["conditionId"] == "bb0cb6ef" && (float?)bridgeArrival["bounds"]?["sphere"] == 15f,
+                    "the mounted server-assets GUI exports the survey's two alternatives and the separate q5 arrival sphere");
 
                 JObject ReadConfig(string name)
                 {
