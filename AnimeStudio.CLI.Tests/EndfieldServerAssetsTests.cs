@@ -27,6 +27,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyBppcInvestigation(root);
             TestValleyBppcCombat(root);
             TestValleyBppcCrew(root);
+            TestValleyBppcAmbushActors();
             TestRefiningPlacement(root);
             TestRefiningProduction(root);
             TestRefiningGuide(root);
@@ -904,6 +905,42 @@ internal static class EndfieldServerAssetsTests
         actions[2]["_nextID"] = 4;
         script["triggerVolumes"]![0]![1]!["triggerCountLimit"] = 2;
         Expect(Throws(() => EndfieldServerAssets.BppcArrivalTrigger(script)), "a repeatable BPPC trigger fails the binding");
+    }
+
+    private static void TestValleyBppcAmbushActors()
+    {
+        const ulong scriptId = 2100130031;
+        int[] slots = [30001, 30002, 30003, 30005, 30006, 30007, 30008];
+        var source = new JArray();
+        var identities = new JArray();
+        var snapshots = new JArray();
+        foreach (var slot in slots)
+        {
+            var template = slot switch { 30003 => "eny_0033_lbhunt", 30006 => "eny_0050_hound", _ => "eny_0029_lbmob" };
+            var position = new JObject { ["x"] = -510f, ["y"] = 92f, ["z"] = -580f };
+            var rotation = new JObject { ["x"] = 0f, ["y"] = 90f, ["z"] = 0f };
+            source.Add(new JArray(slot, new JObject
+            {
+                ["belongLevelScriptId"] = scriptId, ["levelLogicId"] = 0, ["entityType"] = 16, ["createState"] = 1,
+                ["level"] = 10, ["entityDataIdKey"] = template, ["position"] = position, ["rotation"] = rotation,
+            }));
+            identities.Add(new JObject { ["scriptIdGlobal"] = scriptId, ["slotId"] = slot });
+            snapshots.Add(new JObject
+            {
+                ["entityType"] = 16, ["detailId"] = template, ["position"] = position.DeepClone(), ["rotation"] = rotation.DeepClone(),
+            });
+        }
+        var script = new JObject { ["enemies"] = source };
+        var registry = new JObject { ["m_scriptEntityIdList"] = identities, ["m_scriptEntityBriefInfo"] = snapshots };
+        var exported = EndfieldServerAssets.AmbushEnemies(script, registry);
+        Expect(exported.Select(row => (int)row["slotId"]!).SequenceEqual(slots) &&
+            exported.All(row => row["objectId"] == null && row["battleInstId"] == null),
+            "all authored ambush actors retain their slots without guessed wire IDs");
+        snapshots[6]["position"]!["z"] = -584f;
+        Expect(Throws(() => EndfieldServerAssets.AmbushEnemies(script, registry)), "a mismatched rear actor registry pose is rejected");
+        snapshots[6]["position"]!["z"] = -580f;
+        identities[6]["slotId"] = 30004;
+        Expect(Throws(() => EndfieldServerAssets.AmbushEnemies(script, registry)), "an unscripted substitute cannot take the rear actor's slot");
     }
 
     private static void TestValleyBppcCrew(string root)

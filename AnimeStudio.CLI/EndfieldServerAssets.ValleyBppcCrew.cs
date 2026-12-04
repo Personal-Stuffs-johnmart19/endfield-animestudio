@@ -52,6 +52,8 @@ namespace AnimeStudio.CLI
                 result["exit"] = BppcExitRoute(jsonDir, missionId, levelId, sceneId, (string)exitObjectives[0]["questId"]!,
                     (string)exitObjectives[0]["conditionId"]!, EmergencyRepairs.QuestId, (string)exitObjectives[1]["questId"]!);
             }
+            if (quests.ContainsKey(BppcAmbushFollowUp) || path.Contains(BppcAmbushFollowUp, StringComparer.Ordinal))
+                result["ambush"] = BppcAmbushEvidence(jsonDir, levelId, sceneId, quests, path);
             return result;
 
             JArray ExitObjectives()
