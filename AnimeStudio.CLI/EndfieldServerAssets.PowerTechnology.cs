@@ -1,0 +1,124 @@
+#nullable enable
+using System;
+using System.IO;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+
+namespace AnimeStudio.CLI
+{
+    internal static partial class EndfieldServerAssets
+    {
+        internal static JObject FactoryPowerTechnology(string tables, string json)
+        {
+            if (!File.Exists(Path.Combine(tables, "FacSTTGroupTable.json")))
+                return new JObject { ["valley"] = null, ["wuling"] = null };
+
+            var groups = Table("FacSTTGroupTable");
+            var layers = Table("FacSTTLayerTable");
+            var nodes = Table("FacSTTNodeTable");
+            var categories = Table("FacSTTCategoryTable");
+            var conditions = Table("FacSTTPackConditionTable");
+            var craft = Table("FactoryHubCraftTable");
+            var machines = Table("MachineId2MachineTechIdTable");
+            const string valley = "tech_group_tundra";
+            const string first = "tech_group_tundra_originium";
+            const string quartz = "tech_group_tundra_quartz";
+            const string diffuser = "tech_tundra_1_diffuser_1";
+            const string pole = "tech_tundra_1_pole_1";
+            const string thermal = "tech_tundra_2_power_1";
+            const string kit = "item_port_power_sta_1";
+            var valleyPlan = new JObject { ["plan"] = Plan(valley) };
+            var station = Node(thermal, valley, quartz, false);
+            var stationRow = nodes[thermal]!;
+            var inputs = (JArray)stationRow["costItems"]!;
+            Check(inputs.Count == 0 && Strings(stationRow["preNode"]!).SequenceEqual(new[] { pole }), "Thermal Bank prerequisites");
+            var row = Node(pole, valley, first, true);
+            Check(Strings(nodes[pole]!["preNode"]!).SequenceEqual(new[] { diffuser }), "Relay Tower prerequisite");
+            Check((string?)machines[kit]?["techId"] == thermal, "Thermal Bank kit technology");
+            var recipe = craft["power_station_1"]!;
+            var outcome = Only(recipe["outcomes"]);
+            var positive = ((JArray)stationRow["unlockReward"]!).Where(x => (int?)x["count"] > 0).Single();
+            Check((string?)positive["itemId"] == kit && (int?)positive["count"] == 1 &&
+                (int?)stationRow["costPointCount"] > 0 &&
+                (int?)stationRow["action"]?["actionType"] == 501 &&
+                (string?)Only(Only(stationRow["action"]?["parameters"])?["valueStringList"]) == "item_bp_power_sta_1" &&
+                (int?)recipe["usableLevel"] == 1 && (bool?)recipe["defaultUnlock"] == false &&
+                (string?)outcome?["id"] == kit && (int?)outcome?["count"] == 1, "Thermal Bank reward and formula");
+            station["pointCost"] = (int)stationRow["costPointCount"]!;
+            station["kit"] = kit;
+            station["kitCount"] = (int)positive["count"]!;
+            station["recipe"] = (string)recipe["id"]!;
+            valleyPlan["first"] = Layer(first, valley, "");
+            valleyPlan["quartz"] = Layer(quartz, valley, first);
+            valleyPlan["prerequisites"] = new JArray(Node(diffuser, valley, first, true), row);
+            valleyPlan["station"] = station;
+
+            JObject? wulingPlan = null;
+            const string wuling = "tech_group_jinlong";
+            if (groups[wuling] != null)
+            {
+                const string liquid = "tech_group_jinlong_liquid";
+                const string automatic = "tech_jinlong_1_power_pole_3_diffuser_2";
+                wulingPlan = new JObject { ["plan"] = Plan(wuling) };
+                wulingPlan["liquid"] = Layer(liquid, wuling, "");
+                wulingPlan["automaticPower"] = Node(automatic, wuling, liquid, true);
+                Check((string?)machines["item_port_power_pole_3"]?["techId"] == automatic &&
+                    (string?)machines["item_port_power_diffuser_2"]?["techId"] == automatic, "Wuling automatic power technology");
+            }
+            return new JObject { ["valley"] = valleyPlan, ["wuling"] = wulingPlan };
+
+            JToken Table(string name) => Read(Path.Combine(tables, name + ".json"));
+            static string[] Strings(JToken token) => token.Values<string>().Select(value => value!).ToArray();
+            static void Check(bool match, string name)
+            {
+                if (!match) throw new InvalidDataException($"Factory power technology changed: {name}.");
+            }
+            JObject Plan(string groupId)
+            {
+                var group = groups[groupId]!;
+                var condition = Only(group["conditions"])!;
+                var id = (string)condition["conditionId"]!;
+                var args = (JArray)condition["parameters"]!;
+                Check((string?)group["groupId"] == groupId && (bool?)group["unlockSpCond"] == false &&
+                    (string?)condition["groupId"] == groupId && (int?)condition["conditionType"] == 511 &&
+                    JToken.DeepEquals(condition, conditions[id]) && args.Count == 2, $"power condition for {groupId}");
+                var levelName = (string)Only(args[0]["valueStringList"])!;
+                var target = (int)Only(args[1]["valueIntList"])!;
+                Check(target > 0 && (float?)Only(args[1]["valueFloatList"]) == target &&
+                    int.TryParse((string?)Only(args[1]["valueStringList"]), out int parsed) && parsed == target, $"power threshold for {groupId}");
+                var level = Data(Path.Combine(json, "LevelConfig", levelName + ".json"));
+                var map = Data(Path.Combine(json, "MapConfig", (string?)level["m_mapIdStr"] + ".json"));
+                var scene = (int)level["m_idNum"]!;
+                Check((string?)level["m_id"] == levelName && scene > 0 && (int?)level["m_scope"] == 1 &&
+                    (string?)group["domainId"] == (string?)map["domainName"] && map["levelIds"]!.Values<int>().Contains(scene),
+                    $"power source level for {groupId}");
+                return new JObject
+                {
+                    ["group"] = groupId, ["chapter"] = (string)group["domainId"]!, ["condition"] = id,
+                    ["level"] = levelName, ["scene"] = scene, ["map"] = (int)map["mapId"]!,
+                    ["power"] = target, ["point"] = (string)group["costPointType"]!,
+                };
+            }
+            JObject Layer(string id, string group, string previous)
+            {
+                var layer = layers[id]!;
+                var cost = Only(layer["costItems"])!;
+                Check((string?)layer["layerId"] == id && (string?)layer["groupId"] == group &&
+                    Strings(groups[group]!["layerIds"]!).Contains(id) && (string?)layer["preLayer"] == previous &&
+                    (bool?)layer["isTBD"] == false && (int?)cost["costItemCount"] > 0, $"layer cost for {id}");
+                return new JObject { ["id"] = id, ["key"] = (string)cost["costItemId"]!, ["cost"] = (int)cost["costItemCount"]! };
+            }
+            JObject Node(string id, string group, string layer, bool automatic)
+            {
+                var node = nodes[id]!;
+                var category = (string)node["category"]!;
+                Check((string?)node["techId"] == id && (string?)node["groupId"] == group &&
+                    (string?)node["layer"] == layer && (bool?)node["alreadyUnlock"] == automatic &&
+                    (bool?)node["defaultHidden"] == false && !node["conditions"]!.Any() &&
+                    Strings(groups[group]!["techIds"]!).Contains(id) && Strings(layers[layer]!["techIds"]!).Contains(id) &&
+                    Strings(categories[category]!["techIds"]!).Contains(id), $"node ownership for {id}");
+                return new JObject { ["id"] = id, ["category"] = category };
+            }
+        }
+    }
+}
