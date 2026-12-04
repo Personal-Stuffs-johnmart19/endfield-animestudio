@@ -743,6 +743,13 @@ internal static class Program
                     tutorialTravel["position"]?.Values<float>().SequenceEqual(new[] { -709.4377f, 130.38297f, 203.1446f }) == true &&
                     tutorialTravel["rotation"]?.Values<float>().SequenceEqual(new[] { 0f, 270f, 0f }) == true,
                     "the mounted server-assets GUI exports the ordered Sub-PAC tutorial dialogue, trigger and exact travel");
+                var departure = ReadConfig("ValleyPassRoad")["route"]?["settlementDeparture"]?["approach"];
+                Expect((ulong?)departure?["scriptId"] == 200020009 && (int?)departure["volumeSlot"] == 80001 &&
+                    (float?)departure["bounds"]?["sphere"] == 15f && (float?)departure["activationRadius"] == 58f &&
+                    (string?)departure["callbackEvent"] == "#ee0e466c" && (int?)departure["dialogId"] == 1147 &&
+                    departure["dialogOptionPaths"]?[1]?.Values<int>().SequenceEqual(new[] { 1482, 1991, 1993 }) == true &&
+                    (string?)departure["teleport"]?["validationId"] == "TpForLs_200020009_dc75c105" &&
+                    (int?)departure["teleport"]?["reason"] == 1002, "the mounted export preserves the post-settlement cutscene");
                 var subPac = ReadConfig("ValleySubPac")["route"];
                 var settlementHandoff = subPac?["settlementHandoff"];
                 var settlementReport = settlementHandoff?["report"];

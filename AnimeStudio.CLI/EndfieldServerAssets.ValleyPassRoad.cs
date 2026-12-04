@@ -76,6 +76,7 @@ namespace AnimeStudio.CLI
             }
             if (ValleyCampOutpost(jsonDir, storyDir) is { } outpost) route["outpost"] = outpost;
             if (ExportSubPacTutorial(jsonDir, storyDir) is { } tutorial) route["subPacTutorial"] = tutorial;
+            if (ExportSettlementDeparture(jsonDir, storyDir) is { } departure) route["settlementDeparture"] = departure;
             result["route"] = route;
             return result;
 
