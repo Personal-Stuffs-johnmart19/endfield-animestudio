@@ -81,17 +81,21 @@ namespace AnimeStudio.CLI
                 (string?)normal[0]["groupName"] is not { Length: > 0 } normalGroup)
                 throw new InvalidDataException("The Refining Unit's normal production group has changed.");
 
-            return new JObject
+            var placement = new JObject
             {
-                ["placement"] = new JObject
-                {
-                    ["missionId"] = missionId, ["sceneId"] = sceneId, ["place"] = place, ["power"] = power,
-                    ["area"] = new JObject { ["center"] = new JArray(center), ["size"] = new JArray(size), ["yaw"] = angles[1] },
-                    ["furnace"] = furnace, ["pylon"] = pylon, ["pylonRange"] = new JArray(pylonRange),
-                    ["bandwidth"] = new JObject { ["max"] = max, ["travelPoleMax"] = travelPoleMax, ["battleMax"] = battleMax },
-                    ["relayBandwidth"] = relayBandwidth, ["normalMode"] = normalMode, ["normalGroup"] = normalGroup,
-                },
+                ["missionId"] = missionId, ["sceneId"] = sceneId, ["place"] = place, ["power"] = power,
+                ["area"] = new JObject { ["center"] = new JArray(center), ["size"] = new JArray(size), ["yaw"] = angles[1] },
+                ["furnace"] = furnace, ["pylon"] = pylon, ["pylonRange"] = new JArray(pylonRange),
+                ["bandwidth"] = new JObject { ["max"] = max, ["travelPoleMax"] = travelPoleMax, ["battleMax"] = battleMax },
+                ["relayBandwidth"] = relayBandwidth, ["normalMode"] = normalMode, ["normalGroup"] = normalGroup,
             };
+            if (quests.ContainsKey(MiningPlacementQuest) || quests.ContainsKey(MiningGuideQuest) ||
+                (mission["mainPathQuests"] as JArray)?.Values<string>().Contains(MiningPlacementQuest, StringComparer.Ordinal) == true)
+            {
+                var rig = Building("miner_1", "item_port_miner_1", 8, "WaterCollector", "tech_tundra_1_miner_1", false, 1, "item_crystal_shell");
+                placement["mining"] = RefiningMining(tableDir, jsonDir, mission, quests, areas?[sceneId.ToString(CultureInfo.InvariantCulture)], rig);
+            }
+            return new JObject { ["placement"] = placement };
 
             JToken Table(string name) => Read(Path.Combine(tableDir, name + ".json"));
 
@@ -116,15 +120,16 @@ namespace AnimeStudio.CLI
                 return new JObject { ["questId"] = id, ["conditionId"] = conditionId };
             }
 
-            JObject Building(string id, string kit, int type, string nodeType, string techId)
+            JObject Building(string id, string kit, int type, string nodeType, string techId,
+                bool needsPower = true, int limitType = 0, string craftIngredient = "item_originium_ore")
             {
                 var row = buildings[id];
                 if ((string?)row?["id"] != id || (int?)row["type"] != type ||
                     (string?)nodeTypes[type.ToString(CultureInfo.InvariantCulture)] != nodeType ||
-                    (bool?)row["needPower"] != true || (int?)row["limitType"] != 0 ||
+                    (bool?)row["needPower"] != needsPower || (int?)row["limitType"] != limitType ||
                     row["placeLevels"] is not JArray { Count: 0 } ||
                     row["placeDomains"] is not JArray domains || !domains.Values<string>().Contains("domain_1") ||
-                    (long?)row["powerConsume"] is not long powerCost || (id == pylonId ? powerCost != 0 : powerCost <= 0) ||
+                    (long?)row["powerConsume"] is not long powerCost || (id == pylonId || !needsPower ? powerCost != 0 : powerCost <= 0) ||
                     (int?)row["bandwidth"] is not int bandwidth || bandwidth <= 0)
                     throw new InvalidDataException($"Refining Unit placement changed the supported building type or constraints for {id}.");
                 var footprint = row["range"];
@@ -136,7 +141,7 @@ namespace AnimeStudio.CLI
                 var craft = crafts[id];
                 Require((string?)craft?["id"] == id && (bool?)craft["defaultUnlock"] == true && (int?)craft["usableLevel"] == 1 &&
                     craft["ingredients"] is JArray { Count: 1 } ingredients &&
-                    (string?)ingredients[0]["id"] == "item_originium_ore" && (int?)ingredients[0]["count"] == 5 &&
+                    (string?)ingredients[0]["id"] == craftIngredient && (int?)ingredients[0]["count"] == 5 &&
                     craft["outcomes"] is JArray { Count: 1 } outcomes &&
                     (string?)outcomes[0]["id"] == kit && (int?)outcomes[0]["count"] == 1, $"{id} default starter craft");
                 var tech = techNodes[techId];

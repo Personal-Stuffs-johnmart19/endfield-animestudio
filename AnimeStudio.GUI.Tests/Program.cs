@@ -439,8 +439,10 @@ internal static class Program
                 !refiningConfig.Contains("\"returnRoute\"", StringComparison.Ordinal),
                 "the server assets window exports empty Refining Unit bindings for a fixture without the Valley mission");
             var writtenPlacement = Path.Combine(server, "assets", "configs", "RefiningPlacement.json");
-            Expect(File.Exists(writtenPlacement) && File.ReadAllText(writtenPlacement).Contains("\"placement\": null", StringComparison.Ordinal),
-                "the server assets window exports the Refining Unit placement recipe to the selected folder");
+            var placementConfig = File.Exists(writtenPlacement) ? File.ReadAllText(writtenPlacement) : "";
+            Expect(placementConfig.Contains("\"placement\": null", StringComparison.Ordinal) &&
+                !placementConfig.Contains("\"mining\"", StringComparison.Ordinal),
+                "the server assets window exports empty Refining Unit bindings for a fixture without the Valley mission");
             var writtenProduction = Path.Combine(server, "assets", "configs", "RefiningProduction.json");
             Expect(File.Exists(writtenProduction) && File.ReadAllText(writtenProduction).Contains("\"production\": null", StringComparison.Ordinal),
                 "the server assets window exports the Refining Unit production recipe to the selected folder");

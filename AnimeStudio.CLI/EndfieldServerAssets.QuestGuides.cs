@@ -24,6 +24,7 @@ namespace AnimeStudio.CLI
             AddRoute(routes, missions, guideAssets, "e1m2", "e1m2_q#24", ValleyMapGuide);
             AddRoute(routes, missions, guideAssets, "e1m3", "e1m3_q#8", RefiningGuide);
             AddRoute(routes, missions, guideAssets, "e1m3", "e1m3_q#73", CharacterLevelGuide);
+            AddRoute(routes, missions, guideAssets, "e1m3", MiningGuideQuest, MiningGuide);
             return new JObject { ["routes"] = routes };
         }
 
@@ -31,7 +32,7 @@ namespace AnimeStudio.CLI
             string groupId)
         {
             var needsMobile = groupId is TeamGuide or ValleyMapGuide or CharacterLevelGuide;
-            var keyedGuide = groupId is TeamGuide or ValleyMapGuide or RefiningGuide;
+            var keyedGuide = groupId is TeamGuide or ValleyMapGuide or RefiningGuide or MiningGuide;
             var keyCount = groupId == RefiningGuide ? 3 : keyedGuide ? 1 : 0;
             var missionFile = Path.Combine(missions, missionId + ".json");
             if (!File.Exists(missionFile))
@@ -40,7 +41,7 @@ namespace AnimeStudio.CLI
             var mission = Data(missionFile);
             var quest = mission["questDic"]?[questId];
             var mainPath = mission["mainPathQuests"] as JArray;
-            if (groupId == CharacterLevelGuide && quest == null && mainPath?.Values<string>().Contains(questId) != true)
+            if ((groupId is CharacterLevelGuide or MiningGuide) && quest == null && mainPath?.Values<string>().Contains(questId) != true)
                 return;
             var predecessors = quest?["prevQuestIdList"] as JArray;
             if (quest?["objectiveList"] is not JArray { Count: 1 } objectives ||
@@ -68,6 +69,12 @@ namespace AnimeStudio.CLI
                 (bool?)condition["useCurrentScope"] != false || mainPath == null ||
                 mainPath.Zip(mainPath.Skip(1)).Count(pair => (string?)pair.First == "e1m3_q#58" && (string?)pair.Second == questId) != 1))
                 throw new InvalidDataException($"{groupId} must follow the trapped-crew visit in the Valley MAIN scene.");
+            if (groupId == MiningGuide && ((string?)predecessors[0] != MiningPlacementQuest || levelId != "map01_lv001" ||
+                (int?)mission["scope"] != 0 || (bool?)quest["overrideLevelId"] != false || conditionId != "f6864ef9" ||
+                (int?)condition["scopeMask"] != 1 || (bool?)condition["useGraphScope"] != true ||
+                (bool?)condition["useCurrentScope"] != false || mainPath == null ||
+                mainPath.Zip(mainPath.Skip(1)).Count(pair => (string?)pair.First == MiningPlacementQuest && (string?)pair.Second == questId) != 1))
+                throw new InvalidDataException($"{groupId} must follow Mining Rig placement in the Valley MAIN scene.");
 
             if (!Directory.Exists(guideAssets))
                 throw new DirectoryNotFoundException($"QuestGuideRoutes needs the converted guide assets in {guideAssets}. Use --guide-assets to select that folder.");
@@ -135,6 +142,16 @@ namespace AnimeStudio.CLI
                         throw new InvalidDataException($"Guide asset {file} no longer follows the authored character-level panels and mission close rule.");
                     closeMissionId = missionId;
                 }
+                else if (groupId == MiningGuide)
+                {
+                    var close = references?.SingleOrDefault(row => (long?)row["rid"] == closeRid);
+                    if (!MainGuideRule(rule, "OnUIPanelOpen", "Beyond.Gameplay.Conditions") || (string?)Constant(rule, "_panelId") != "FacMiner" ||
+                        !MainGuideRule(close, "CheckMissionState", "Beyond.Gameplay") || (string?)Constant(close, "_missionId") != missionId ||
+                        (int?)Constant(close, "_comparer") != 0 || (int?)Constant(close, "_targetMissionState") != 3 ||
+                        (int?)group["clientEndActionId"] != -1 || !HasMiningGuidePath(asset, name, steps, startId))
+                        throw new InvalidDataException($"Guide asset {file} no longer follows the authored mining cache collection and mission close rule.");
+                    closeMissionId = missionId;
+                }
                 else if (closeRid != -2 || (string?)start?["waitPanelOpenName"] != "EquipTech" ||
                          !RuleIs(rule, "OnUIPanelOpen", "Beyond.Gameplay.Conditions") ||
                          (int?)rule?["data"]?["_panelId"]?["paramSource"] != 0 ||
@@ -144,7 +161,7 @@ namespace AnimeStudio.CLI
                 }
             }
             if (!variants.Contains(groupId) || !variants.Contains(groupId + "_ct") ||
-                (needsMobile && !variants.Contains(groupId + "_mb")) || (groupId == RefiningGuide && variants.Count != 2))
+                (needsMobile && !variants.Contains(groupId + "_mb")) || ((groupId is RefiningGuide or MiningGuide) && variants.Count != 2))
                 throw new InvalidDataException($"The configured device variants of {groupId} are needed in {guideAssets}.");
 
             var route = new JObject
@@ -159,7 +176,7 @@ namespace AnimeStudio.CLI
                 {
                     TeamGuide => new JArray(5),
                     ValleyMapGuide => new JArray(0, 2),
-                    RefiningGuide or CharacterLevelGuide => new JArray(),
+                    RefiningGuide or CharacterLevelGuide or MiningGuide => new JArray(),
                     _ => new JArray(67, 253),
                 },
                 ["keyStep"] = keyedGuide,
@@ -168,6 +185,35 @@ namespace AnimeStudio.CLI
             if (closeMissionId != null)
                 route["closeMissionId"] = closeMissionId;
             routes.Add(groupId, route);
+        }
+
+        internal static bool HasMiningGuidePath(JToken asset, string name, JArray steps, int? start)
+        {
+            var origin = asset["$animestudio"];
+            var pathId = name == MiningGuide ? 7425206478326157550L : -2567444904837006748L;
+            if (start != 5 || (long?)origin?["pathId"] != pathId || (string?)origin["name"] != name ||
+                (int?)origin["classId"] != 114 || (bool?)origin["managedReferencesRegistryFullyDecoded"] != true ||
+                asset["branchInfos"]?["_keyData"] is not JArray { Count: 0 } || asset["branchInfos"]?["_valueData"] is not JArray { Count: 0 } ||
+                asset["stepInfos"]?["_keyData"] is not JArray keys || !keys.Values<int>().SequenceEqual(new[] { 5, 6, 7, 8 }) || steps.Count != 4)
+                return false;
+
+            string[] paths = ["FacMinerPanel/Right/Content", "FacMinerPanel/Right/Content/OutCacheRepository",
+                "FacMinerPanel/Right/BottomNodes/FunctionBtn/GainBtn"];
+            for (var index = 0; index < paths.Length; index++)
+            {
+                var step = steps[index];
+                if (!Step(step, index + 5, index + 6, 1, index == 2 ? 1 : 0) ||
+                    step["uiHighlightInfos"] is not JArray { Count: 1 } highlights || (string?)highlights[0]["path"] != paths[index])
+                    return false;
+            }
+            return (string?)steps[0]["waitPanelOpenName"] == "FacMiner" && Step(steps[3], 8, -1, 2, 0) &&
+                steps[3]["mediaInfos"] is JArray { Count: 1 } media && (int?)media[0]["type"] == 1 &&
+                (string?)media[0]["videoPath"] == "sketch_guide_video_open_miner_1";
+
+            static bool Step(JToken row, int id, int next, int type, int key) => (int?)row["id"] == id &&
+                (int?)row["nextStepId"] == next && (int?)row["type"] == type && (int?)row["isKeyStep"] == key &&
+                (long?)row["startCondition"]?["rid"] == -2 && (long?)row["finishCondition"]?["rid"] == -2 &&
+                (int?)row["startActionId"] == -1 && (int?)row["endActionId"] == -1;
         }
 
         private static bool RuleIs(JToken? rule, string name, string nameSpace) =>

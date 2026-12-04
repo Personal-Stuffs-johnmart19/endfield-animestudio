@@ -30,8 +30,10 @@ internal static class EndfieldServerAssetsTests
             TestValleyBppcCrew(root);
             TestValleyBppcAmbushActors();
             TestRefiningPlacement(root);
+            TestValleyMining(root);
             TestRefiningProduction(root);
             TestRefiningGuide(root);
+            TestMiningGuide();
             Write(Path.Combine(server, "assets", "tables", "FixtureTable.json"), "[]");
             Write(Path.Combine(server, "assets", "configs", "HandMade.json"), "{\"keep\":true}");
             // The server's code declares StageTable (a root struct with one field it lacks) and FixtureConst (a config).
@@ -577,6 +579,21 @@ internal static class EndfieldServerAssetsTests
         var afterRoute = EndfieldServerAssets.QuestArrivals(json)["routes"]!["e1m3_q#18"]!;
         Expect((string?)afterRoute["conditionId"] == "5c93a906" && (float?)afterRoute["bounds"]!["sphere"] == 8,
             "the post-dialogue objective reuses the authored sphere with its own condition");
+        var afterMining = returnQuest.DeepClone();
+        afterMining["questId"] = "e1m3_q#56";
+        afterMining["prevQuestIdList"]![0] = "e1m3_q#20";
+        afterMining["objectiveList"]![0]!["condition"]!["uniqueId"] = "2c18b8ee";
+        afterMining["objectiveList"]![0]!["condition"]!["_areaId"]!["constValue"] = "e1m3_020";
+        mission["questDic"]!["e1m3_q#56"] = afterMining;
+        var miningArrivalArea = bounds["m_areas"]!["21"]!["e1m3_001"]!.DeepClone();
+        miningArrivalArea["missionAreaId"] = "e1m3_020";
+        miningArrivalArea["shape"]!["position"]!["x"] = -378.5f;
+        bounds["m_areas"]!["21"]!["e1m3_020"] = miningArrivalArea;
+        Write(Path.Combine(json, "MissionRuntimeAsset", "e1m3.json"), mission.ToString());
+        Write(table, bounds.ToString());
+        var miningArrival = EndfieldServerAssets.QuestArrivals(json)["routes"]!["e1m3_q#56"]!;
+        Expect((string?)miningArrival["conditionId"] == "2c18b8ee" && (float?)miningArrival["center"]![0] == -378.5f,
+            "the post-collection objective uses its own arrival area");
         var returnRoute = EndfieldServerAssets.QuestArrivals(json)["routes"]!["e1m3_q#54"]!;
         Expect((string?)returnRoute["conditionId"] == "019c6b51" && (int?)returnRoute["sceneId"] == 21 &&
             JToken.DeepEquals(returnRoute["bounds"], routes["e1m3_q#51"]!["bounds"]),
@@ -1695,6 +1712,7 @@ internal static class EndfieldServerAssetsTests
             {"modeName":"liquid","groupName":"group_furnance_liquid","isEnvMode":false}],"modeUnlockDefaultMap":{"normal":true,"liquid":false}}}
             """));
         var placement = EndfieldServerAssets.RefiningPlacement(tables, json)["placement"]!;
+        Expect(placement["mining"] == null, "partial Refining Unit corpora can omit mining");
         Expect((string?)placement["place"]?["conditionId"] == "test-place" && (string?)placement["power"]?["conditionId"] == "test-power" &&
             (float?)placement["area"]?["yaw"] == 359.4956f &&
             placement["furnace"]!["inputPorts"]!.Values<int>().SequenceEqual(new[] { 0, 1 }) &&
@@ -1784,6 +1802,73 @@ internal static class EndfieldServerAssetsTests
         };
         static JArray Item(string id, int count) =>
             new(new JObject { ["group"] = new JArray(new JObject { ["id"] = id, ["count"] = count }) });
+    }
+
+    private static void TestValleyMining(string root)
+    {
+        var tables = Path.Combine(root, "mining-tables");
+        var json = Path.Combine(root, "mining-level");
+        var mission = JObject.Parse("""
+            {"missionId":"e1m3","levelId":"map01_lv001","scope":0,
+             "mainPathQuests":["e1m3_q#18","e1m3_q#19","e1m3_q#20","e1m3_q#56","e1m3_q#21"]}
+            """);
+        var quests = new System.Collections.Generic.Dictionary<string, JToken>();
+        AddQuest(18, 17, "5c93a906", "ReachDestination", """{"_areaId":"e1m3_007","_mapId":"map01_lv001"}""");
+        AddQuest(19, 18, "b5507dab", "CheckBuildingStateInArea", """
+            {"_facBuildingId":"miner_1","_facStateType":10,"_targetCount":1,"_targetAreaId":"e1m3_007","_targetMapId":"map01_lv001"}
+            """);
+        AddQuest(20, 19, "f6864ef9", "CheckGuideGroupComplete", """{"_guideGroupId":"guide_group_open_miner","_completeType":0}""");
+        AddQuest(56, 20, "2c18b8ee", "ReachDestination", """{"_areaId":"e1m3_020","_mapId":"map01_lv001"}""");
+        AddQuest(21, 56, "b35942f3", "PlayerHasItemInItemBag", """{"_itemId":"item_crystal_shell","_compareOperator":3,"_targetItemCount":30}""");
+        Write(Path.Combine(tables, "FactoryMinerTable.json"), """
+            {"miner_1":{"id":"miner_1","hasDroneMode":false,"minePosition":{"x":1,"y":0,"z":1},"msPerRound":3000,"msTransferCD":0,
+             "mineable":[{"miningItemId":"item_originium_ore","produceRate":1,"consumeItem":{"id":"","count":0}}]}}
+            """);
+        Write(Path.Combine(tables, "FactoryItemTable.json"), """{"item_originium_ore":{"id":"item_originium_ore","buildingBufferStackLimit":50}}""");
+        var layer = Path.Combine(json, "LevelData", "map01_lv001", "map01_lv001_lv_data_sub_factory.json");
+        Write(layer, """
+            {"sceneId":"map01_lv001","levelIdNum":21,"factoryMines":[
+             {"logicMineDataId":2100030890,"itemId":"item_originium_ore","protoId":"originium_mine_01","trans":{"voxelPosition":{"x":-357,"y":122,"z":-223}}},
+             {"logicMineDataId":2100030883,"itemId":"item_originium_ore","protoId":"originium_mine_01","trans":{"voxelPosition":{"x":-370,"y":121,"z":-223}}},
+             {"logicMineDataId":2100030900,"itemId":"item_originium_ore","protoId":"originium_mine_01","trans":{"voxelPosition":{"x":-410,"y":122,"z":-223}}}]}
+            """);
+        var registry = Path.Combine(json, "GameplayConfig", "WorldEntityRegistry.json");
+        Write(registry, """
+            {"worldEntityBriefInfos":{
+              "2100030883":{"entityType":32,"detailId":"int_doodad_core_mine_originium","position":{"x":-369.5,"y":121,"z":-222.5}},
+              "2100030890":{"entityType":32,"detailId":"int_doodad_core_mine_originium","position":{"x":-356.5,"y":122,"z":-222.5}}}}
+            """);
+        var areas = JObject.Parse("""
+            {"e1m3_007":{"missionAreaId":"e1m3_007","activeOnTravelLine":false,"subDataParentId":2100130000,
+             "shape":{"type":2,"position":{"x":-364.72,"y":119.82,"z":-221.53},"radius":15}}}
+            """);
+        var rig = JObject.Parse("""{"templateId":"miner_1","size":[3,3,3],"bandwidth":2,"inputPorts":[],"outputPorts":[0,1,2]}""");
+        var mining = EndfieldServerAssets.RefiningMining(tables, json, mission, quests, areas, rig);
+        Expect(mining["mineNodes"] is JArray { Count: 2 } nodes && (ulong?)nodes[0]!["id"] == 2100030883 &&
+            nodes[1]!["cell"]!.Values<int>().SequenceEqual(new[] { -357, 122, -223 }) &&
+            (int?)mining["backpackGoal"]?["count"] == 30 && (int?)mining["cycleMs"] == 3000 && (int?)mining["capacity"] == 50,
+            "the mining export preserves the authored mine cells, output period, capacity, and follow-up backpack count");
+        var shifted = JObject.Parse(File.ReadAllText(registry));
+        shifted["worldEntityBriefInfos"]!["2100030883"]!["position"]!["x"] = -360;
+        Write(registry, shifted.ToString());
+        Expect(Throws(() => EndfieldServerAssets.RefiningMining(tables, json, mission, quests, areas, rig)),
+            "the mining export rejects a mismatch between rendered mine position and factory voxel");
+
+        void AddQuest(int number, int predecessor, string id, string type, string input)
+        {
+            var questId = $"e1m3_q#{number}";
+            var condition = JObject.Parse("""{"scopeMask":1,"useGraphScope":true,"useCurrentScope":false}""");
+            condition["uniqueId"] = id;
+            condition["$type"] = $"Beyond.Gameplay.{type}, Gameplay.Beyond";
+            foreach (var field in JObject.Parse(input).Properties())
+                condition[field.Name] = new JObject { ["constValue"] = field.Value.DeepClone() };
+            quests[questId] = new JObject
+            {
+                ["questId"] = questId, ["prevQuestIdList"] = new JArray($"e1m3_q#{predecessor}"),
+                ["overrideLevelId"] = false, ["rewardId"] = "", ["objectiveConditionNum"] = 1,
+                ["objectiveList"] = new JArray(new JObject { ["condition"] = condition }),
+            };
+        }
     }
 
     private static void TestRefiningGuide(string root)
@@ -1876,6 +1961,35 @@ internal static class EndfieldServerAssetsTests
             data["scopeMask"] = 1;
             data["useGraphScope"] = 1;
             return new JObject { ["rid"] = id, ["type"] = new JObject { ["class"] = type, ["ns"] = ns, ["asm"] = "Gameplay.Beyond" }, ["data"] = data };
+        }
+    }
+
+    private static void TestMiningGuide()
+    {
+        const string name = "guide_group_open_miner_ct";
+        var asset = JObject.Parse("""
+            {"$animestudio":{"pathId":-2567444904837006748,"name":"guide_group_open_miner_ct","classId":114,"managedReferencesRegistryFullyDecoded":true},
+             "branchInfos":{"_keyData":[],"_valueData":[]},"stepInfos":{"_keyData":[5,6,7,8]}}
+            """);
+        var steps = new JArray(Step(5, 6, "FacMinerPanel/Right/Content"), Step(6, 7, "FacMinerPanel/Right/Content/OutCacheRepository"),
+            Step(7, 8, "FacMinerPanel/Right/BottomNodes/FunctionBtn/GainBtn"), Step(8, -1, null));
+        Expect(EndfieldServerAssets.HasMiningGuidePath(asset, name, steps, 5), "the Mining Rig guide passes through the output cache, Gain key, and tutorial video");
+        steps[1]!["nextStepId"] = 8;
+        Expect(!EndfieldServerAssets.HasMiningGuidePath(asset, name, steps, 5), "the mining guide cannot bypass the authored Gain button");
+
+        static JObject Step(int id, int next, string? path)
+        {
+            var step = new JObject
+            {
+                ["id"] = id, ["nextStepId"] = next, ["type"] = id == 8 ? 2 : 1, ["isKeyStep"] = id == 7 ? 1 : 0,
+                ["startCondition"] = new JObject { ["rid"] = -2 }, ["finishCondition"] = new JObject { ["rid"] = -2 },
+                ["startActionId"] = -1, ["endActionId"] = -1, ["waitPanelOpenName"] = id == 5 ? "FacMiner" : "",
+            };
+            if (path != null)
+                step["uiHighlightInfos"] = new JArray(new JObject { ["path"] = path });
+            else
+                step["mediaInfos"] = new JArray(new JObject { ["type"] = 1, ["videoPath"] = "sketch_guide_video_open_miner_1" });
+            return step;
         }
     }
 
