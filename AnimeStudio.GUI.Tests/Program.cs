@@ -421,7 +421,7 @@ internal static class Program
                 "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, " +
                 "EquipmentTurnInRoutes, QuestGuideRoutes, QuestArrivals, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, " +
                 "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew, ValleyMaymay, ValleySemyon, " +
-                "ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair";
+                "ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale";
             var guideAssets = Path.Combine(_shots, "converted guide assets");
             Directory.CreateDirectory(guideAssets);
             var guideField = Field<TextBox>(serverAssets, "_guideAssets");
@@ -484,6 +484,9 @@ internal static class Program
             var repairPath = Path.Combine(server, "assets", "configs", "ValleyCommRepair.json");
             Expect(File.Exists(repairPath) && JObject.Parse(File.ReadAllText(repairPath))["route"]?.Type == JTokenType.Null,
                 "the server assets window writes an empty repair route for a fixture without the Valley mission");
+            var finalePath = Path.Combine(server, "assets", "configs", "ValleyCommFinale.json");
+            Expect(File.Exists(finalePath) && JObject.Parse(File.ReadAllText(finalePath))["route"]?.Type == JTokenType.Null,
+                "the server assets window writes an empty finale route for a fixture without the Valley mission");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");
@@ -517,7 +520,7 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "";
                 Field<TextBox>(serverAssets, "_configs").Text =
-                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair";
+                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
@@ -577,6 +580,19 @@ internal static class Program
                     (long?)repair["terminalActorId"] == 2100130029L && (string?)repair["fixedConditionId"] == "a38a8398" &&
                     (string?)repair["cutsceneId"] == "cutscene_e1m3_2" && (string?)repair["finishEvent"] == "#04f62301",
                     "the mounted server-assets GUI writes the repair boards, fixed terminal and separate cutscene");
+                var finale = ReadConfig("ValleyCommFinale")["route"];
+                Expect((string?)finale?["conditionId"] == "cc968178" && (float?)finale["activationRadius"] == 125f &&
+                    (int?)finale["debrief"]?["dialogue"]?["dialogId"] == 130 &&
+                    (string?)finale["debrief"]?["validationId"] == "TpForLs_2100130002_c7b02631" &&
+                    (int?)finale["farewell"]?["dialogue"]?["dialogId"] == 894 &&
+                    finale["farewell"]?["dialogue"]?["options"]?.Values<int>().SequenceEqual(new[] { 1151, 1152 }) == true,
+                    "the mounted server-assets GUI writes the separate debrief travel and farewell dialogue bindings");
+                Expect((bool?)finale?["productionGuide"]?["keyStep"] == false &&
+                    (string?)finale["productionGuide"]?["armorItemId"] == "item_equip_t0_parts_tundra01_body_01" &&
+                    (bool?)finale["equipmentGuide"]?["keyStep"] == true &&
+                    (string?)finale["equipmentGuide"]?["prerequisiteGuideId"] == "guide_group_produce_equip_2" &&
+                    (string?)finale["equipmentGuide"]?["closeMissionId"] == "e1m4",
+                    "the mounted server-assets GUI preserves the separate production and keyed equipment guide routes");
 
                 JObject ReadConfig(string name)
                 {

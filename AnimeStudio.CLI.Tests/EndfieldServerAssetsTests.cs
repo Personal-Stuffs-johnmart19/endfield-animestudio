@@ -24,6 +24,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyAndreHandoff(root);
             TestValleyQinHandoff(root);
             TestValleyCommRepair(root);
+            TestValleyCommFinale(root);
             TestRefiningDialogue(root);
             TestRefiningReturn(root);
             TestOrigocrustTurnIn();
@@ -984,6 +985,51 @@ internal static class EndfieldServerAssetsTests
             ["$type"] = "Beyond_Gameplay_Actions_" + type, ["_ID"] = id, ["_nextID"] = next,
             ["scopeMask"] = 1, ["useCurrentScope"] = current, ["useGraphScope"] = true,
         };
+    }
+
+    private static void TestValleyCommFinale(string root)
+    {
+        var json = Path.Combine(root, "comm-finale-json");
+        var guides = Path.Combine(root, "comm-finale-guides");
+        var mission = Path.Combine(json, "MissionRuntimeAsset", "e1m3.json");
+        Write(mission, """{"questDic":{"e1m3_q#45":{}},"mainPathQuests":["e1m3_q#45"]}""");
+        Expect(EndfieldServerAssets.ValleyCommFinale(json, root, guides)["route"]?.Type == JTokenType.Null,
+            "a selected source containing only the communications repair has no finale binding");
+        Write(mission, """{"questDic":{"e1m3_q#46":{}},"mainPathQuests":["e1m3_q#46"]}""");
+        Expect(Throws(() => EndfieldServerAssets.ValleyCommFinale(json, root, guides)), "a partial finale diagnoses its missing repair predecessor");
+        Expect(EndfieldServerAssets.CommFinaleGuides(guides) == (null, null), "an absent guide corpus contributes no finale guide metadata");
+        Write(mission, """
+            {"missionId":"e1m3","levelId":"map01_lv001","scope":0,"mainPathQuests":["e1m3_q#45","e1m3_q#46"],
+             "questDic":{"e1m3_q#45":{},"e1m3_q#46":{"questId":"e1m3_q#46","overrideLevelId":false,"rewardId":"",
+              "objectiveConditionNum":1,"prevQuestIdList":["e1m3_q#45"],"objectiveList":[{"condition":{
+               "$type":"Beyond.Gameplay.CheckTalkOptionFinish, Gameplay.Beyond","uniqueId":"cc968178","scopeMask":1,
+               "useCurrentScope":false,"useGraphScope":true,"_dialogId":{"constValue":"dlg_e1m3_16"},"_finishId":{"constValue":-1}
+             }}]}}}
+            """);
+        string? omission = null;
+        Expect(EndfieldServerAssets.ValleyCommFinale(json, root, guides, message => omission = message)["route"]?.Type == JTokenType.Null &&
+            omission?.Contains("q46 route omitted", StringComparison.Ordinal) == true,
+            "a selected source with no converted guide corpus does not enable q46 and reports the omitted coverage");
+
+        const string a = "option_dlg_e1m3_15_1_001";
+        const string b = "option_dlg_e1m3_15_1_002";
+        string[] types = ["TreeTrunkNode", "TreeTrunkNode", "TreeTrunkNode", "TreeTrunkNode", "TreeTrunkNode", "TreeExActorNode",
+            "TransitionNode", "TreeOptionNode", "TransitionNode", "TreeTrunkNode", "TreeTrunkNode", "TreeTrunkNode", "TreeTrunkNode",
+            "TreeTrunkNode", "TreeFinishNode"];
+        var nodes = new JArray(types.Select((type, index) => new JObject { ["$id"] = index.ToString(), ["$type"] = "Beyond.Gameplay.Dialog" + type }));
+        nodes[7]["_normalOptions"] = new JArray(new JObject { ["_optionId"] = a, ["logicId"] = 44 },
+            new JObject { ["_optionId"] = b, ["logicId"] = 969, ["index"] = 1 });
+        (int From, int To)[] path = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (4, 6), (6, 7), (7, 8), (7, 8),
+            (8, 9), (9, 10), (10, 11), (11, 12), (12, 13), (13, 14)];
+        var links = new JArray(path.Select(edge => new JObject { ["_sourceNode"] = new JObject { ["$ref"] = edge.From.ToString() },
+            ["_targetNode"] = new JObject { ["$ref"] = edge.To.ToString() } }));
+        var graph = new JObject { ["nodes"] = nodes, ["connections"] = links, ["derivedData"] = new JObject { ["_dialogType"] = 2 } };
+        var numbers = new JObject { [a] = 161, [b] = 70 };
+        Expect(EndfieldServerAssets.CommFinaleOptions(graph, numbers, farewell: false).SequenceEqual(new[] { 161, 70 }),
+            "the debrief retains two choices sharing one finish while auxiliary actor nodes remain visual");
+        links.RemoveAt(8);
+        Expect(Throws(() => EndfieldServerAssets.CommFinaleOptions(graph, numbers, farewell: false)),
+            "the debrief does not export a choice after its authored edge is lost");
     }
 
     private static void TestRefiningDialogue(string root)

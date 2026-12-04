@@ -56,6 +56,7 @@ namespace AnimeStudio.CLI
             ["ValleyAndreHandoff.json"] = "Valley quest, leader trigger, paired story dialogues and basement remote communication",
             ["ValleyQinHandoff.json"] = "Valley comm station quest, leader trigger, Qin dialogue and validated landing",
             ["ValleyCommRepair.json"] = "Valley comm station lock boards, repair cutscene and terminal state properties",
+            ["ValleyCommFinale.json"] = "Valley communications debrief, farewell and authored equipment guides",
             ["ValleyBppcGate.json"] = "Valley mission, interactive placements and templates, world registry and item turn-in tables: BPPC gate",
             ["ValleyBppcArrival.json"] = "Valley mission, leader trigger, rooted dialogue and level script travel: BPPC arrival",
             ["ValleyBppcInvestigation.json"] = "Valley mission and level scripts: BPPC movement checkpoints and separate Landbreaker objective",
@@ -92,6 +93,7 @@ namespace AnimeStudio.CLI
                                             ValleyAndreHandoff (Andre's basement trigger and paired dialogue finishes),
                                             ValleyQinHandoff (comm station trigger, Qin dialogue and validated travel),
                                             ValleyCommRepair (comm station repair boards and cutscene),
+                                            ValleyCommFinale (communications debrief, farewell and equipment guides),
                                             ValleyBppcGate (repair and switch actors, quest objectives and item turn-in),
                                             ValleyBppcArrival (leader trigger, dialogue choices and travel callbacks),
                                             ValleyBppcInvestigation (movement checkpoint callbacks and Landbreaker objective),
@@ -112,7 +114,7 @@ namespace AnimeStudio.CLI
               -o, --output <SERVER_REPOSITORY>   Server repository root (required).
                   --table <NAME>                 Also write this table (repeatable), for example CharGrowthTable.
                   --config <NAME>                Also write this config (repeatable), for example LevelConfigTable.
-                  --guide-assets <FOLDER>        Converted guide MonoBehaviour JSON for QuestGuideRoutes and ValleyRelayTutorial.
+                  --guide-assets <FOLDER>        Converted guide JSON for QuestGuideRoutes, ValleyRelayTutorial and ValleyCommFinale.
                                                  Defaults to the guides directory in the platform folder.
                   --no-declared                  Don't add the tables and configs the server's code declares.
                   --check                        After writing, check every field a declared struct requires (a
@@ -227,6 +229,7 @@ namespace AnimeStudio.CLI
                 {
                     "QuestGuideRoutes" => QuestGuideRoutes(Path.Combine(jsonDir, "MissionRuntimeAsset"), guideFolder),
                     "ValleyRelayTutorial" => ValleyRelayTutorial(jsonDir, tableDir, guideFolder),
+                    "ValleyCommFinale" => ValleyCommFinale(jsonDir, Path.Combine(platform, "story"), guideFolder, Console.WriteLine),
                     _ => Config(tableDir, schemaDir, jsonDir, Path.Combine(platform, "story"), name, text),
                 };
                 outputs.Add((Path.Combine(configsOut, name + ".json"), value, 2));
