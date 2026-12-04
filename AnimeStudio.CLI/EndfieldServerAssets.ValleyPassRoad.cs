@@ -75,6 +75,7 @@ namespace AnimeStudio.CLI
                 route["shelter"] = ValleyPassShelter(tableDir, jsonDir, storyDir, quests, shelter);
             }
             if (ValleyCampOutpost(jsonDir, storyDir) is { } outpost) route["outpost"] = outpost;
+            if (ExportSubPacTutorial(jsonDir, storyDir) is { } tutorial) route["subPacTutorial"] = tutorial;
             result["route"] = route;
             return result;
 

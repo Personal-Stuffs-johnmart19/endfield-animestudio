@@ -1438,7 +1438,7 @@ internal static class EndfieldServerAssetsTests
     private static void TestValleySubPacPrerequisite(string root)
     {
         var json = Path.Combine(root, "valley-subpac");
-        Expect(EndfieldServerAssets.ValleySubPac(json, root)["route"]?.Type == JTokenType.Null,
+        Expect(EndfieldServerAssets.ValleySubPac(root, json, root)["route"]?.Type == JTokenType.Null,
             "a version without the Valley Camp mission exports no Sub-PAC route");
         var dir = Path.Combine(json, "MissionRuntimeAsset");
         Directory.CreateDirectory(dir);
@@ -1454,7 +1454,7 @@ internal static class EndfieldServerAssetsTests
              }}
             """);
         File.WriteAllText(Path.Combine(dir, "e1m6.json"), mission.ToString());
-        Expect(Throws(() => EndfieldServerAssets.ValleySubPac(json, root)), "the Valley Sub-PAC cinematic cannot bypass its beacon quest");
+        Expect(Throws(() => EndfieldServerAssets.ValleySubPac(root, json, root)), "the Valley Sub-PAC cinematic cannot bypass its beacon quest");
     }
 
     private static void TestValleyBridgePower(string root)

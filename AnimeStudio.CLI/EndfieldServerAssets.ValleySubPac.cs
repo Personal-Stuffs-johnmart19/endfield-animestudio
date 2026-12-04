@@ -25,7 +25,7 @@ namespace AnimeStudio.CLI
         private const string SubPacCinematicCallback = "#d34b6bec";
         private const string SubPacCinematicDialogue = "dlg_e1m6_hub1";
 
-        internal static JObject ValleySubPac(string jsonDir, string storyDir)
+        internal static JObject ValleySubPac(string tableDir, string jsonDir, string storyDir)
         {
             var result = new JObject { ["route"] = JValue.CreateNull() };
             var missionDir = Path.Combine(jsonDir, "MissionRuntimeAsset");
@@ -48,12 +48,15 @@ namespace AnimeStudio.CLI
             var layer = ValleyPassLayer(jsonDir, ValleyPassDestination, ValleyPassDestinationScene, ValleyCampMission);
             var beaconTracking = SubPacTracking(quests[SubPacBeaconQuest], SubPacBeaconCondition);
             var cinematicTracking = SubPacTracking(quests[SubPacCinematicQuest], SubPacCinematicCondition);
-            result["route"] = new JObject
+            var route = new JObject
             {
                 ["missionId"] = ValleyCampMission, ["levelId"] = ValleyPassDestination, ["sceneId"] = ValleyPassDestinationScene,
                 ["beacon"] = ExportSubPacBeacon(jsonDir, layer, beaconTracking),
                 ["cinematic"] = ExportSubPacCinematic(jsonDir, storyDir, layer, cinematicTracking),
             };
+            if (quests.ContainsKey(SubPacDeploymentQuest) || main?.Contains(SubPacDeploymentQuest) == true)
+                route.Add("deployment", ExportSubPacDeployment(tableDir, jsonDir, quests));
+            result["route"] = route;
             return result;
         }
 

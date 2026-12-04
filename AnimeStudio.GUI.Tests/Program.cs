@@ -714,6 +714,24 @@ internal static class Program
                     outpostFlight["position"]?.Values<float>().SequenceEqual(new[] { -705f, 130.383f, 201f }) == true &&
                     outpostFlight["rotation"]?.Values<float>().SequenceEqual(new[] { 359.2032f, 257.5055f, 359.9281f }) == true,
                     "the mounted server-assets GUI keeps the outpost's quest gate, dialogue, and exact position and rotation");
+                var tutorialRoute = passRoad?["subPacTutorial"];
+                var tutorial = tutorialRoute?["approach"];
+                var tutorialPrelude = tutorial?["prelude"];
+                var tutorialTravel = tutorial?["teleport"];
+                Expect((string?)tutorialRoute?["missionId"] == "e1m6" && (string?)tutorial?["questId"] == "e1m6_q#3" &&
+                    (string?)tutorial["predecessor"] == "e1m6_q#2d5" && (string?)tutorial["conditionId"] == "512234b1" &&
+                    (ulong?)tutorial["scriptId"] == 200020011 && (int?)tutorial["volumeSlot"] == 80001 &&
+                    tutorial["bounds"]?["orientedBox"]?["half"]?.Values<float>().SequenceEqual(new[] { 12.5f, 5f, 12.5f }) == true &&
+                    (float?)tutorial["activationRadius"] == 125f && (string?)tutorial["callbackEvent"] == "#4dd905da" &&
+                    (int?)tutorialPrelude?["dialogId"] == 922 && (int?)tutorial["dialogId"] == 923 &&
+                    tutorialPrelude["dialogOptionPaths"]?[0]?.Values<int>().SequenceEqual(new[] { 1166 }) == true &&
+                    tutorial["dialogOptionPaths"]?[0]?.Values<int>().SequenceEqual(new[] { 1167 }) == true &&
+                    tutorialPrelude["dialogFinishIds"]?.Values<int>().SequenceEqual(new[] { 0 }) == true &&
+                    tutorial["dialogFinishIds"]?.Values<int>().SequenceEqual(new[] { 0 }) == true &&
+                    (string?)tutorialTravel?["validationId"] == "TpForLs_200020011_898d3b02" && (int?)tutorialTravel["reason"] == 1002 &&
+                    tutorialTravel["position"]?.Values<float>().SequenceEqual(new[] { -709.4377f, 130.38297f, 203.1446f }) == true &&
+                    tutorialTravel["rotation"]?.Values<float>().SequenceEqual(new[] { 0f, 270f, 0f }) == true,
+                    "the mounted server-assets GUI exports the ordered Sub-PAC tutorial dialogue, trigger and exact travel");
                 var subPac = ReadConfig("ValleySubPac")["route"];
                 var subPacBeacon = subPac?["beacon"];
                 var subPacCinematic = subPac?["cinematic"];
@@ -730,9 +748,33 @@ internal static class Program
                     subPacCinematic["volumeHalf"]?.Values<float>().SequenceEqual(new[] { 12.5f, 5f, 12.5f }) == true &&
                     (float?)subPacCinematic["volumeYaw"] == 0f && (float?)subPacCinematic["activationRadius"] == 125f &&
                     (int?)subPacCinematic["dialogId"] == 277 && subPacCinematic["dialogFinishIds"]?.Values<int>().SequenceEqual(new[] { 0 }) == true &&
-                    subPacCinematic["dialogOptionPaths"]?[0] is JArray { Count: 0 } && (string?)subPacCinematic["callbackEvent"] == "#d34b6bec" &&
-                    subPac?["placement"] == null,
-                    "the mounted server-assets GUI keeps the authored Sub-PAC cinematic without a placement transform");
+                    subPacCinematic["dialogOptionPaths"]?[0] is JArray { Count: 0 } && (string?)subPacCinematic["callbackEvent"] == "#d34b6bec",
+                    "the mounted server-assets GUI keeps the authored Sub-PAC cinematic");
+                var subPacDeployment = subPac?["deployment"];
+                var subPacPanel = subPacDeployment?["panel"];
+                var subPacObjective = subPacDeployment?["objective"];
+                var subPacHub = subPacDeployment?["hub"];
+                var subPacRefinery = subPacDeployment?["refinery"];
+                Expect((string?)subPacDeployment?["chapterId"] == "domain_1" && (int?)subPacDeployment["mapId"] == 2 &&
+                    (int?)subPacPanel?["index"] == 0 && (int?)subPacPanel["level"] == 1 &&
+                    subPacPanel["start"]?.Values<int>().SequenceEqual(new[] { -732, 104, 190 }) == true &&
+                    subPacPanel["size"]?.Values<int>().SequenceEqual(new[] { 27, 50, 24 }) == true &&
+                    (string?)subPacObjective?["questId"] == "e1m6_q#2d5" && (string?)subPacObjective["conditionId"] == "b063e0dd" &&
+                    subPacObjective["center"]?.Values<float>().SequenceEqual(new[] { -712.99f, 131.596954f, 202.37f }) == true &&
+                    subPacObjective["half"]?.Values<float>().SequenceEqual(new[] { 12.5f, 5f, 12.5f }) == true,
+                    "the mounted server-assets GUI keeps the exact Sub-PAC panel, region and deployment objective");
+                Expect((string?)subPacDeployment?["layoutPolicy"] == "localTutorial" &&
+                    subPacHub?["position"]?.Values<int>().SequenceEqual(new[] { -722, 131, 197 }) == true && (int?)subPacHub["face"] == 0 &&
+                    subPacRefinery?["position"]?.Values<int>().SequenceEqual(new[] { -712, 131, 210 }) == true && (int?)subPacRefinery["face"] == 2 &&
+                    (string?)subPacHub["instKey"] == "map01_lv002_sp_sub_hub_1_1" && (long?)subPacHub["powerCost"] == 0 &&
+                    (long?)subPacHub["powerGenerate"] == 0 && (long?)subPacHub["powerStorageCapacity"] == 100000 &&
+                    (bool?)subPacHub["initialHide"] == true && (bool?)subPacHub["initialDoNotPlace"] == true &&
+                    (string?)subPacRefinery["instKey"] == "map01_lv002_furnance_1_1" && (long?)subPacRefinery["powerCost"] == 5 &&
+                    (bool?)subPacRefinery["needPower"] == true && subPacHub["inputPorts"] is JArray { Count: 14 } &&
+                    subPacHub["outputPorts"] is JArray { Count: 6 } && subPacRefinery["inputPorts"] is JArray { Count: 4 } refineryInputs &&
+                    subPacRefinery["outputPorts"] is JArray { Count: 4 } refineryOutputs &&
+                    (bool?)refineryInputs[3]["isPipe"] == true && (bool?)refineryOutputs[3]["isPipe"] == true,
+                    "the mounted server-assets GUI labels the bounded local layout and retains the native facility data and ports");
                 Expect((int?)maymay?["dialogue"]?["dialogId"] == 90 && (int?)maymay["dialogue"]?["cancelFinishId"] == 2 &&
                     (int?)maymay["submission"]?["count"] == 10 && maymay["rockQuest"]?["rocks"] is JArray { Count: 2 } &&
                     (int?)maymay["bomb"]?["spawner"]?["slot"] == 40001 && (float?)maymay["bomb"]?["spawner"]?["carryRange"] == 30,
