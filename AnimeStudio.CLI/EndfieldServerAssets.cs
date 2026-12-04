@@ -54,6 +54,7 @@ namespace AnimeStudio.CLI
             ["ValleyBppcGate.json"] = "Valley mission, interactive placements and templates, world registry and item turn-in tables: BPPC gate",
             ["ValleyBppcArrival.json"] = "Valley mission, leader trigger, rooted dialogue and level script travel: BPPC arrival",
             ["ValleyBppcInvestigation.json"] = "Valley mission and level scripts: BPPC movement objectives and combat approach trigger",
+            ["ValleyBppcCombat.json"] = "Valley level script and spawner config: BPPC Landbreaker entry, wave and completion",
             ["NpcProxyDefinitions.json"] = "GameplayConfig/NpcProxy{,ExData}Table.json: proxy numbers, placements and ordered dialogue variants",
         };
 
@@ -83,6 +84,7 @@ namespace AnimeStudio.CLI
                                             ValleyBppcGate (repair and switch actors, quest objectives and item turn-in),
                                             ValleyBppcArrival (leader trigger, dialogue choices and travel callbacks),
                                             ValleyBppcInvestigation (movement checkpoint callbacks and combat approach),
+                                            ValleyBppcCombat (Landbreaker entry, authored wave and completion callback),
                                             NpcProxyDefinitions
                                             (proxy IDs, optional placements and dialogue variants), MissionGuideBindings
                                             (quest guide hooks and completion conditions), SnsDialogGraph (SNS
@@ -412,6 +414,8 @@ namespace AnimeStudio.CLI
                     return ValleyBppcArrival(jsonDir, storyDir);
                 case "ValleyBppcInvestigation":
                     return ValleyBppcInvestigation(jsonDir);
+                case "ValleyBppcCombat":
+                    return ValleyBppcCombat(jsonDir);
                 case "DialogIds":
                     return DialogIds(Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json"));
                 case "DialogContracts":

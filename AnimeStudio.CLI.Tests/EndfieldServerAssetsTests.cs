@@ -25,6 +25,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyBppcGate(root);
             TestValleyBppcArrival(root);
             TestValleyBppcInvestigation(root);
+            TestValleyBppcCombat(root);
             TestRefiningPlacement(root);
             TestRefiningProduction(root);
             TestRefiningGuide(root);
@@ -902,6 +903,46 @@ internal static class EndfieldServerAssetsTests
         actions[2]["_nextID"] = 4;
         script["triggerVolumes"]![0]![1]!["triggerCountLimit"] = 2;
         Expect(Throws(() => EndfieldServerAssets.BppcArrivalTrigger(script)), "a repeatable BPPC trigger fails the binding");
+    }
+
+    private static void TestValleyBppcCombat(string root)
+    {
+        Expect(EndfieldServerAssets.ValleyBppcCombat(Path.Combine(root, "no-bppc-combat"))["combat"]?.Type == JTokenType.Null,
+            "a platform without the Valley story exports an empty BPPC combat binding");
+        var config = JObject.Parse("""
+            {"settings":{"autoComplete":true,"enemyLevelUseLevelGrade":false,"forbidDrop":true,"noNavmeshMove":false},
+             "enemyLibrary":[{"key":"a","enemyId":"mob","enemyLevel":10},{"key":"b","enemyId":"mob","enemyLevel":10},
+                             {"key":"c","enemyId":"hunter","enemyLevel":10},{"key":"d","enemyId":"hunter","enemyLevel":10}],
+             "waveMap":[[1,{"waveId":1,"defaultDisable":false,"isHidden":false,"repeatable":false,"waveMode":0,
+                           "groupMap":[[1,{"groupId":2,"defaultDisable":false,"groupMode":1,"limitGroupMaxCount":false,
+                                           "actionMap":[]}]]}]]}
+            """);
+        var actions = (JArray)config["waveMap"]![0]![1]!["groupMap"]![0]![1]!["actionMap"]!;
+        foreach (var key in new[] { 2, 1, 4, 3 })
+            actions.Add(new JArray { key, new JObject
+            {
+                ["$type"] = "Beyond_Gameplay_SpawnerActions_SpawnMonsterFromTemplateV2", ["actionId"] = key + 2,
+                ["defaultDisable"] = false, ["spawnCount"] = 1, ["startPointInvalid"] = false,
+                ["libraryKey"] = ((char)('a' + key - 1)).ToString(),
+            } });
+        var position = new[] { -514.25f, 92.5f, -565.5f };
+        var rotation = new[] { 0f, 25f, 0f };
+        var enemies = EndfieldServerAssets.BppcCombatEnemies(config, position, rotation);
+        Expect(enemies.Select(row => (int)row["actionId"]!).SequenceEqual(new[] { 3, 4, 5, 6 }) &&
+            enemies.Select(row => (string)row["templateId"]!).SequenceEqual(new[] { "mob", "mob", "hunter", "hunter" }) &&
+            enemies.All(row => (int?)row["spawnIndex"] == 0 && (int?)row["level"] == 10 &&
+                row["position"]!.Values<float>().SequenceEqual(position) && row["rotation"]!.Values<float>().SequenceEqual(rotation)),
+            "BPPC combat uses embedded action IDs and zero spawn indices with the spawner's world pose");
+        config["settings"]!["forbidDrop"] = false;
+        Expect(Throws(() => EndfieldServerAssets.BppcCombatEnemies(config, position, rotation)),
+            "a BPPC wave with changed drop policy cannot use the fixed combat owner");
+        config["settings"]!["forbidDrop"] = true;
+        actions[1]![1]!["spawnCount"] = 2;
+        Expect(Throws(() => EndfieldServerAssets.BppcCombatEnemies(config, position, rotation)),
+            "a changed BPPC action count cannot use the four fixed enemy slots");
+        config["waveMap"]![0]![1]!["groupMap"]![0]![1] = 0;
+        Expect(Throws(() => EndfieldServerAssets.BppcCombatEnemies(config, position, rotation)),
+            "a non-object BPPC group produces a validation error");
     }
 
     private static void TestValleyBppcInvestigation(string root)
