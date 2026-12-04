@@ -19,6 +19,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyMapGuideRoute(root);
             TestDoodadHarvest(root);
             TestFactoryLiquidBodies(root);
+            TestFactoryPlots(root);
             TestQuestArrivals(root);
             TestValleyMaymay(root);
             TestValleySemyon(root);
@@ -460,6 +461,43 @@ internal static class EndfieldServerAssetsTests
         }.ToString(Newtonsoft.Json.Formatting.None) + "\n");
         Write(Path.Combine(json, "LevelConfig", "b.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map02\", \"m_idNum\": 2}}");
         Write(Path.Combine(json, "LevelConfig", "a.json"), "{\"$root\": \"Beyond_Gameplay_LevelConfig\", \"data\": {\"m_id\": \"map01\", \"m_idNum\": 1}}");
+    }
+
+
+    private static void TestFactoryPlots(string root)
+    {
+        var source = Path.Combine(root, "factory-plots");
+        var tables = Path.Combine(source, "tables");
+        var chapters = Path.Combine(source, "LevelGenForRuntime", "FactoryChapterSimpleData");
+        var levels = Path.Combine(source, "LevelConfig");
+        var maps = Path.Combine(source, "MapConfig");
+        foreach (var directory in new[] { tables, chapters, levels, maps })
+            Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(tables, "DomainDataTable.json"), """{"domain_test":{"levelGroup":["test_level"]}}""");
+        File.WriteAllText(Path.Combine(tables, "FactoryMainRegionTable.json"), """{"test_level":{"list":[{"id":"test_level","index":0,"requireHubBuildingId":"test_hub"}]}}""");
+        File.WriteAllText(Path.Combine(tables, "FactoryRegionTable.json"), """{"region_test":{"levelId":"test_level"}}""");
+        File.WriteAllText(Path.Combine(tables, "FactoryBuildingTable.json"), """{"test_hub":{"id":"test_hub"}}""");
+        File.WriteAllText(Path.Combine(levels, "test_level.json"), """{"m_id":"test_level","m_idNum":7,"m_mapIdStr":"test_map","m_scope":1}""");
+        var mapFile = Path.Combine(maps, "test_map.json");
+        var mapData = """{"mapIdStr":"test_map","mapId":85,"domainName":"domain_test","levelStrIds":["test_level"]}""";
+        File.WriteAllText(mapFile, mapData);
+        var chapterFile = Path.Combine(chapters, "FactoryChapterSimpleData_domain_test.json");
+        File.WriteAllText(chapterFile, """
+            {"$root":"sample","data":{"subScenes":[[700010000,{"levelId":"test_level","regions":[{"regionId":"region_test","areas":[
+                {"index":0,"isMain":true,"coreRegionHeight":3.25,"levelCnt":2,"levelData":[
+                    {"level":1,"levelBounds":[{"start":{"x":-6,"y":3,"z":11},"size":{"x":5,"y":7,"z":9}}]},
+                    {"level":2,"levelBounds":[{"start":{"x":-8,"y":3,"z":8},"size":{"x":11,"y":7,"z":15}}]}
+                ]}
+            ],"cropPanels":[]}]}]]}}
+            """);
+        var plot = EndfieldServerAssets.FactoryPlots(tables, source)["plots"]!.Single();
+        Expect((int?)plot["sceneId"] == 7 && (int?)plot["mapId"] == 85 && (string?)plot["chapterId"] == "domain_test",
+            "plots retain distinct level, factory map and chapter identities");
+        Expect((string?)plot["kind"] == "main" && (string?)plot["requiredHub"] == "test_hub" &&
+            (int?)plot["tiers"]?[0]?[0]?["start"]?[2] == 11 && (int?)plot["tiers"]?[1]?[0]?["size"]?[0] == 11,
+            "plot output preserves the exact hub requirement and both authored tiers");
+        File.WriteAllText(mapFile, mapData.Replace("domain_test", "wrong_domain", StringComparison.Ordinal));
+        Expect(Throws(() => EndfieldServerAssets.FactoryPlots(tables, source)), "plot extraction rejects another chapter's map");
     }
 
     private static void TestFactoryLiquidBodies(string root)
