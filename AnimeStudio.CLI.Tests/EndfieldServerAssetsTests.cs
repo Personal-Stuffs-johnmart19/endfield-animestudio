@@ -20,6 +20,7 @@ internal static class EndfieldServerAssetsTests
             TestDoodadHarvest(root);
             TestQuestArrivals(root);
             TestValleyMaymay(root);
+            TestValleySemyon(root);
             TestRefiningDialogue(root);
             TestRefiningReturn(root);
             TestOrigocrustTurnIn();
@@ -721,6 +722,85 @@ internal static class EndfieldServerAssetsTests
         barrel["configProperties"]![0]!["value"]!["valueArray"]![0]!["valueBit64"] = 1092616192;
         Write(template, barrel.ToString());
         Expect(Throws(() => EndfieldServerAssets.MaymayBombSpawner(json, "map01_lv001")), "an inconsistent bomb carry distance is rejected");
+    }
+
+    private static void TestValleySemyon(string root)
+    {
+        const string groupId = "shop_common_map01_lv001_3";
+        const string shopId = groupId + "_1";
+        const string sword = "wpn_sword_0008";
+        const string other = "wpn_claym_0003";
+        const string currency = "item_domain_tundra_coupon";
+        var json = Path.Combine(root, "semyon-json");
+        Expect(EndfieldServerAssets.ValleySemyon(root, json, root)["route"]?.Type == JTokenType.Null,
+            "a source without the Valley mission exports an empty Semyon route");
+        var mission = Path.Combine(json, "MissionRuntimeAsset", "e1m3.json");
+        Write(mission, """{"questDic":{"e1m3_q#29":{}},"mainPathQuests":["e1m3_q#29"]}""");
+        Expect(EndfieldServerAssets.ValleySemyon(root, json, root)["route"]?.Type == JTokenType.Null,
+            "an older selection without Semyon's quests still exports an empty route");
+        Write(mission, """{"questDic":{"e1m3_q#30":{}},"mainPathQuests":["e1m3_q#30"]}""");
+        Expect(Throws(() => EndfieldServerAssets.ValleySemyon(root, json, root)), "a partial Semyon quest sequence reports missing authored objectives");
+
+        var goods = new JObject { ["good-sword"] = Good("good-sword", "reward-sword", 0.5), ["good-other"] = Good("good-other", "reward-other", 1) };
+        var rewards = new JObject { ["reward-sword"] = Reward("reward-sword", sword), ["reward-other"] = Reward("reward-other", other) };
+        var tables = new Dictionary<string, JToken>
+        {
+            ["ShopGroupTable"] = new JObject { [groupId] = new JObject { ["shopGroupId"] = groupId, ["shopGroupType"] = 0,
+                ["randGoodsBaseLimit"] = 0, ["randGoodsDailyAddLimit"] = 0, ["shopIds"] = new JArray(shopId),
+                ["unlockConditions"] = new JArray(new JObject { ["conditionId"] = "unlock_map01_lv001_3_condition_1" }) } },
+            ["ShopTable"] = new JObject { [shopId] = new JObject { ["shopId"] = shopId, ["shopGroupId"] = groupId, ["shopGroupNumber"] = 1,
+                ["shopRefreshType"] = 0, ["shopRefreshCycleType"] = 0, ["isShowWhenLock"] = false, ["unlockConditions"] = new JArray(),
+                ["shopGoodsIds"] = new JArray("good-other", "good-sword") } },
+            ["ItemTable"] = new JObject { [currency] = Item(currency, 53), [sword] = Item(sword, 5), [other] = Item(other, 5) },
+            ["ItemTypeTable"] = new JObject { ["53"] = new JObject { ["storageSpace"] = 1 } },
+            ["ShopGoodsTable"] = goods, ["RewardTable"] = rewards,
+            ["WeaponBasicTable"] = new JObject { [sword] = new JObject { ["weaponId"] = sword }, [other] = new JObject { ["weaponId"] = other } },
+        };
+        var stock = EndfieldServerAssets.SemyonShop(name => tables[name]);
+        Expect(stock["goods"] is JArray { Count: 2 } rows && (string?)rows[0]["itemId"] == other && (string?)rows[1]["itemId"] == sword &&
+            (int?)rows[1]["price"] == 100 && (float?)rows[1]["cnDiscount"] == 0.5f && (int?)rows[1]["limitRefreshType"] == 0,
+            "Semyon's authored goods are exported in shop order with fixed rewards, base price and separate discount metadata");
+        goods["good-sword"]!["unlockConditions"] = new JArray(new JObject { ["conditionId"] = "unowned-gate" });
+        Expect(Throws(() => EndfieldServerAssets.SemyonShop(name => tables[name])), "a newly gated shop good cannot be emitted without its condition");
+        goods["good-sword"]!["unlockConditions"] = new JArray();
+        rewards["reward-sword"]!["probItemBundles"] = new JArray(new JObject { ["id"] = sword });
+        Expect(Throws(() => EndfieldServerAssets.SemyonShop(name => tables[name])), "a random reward cannot replace a fixed shop weapon");
+
+        const string optionsPrefix = "option_dlg_map01_lv001_env_10_1_";
+        string[] types = ["TreeTrunkNode", "TreeOptionNode", "TreeTrunkNode", "TreeTrunkNode", "TreeTrunkNode", "TransitionNode",
+            "TreeOpenUINode", "TreeFinishNode", "TreeFinishNode"];
+        (int From, int To)[] edges = [(0, 1), (1, 2), (1, 5), (1, 8), (2, 3), (3, 4), (4, 1), (5, 6), (6, 7)];
+        var nodes = new JArray(types.Select((type, index) => new JObject { ["$id"] = index.ToString(), ["$type"] = "Beyond.Gameplay.Dialog" + type }));
+        nodes[1]["_canSkip"] = false;
+        nodes[1]["_normalOptions"] = new JArray(Option("001", 58, 0, ""), Option("002", 59, 1, "trade"), Option("003", 60, 2, "exit"));
+        nodes[6]["_actionData"] = new JObject { ["$type"] = "Beyond.Gameplay.DialogOpenUIAction", ["actionEnum"] = 57, ["panelType"] = 6,
+            ["param"] = """{"shopGroupId":"shop_common_map01_lv001_3"}""" };
+        nodes[7]["finishId"] = 1;
+        var graph = new JObject { ["nodes"] = nodes, ["derivedData"] = new JObject { ["_dialogType"] = 1 },
+            ["connections"] = new JArray(edges.Select(edge => new JObject { ["_sourceNode"] = new JObject { ["$ref"] = edge.From.ToString() },
+                ["_targetNode"] = new JObject { ["$ref"] = edge.To.ToString() } })) };
+        var numbers = new JObject { [optionsPrefix + "001"] = 4283, [optionsPrefix + "002"] = 4284, [optionsPrefix + "003"] = 4285 };
+        var env = EndfieldServerAssets.SemyonEnvironmentDialogue(graph, numbers);
+        Expect((int?)env["infoOption"] == 4283 && (int?)env["tradeFinishId"] == 1 && (int?)env["exitFinishId"] == 0,
+            "the saved Semyon proxy retains the information loop and two distinct terminals");
+        graph["connections"]![6]!["_targetNode"]!["$ref"] = "8";
+        Expect(Throws(() => EndfieldServerAssets.SemyonEnvironmentDialogue(graph, numbers)), "the information option must loop back without finishing or opening the shop");
+
+        static JObject Item(string id, int type) => new() { ["id"] = id, ["type"] = type };
+        static JObject Good(string id, string reward, double discount) => new()
+        {
+            ["goodsId"] = id, ["shopId"] = shopId, ["moneyId"] = currency, ["price"] = 100, ["cnDiscount"] = discount,
+            ["limitCount"] = 1, ["limitCountRefreshType"] = 0, ["isShowWhenLock"] = false, ["unlockConditions"] = new JArray(),
+            ["weaponGachaPoolId"] = "", ["relatedWeaponGachPoolId"] = "", ["rewardId"] = reward,
+        };
+        static JObject Reward(string id, string item) => new()
+        {
+            ["rewardId"] = id, ["probItemBundles"] = new JArray(), ["itemBundles"] = new JArray(new JObject { ["id"] = item, ["count"] = 1 }),
+        };
+        static JObject Option(string suffix, int logic, int index, string icon) => new()
+        {
+            ["_optionId"] = optionsPrefix + suffix, ["logicId"] = logic, ["index"] = index, ["overrideOptionIconType"] = icon,
+        };
     }
 
     private static void TestRefiningDialogue(string root)

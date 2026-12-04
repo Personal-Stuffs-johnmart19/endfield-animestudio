@@ -420,7 +420,7 @@ internal static class Program
             Field<TextBox>(serverAssets, "_configs").Text =
                 "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, " +
                 "EquipmentTurnInRoutes, QuestGuideRoutes, QuestArrivals, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, " +
-                "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew, ValleyMaymay";
+                "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew, ValleyMaymay, ValleySemyon";
             var guideAssets = Path.Combine(_shots, "converted guide assets");
             Directory.CreateDirectory(guideAssets);
             var guideField = Field<TextBox>(serverAssets, "_guideAssets");
@@ -471,6 +471,9 @@ internal static class Program
             var maymayPath = Path.Combine(server, "assets", "configs", "ValleyMaymay.json");
             Expect(File.Exists(maymayPath) && JObject.Parse(File.ReadAllText(maymayPath))["route"]?.Type == JTokenType.Null,
                 "the server assets window writes an empty Maymay route for a fixture without the Valley mission");
+            var semyonPath = Path.Combine(server, "assets", "configs", "ValleySemyon.json");
+            Expect(File.Exists(semyonPath) && JObject.Parse(File.ReadAllText(semyonPath))["route"]?.Type == JTokenType.Null,
+                "the server assets window writes an empty Semyon route for a fixture without the Valley mission");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");
@@ -503,13 +506,14 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_source").Text = mounted;
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "";
-                Field<TextBox>(serverAssets, "_configs").Text = "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay";
+                Field<TextBox>(serverAssets, "_configs").Text = "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
                 WaitFor(() => start.Enabled, 120_000);
                 var dir = Path.Combine(mountedServer, "assets", "configs");
-                var route = ReadConfig("QuestGuideRoutes")["routes"]?["guide_group_open_grinder"];
+                var routes = ReadConfig("QuestGuideRoutes")["routes"];
+                var route = routes?["guide_group_open_grinder"];
                 var production = ReadConfig("RefiningProduction");
                 Expect((string?)route?["conditionId"] == "807c2315" && (bool?)route["keyStep"] == false && (string?)route["closeMissionId"] == "e1m3",
                     "the mounted server-assets GUI writes the Shredding Unit guide's authored objective and close rule");
@@ -525,6 +529,16 @@ internal static class Program
                 Expect((float?)arrivals?["e1m3_q#26"]?["bounds"]?["orientedBox"]?["yaw"] == 19.973711f &&
                     (float?)arrivals?["e1m3_q#29"]?["bounds"]?["orientedBox"]?["yaw"] == 20.97498f,
                     "the mounted server-assets GUI preserves the yaw on both Maymay arrival areas");
+                var semyon = ReadConfig("ValleySemyon")["route"];
+                var weaponGuide = routes?["guide_group_weapon"];
+                Expect((int?)semyon?["dialogue"]?["dialogId"] == 86 &&
+                    semyon["dialogue"]?["options"]?.Values<int>().SequenceEqual(new[] { 84, 4284 }) == true &&
+                    (int?)semyon["savedProxy"]?["tradeFinishId"] == 1 && semyon["shop"]?["goods"] is JArray { Count: 10 },
+                    "the mounted server-assets GUI preserves Semyon's story and shop choices and the complete local catalog");
+                Expect((string?)weaponGuide?["conditionId"] == "156589b5" && (bool?)weaponGuide["keyStep"] == true &&
+                    (long?)semyon?["followUp"]?["scriptId"] == 2100130049L &&
+                    (string?)semyon["followUp"]?["validationId"] == "TpForLs_2100130049_dccc8c27",
+                    "the mounted server-assets GUI writes the keyed weapon guide and Semyon's authored follow-up travel");
 
                 JObject ReadConfig(string name)
                 {
