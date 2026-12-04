@@ -1,0 +1,256 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+
+namespace AnimeStudio.CLI
+{
+    internal static partial class EndfieldServerAssets
+    {
+        private const string ValleyPassRoadPredecessor = "e1m5_q#4d5";
+        private const string ValleyPassRoadQuest = "e1m5_q#5";
+        private const string ValleyPassFightQuest = "e1m5_q#6";
+        private const string ValleyPassAftermathQuest = "e1m5_q#6d5";
+        private const string ValleyPassRoadExitQuest = "e1m5_q#7";
+        private const string ValleyPassRoadCondition = "026a1624";
+        private const string ValleyPassFightCondition = "f9195a66";
+        private const string ValleyPassAftermathCondition = "8bbe3f05";
+        private const string ValleyPassRoadExitCondition = "9324df35";
+        private const string ValleyPassRoadDialogue = "dlg_e1m5_0d7";
+        private const string ValleyPassAftermathDialogue = "dlg_e1m5_1";
+        private const string ValleyPassRoadAction = "d8ac1951";
+        private const string ValleyPassRoadValidation = "TpForLs_200010013_" + ValleyPassRoadAction;
+        private const int ValleyPassRoadReason = 1002;
+        private static readonly (ulong LogicId, string Template, int Level)[] ValleyPassRoadEnemies =
+        [
+            (200001258, "eny_0033_lbhunt", 12),
+            (200001627, "eny_0029_lbmob", 12),
+            (200001554, "eny_0050_hound", 12),
+            (200001557, "eny_0029_lbmob", 13),
+        ];
+
+        internal static JObject ValleyPassRoad(string tableDir, string jsonDir, string storyDir)
+        {
+            var result = new JObject { ["route"] = JValue.CreateNull() };
+            var quests = ValleyPassQuests(jsonDir);
+            if (quests == null || !HasValleyPassRoadQuests(quests)) return result;
+
+            var layer = ValleyPassLayer(jsonDir, ValleyPassDestination, ValleyPassDestinationScene, ValleyPassMission);
+            var approach = DialogueTrigger(ValleyPassRoadQuest, ValleyPassRoadPredecessor, ValleyPassRoadCondition, 200010013,
+                2373493584115713250L, "dff1ef70", "StartDialogAndTeleportAction", ValleyPassRoadAction, ValleyPassRoadDialogue,
+                "#4032b11d", 275, expectedShape: 1);
+            var aftermath = DialogueTrigger(ValleyPassAftermathQuest, ValleyPassFightQuest, ValleyPassAftermathCondition, 200010014,
+                -1092303551598269290L, "70964c5a", "StartDialogAction", "46fd041a", ValleyPassAftermathDialogue,
+                "#712e6dd5", 200, expectedShape: 2);
+
+            var fight = Only(quests[ValleyPassFightQuest]["objectiveList"])!["condition"]!;
+            var count = ValleyPassFightTarget(fight);
+            result["route"] = new JObject
+            {
+                ["missionId"] = ValleyPassMission, ["levelId"] = ValleyPassDestination, ["sceneId"] = ValleyPassDestinationScene,
+                ["approach"] = approach, ["aftermath"] = aftermath,
+                ["encounter"] = new JObject
+                {
+                    ["questId"] = ValleyPassFightQuest, ["predecessor"] = ValleyPassRoadQuest, ["conditionId"] = ValleyPassFightCondition,
+                    ["comparator"] = (int)fight["_comparer"]!["constValue"]!, ["target"] = count,
+                    ["enemies"] = ExportValleyPassRoadEnemies(tableDir, jsonDir),
+                },
+            };
+            return result;
+
+            JObject DialogueTrigger(string questId, string predecessor, string conditionId, ulong scriptId, long hash, string headerUid,
+                string actionType, string actionUid, string dialogue, string callback, int dialogNumber, int expectedShape)
+            {
+                var objective = Only(quests[questId]["objectiveList"]);
+                var condition = objective?["condition"];
+                var tracker = Only(objective?["trackingInfoList"]);
+                if (!MainCondition(condition, conditionId, ServerPlaceholder) || (int?)condition?["_comparer"]?["constValue"] != 0 ||
+                    (int?)condition?["_progressToCompare"]?["constValue"] != 1 || (string?)tracker?["sceneId"] != ValleyPassDestination)
+                    throw new InvalidDataException($"{questId} has a different Valley Pass placeholder or tracker.");
+                var script = ValleyPassRoadScript(jsonDir, layer, scriptId, hash);
+                var action = ValleyPassLeaderAction(script, headerUid, actionType, actionUid, dialogue, callback);
+                var (center, yaw, bounds) = BppcLeaderGeometry(script, ValleyPassSlot, expectedShape);
+                var (activeCenter, activeRadius) = BridgeInspectionSphere(script["activeShapeList"], 125f);
+                if (!CommVectorMatches(center, activeCenter) || !CommVectorMatches(center, CommVector(tracker["trackingPos"])))
+                    throw new InvalidDataException($"{questId} has different centers for its leader volume, activation sphere, or tracker.");
+                var (paths, finishes) = ValleyPassRoadDialogueContract(jsonDir, storyDir, dialogue, dialogNumber);
+                var route = new JObject
+                {
+                    ["questId"] = questId, ["predecessor"] = predecessor, ["conditionId"] = conditionId, ["scriptId"] = scriptId,
+                    ["volumeSlot"] = ValleyPassSlot, ["volumeCenter"] = new JArray(center),
+                    ["bounds"] = expectedShape == 1 ? new JObject
+                    {
+                        ["orientedBox"] = new JObject { ["half"] = bounds["box"]!.DeepClone(), ["yaw"] = yaw },
+                    } : bounds,
+                    ["activationCenter"] = new JArray(activeCenter), ["activationRadius"] = activeRadius, ["callbackEvent"] = callback,
+                    ["dialogId"] = dialogNumber, ["dialogFinishIds"] = finishes, ["dialogOptionPaths"] = paths,
+                };
+                if (questId == ValleyPassRoadQuest)
+                    route.Add("teleport", ValleyPassRoadLanding(jsonDir, action));
+                else if ((bool?)BppcScriptConstant(action, "_shouldWaitForFinish") != true)
+                    throw new InvalidDataException("The Valley Pass aftermath script must await its dialogue and choice.");
+                return route;
+            }
+        }
+
+        private static bool HasValleyPassRoadQuests(IReadOnlyDictionary<string, JToken> quests)
+        {
+            if (!quests.ContainsKey(ValleyPassRoadQuest) && !quests.ContainsKey(ValleyPassFightQuest) &&
+                !quests.ContainsKey(ValleyPassAftermathQuest) && !quests.ContainsKey(ValleyPassRoadExitQuest)) return false;
+            if (!BridgeChainQuest(quests.GetValueOrDefault(ValleyPassRoadQuest), ValleyPassRoadQuest, ValleyPassRoadPredecessor, 1) ||
+                !BridgeChainQuest(quests.GetValueOrDefault(ValleyPassFightQuest), ValleyPassFightQuest, ValleyPassRoadQuest, 1) ||
+                !BridgeChainQuest(quests.GetValueOrDefault(ValleyPassAftermathQuest), ValleyPassAftermathQuest, ValleyPassFightQuest, 1) ||
+                !BridgeChainQuest(quests.GetValueOrDefault(ValleyPassRoadExitQuest), ValleyPassRoadExitQuest, ValleyPassAftermathQuest, 1))
+                throw new InvalidDataException("The Valley Pass road no longer follows the authored q5, q6, q6d5, and q7 quest chain.");
+            return true;
+        }
+
+        private static int ValleyPassFightTarget(JToken fight)
+        {
+            var enemies = fight["_enemyIds"]?["constValue"] as JArray;
+            if (!MainCondition(fight, ValleyPassFightCondition, "Beyond.Gameplay.CheckMonsterKilled, Gameplay.Beyond") ||
+                (string?)fight["_sceneId"]?["constValue"] != ValleyPassDestination || (bool?)fight["needKillAll"] != false ||
+                (int?)fight["_comparer"]?["constValue"] != 3 || (int?)fight["_targetValue"]?["constValue"] != ValleyPassRoadEnemies.Length ||
+                enemies?.Count != ValleyPassRoadEnemies.Length || !ValleyPassRoadEnemies.Select((enemy, i) =>
+                    (bool?)enemies[i]["useSlotId"] == false && (ulong?)enemies[i]["slotId"] == 0 &&
+                    (ulong?)enemies[i]["logicId"] == enemy.LogicId).All(match => match))
+                throw new InvalidDataException("The Valley Pass road fight no longer counts the four authored base-scene enemies.");
+            return (int)fight["_targetValue"]!["constValue"]!;
+        }
+
+        private static JToken ValleyPassRoadScript(string jsonDir, JToken layer, ulong scriptId, long hash)
+        {
+            var brief = (layer["levelScriptBriefDataDict"] as JArray)?.SingleOrDefault(pair =>
+                pair is JArray { Count: 2 } && (ulong?)pair[0] == scriptId)?[1];
+            var script = Data(Path.Combine(jsonDir, "LevelScriptData", ValleyPassDestination, FormattableString.Invariant($"{scriptId}.json")));
+            if ((ulong?)brief?["scriptId"] != scriptId || (int?)brief["levelScriptType"] != 1 || (int?)brief["maxStage"] != 1 ||
+                (long?)brief["dataPath"]?["hash"] != hash || (ulong?)brief["parentLevelScriptId"] != 0 ||
+                (ulong?)script["scriptId"] != scriptId || (ulong?)script["parentLevelScriptId"] != 0 ||
+                (int?)script["startType"] != 1 || (int?)script["endType"] != 1 || (int?)script["maxStage"] != 0 ||
+                script["startShapeList"] is not (null or { Type: JTokenType.Null } or JArray { Count: 0 }))
+                throw new InvalidDataException($"Valley Pass road script {scriptId} no longer matches the manual destination mission layer.");
+            return script;
+        }
+
+        private static JObject ValleyPassRoadLanding(string jsonDir, JToken action)
+        {
+            var validation = Data(Path.Combine(jsonDir, "GameplayConfig", "LevelScriptTeleportValidationDataTable.json"))
+                ["teleportValidationDatas"]?[ValleyPassRoadValidation];
+            if ((int?)action["levelIdStr"]?["paramSource"] != 1000 ||
+                (string?)BppcScriptConstant(action, "teleportId") != ValleyPassRoadValidation ||
+                (string?)validation?["id"] != ValleyPassRoadValidation || (ulong?)validation["subDataParentId"] != 200010000 ||
+                (string?)validation["sceneId"] != ValleyPassDestination || (int?)validation["teleportReason"] != ValleyPassRoadReason ||
+                (int?)validation["uiTypeOut"] != 0 || (float?)validation["deviation"] != 0f ||
+                (bool?)validation["keepAnim"] != false || (bool?)validation["keepCam"] != false)
+                throw new InvalidDataException("The Valley Pass road dialogue no longer uses the authored same-scene teleport validator.");
+            var position = CommVector(validation["position"]);
+            var rotation = CommVector(validation["rotationEuler"]);
+            if (!CommVectorMatches(position, CommVector(BppcScriptConstant(action, "position"))) ||
+                !CommVectorMatches(rotation, CommVector(BppcScriptConstant(action, "rotationEuler"))))
+                throw new InvalidDataException("The Valley Pass road teleport action and validator disagree on landing.");
+            return new JObject
+            {
+                ["validationId"] = ValleyPassRoadValidation, ["actionId"] = ValleyPassRoadAction, ["reason"] = ValleyPassRoadReason,
+                ["position"] = new JArray(position), ["rotation"] = new JArray(rotation),
+            };
+        }
+
+        private static JArray ExportValleyPassRoadEnemies(string tableDir, string jsonDir)
+        {
+            var baseLayer = Data(Path.Combine(jsonDir, "LevelData", ValleyPassDestination, ValleyPassDestination + "_lv_data.json"));
+            var world = Data(Path.Combine(jsonDir, "GameplayConfig", "WorldEntityRegistry.json"))["worldEntityBriefInfos"];
+            var enemies = Read(Path.Combine(tableDir, "EnemyTable.json"));
+            var templates = Read(Path.Combine(tableDir, "EnemyTemplateTable.json"));
+            var attributes = Read(Path.Combine(tableDir, "EnemyAttributeTemplateTable.json"));
+            if ((string?)baseLayer["sceneId"] != ValleyPassDestination || (int?)baseLayer["levelIdNum"] != ValleyPassDestinationScene ||
+                baseLayer["enemies"] is not JArray placements)
+                throw new InvalidDataException("The Valley Pass road enemies are no longer placed in the authored base scene.");
+            var result = new JArray();
+            foreach (var (logicId, template, level) in ValleyPassRoadEnemies)
+            {
+                var placement = placements.SingleOrDefault(row => (ulong?)row["levelLogicId"] == logicId);
+                var brief = world?[logicId.ToString(CultureInfo.InvariantCulture)];
+                if ((ulong?)placement?["belongLevelScriptId"] != 0 || (int?)placement["enemyGroupId"] != 0 ||
+                    (int?)placement["entityType"] != 16 || (int?)placement["createState"] != 1 || (bool?)placement["respawnable"] != false ||
+                    (int?)placement["level"] != level || (string?)placement["entityDataIdKey"] != template ||
+                    (int?)brief?["entityType"] != 16 || (string?)brief["detailId"] != template ||
+                    (string?)enemies[template]?["enemyId"] != template || (string?)enemies[template]?["templateId"] != template ||
+                    (string?)enemies[template]?["attrTemplateId"] != template || (string?)templates[template]?["templateId"] != template ||
+                    attributes[template]?["levelDependentAttributes"] is not JArray rows || rows.Count < level)
+                    throw new InvalidDataException($"Valley Pass road enemy {logicId} no longer matches its disabled placement and template.");
+                var position = CommVector(placement["position"]);
+                var rotation = CommVector(placement["rotation"]);
+                if (!CommVectorMatches(position, CommVector(brief["position"])) || !CommVectorMatches(rotation, CommVector(brief["rotation"])))
+                    throw new InvalidDataException($"Valley Pass road enemy {logicId} has different transforms in the level and world registry.");
+                result.Add(new JObject { ["logicId"] = logicId, ["templateId"] = template, ["level"] = level,
+                    ["position"] = new JArray(position), ["rotation"] = new JArray(rotation) });
+            }
+            return result;
+        }
+
+        private static (JArray Options, JArray Finishes) ValleyPassRoadDialogueContract(string jsonDir, string storyDir, string dialogue, int number)
+        {
+            var registryPath = Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json");
+            var table = Data(registryPath);
+            var registry = DialogIds(registryPath);
+            var brief = Pairs(table["dialogBriefInfo"], registryPath).SingleOrDefault(row => row.Key == dialogue).Value;
+            var index = File.ReadLines(Path.Combine(storyDir, EndfieldStoryGraphs.IndexFile)).Where(line => line.Contains(dialogue, StringComparison.Ordinal))
+                .Select(JObject.Parse).SingleOrDefault(row => (string?)row["asset_name"] == dialogue);
+            if (index == null || (int?)registry["dialogs"]?[dialogue] != number || (string?)brief?["dialogId"] != dialogue ||
+                (int?)brief["dialogType"] != 2 || brief["npcProxyIds"] is not (null or { Type: JTokenType.Null } or JArray { Count: 0 }) ||
+                (table["dialogNumToStr"] as JArray)?.Count(row => row is JArray { Count: 2 } && (int?)row[0] == number && (string?)row[1] == dialogue) != 1)
+                throw new InvalidDataException($"{dialogue} no longer matches the scripted Valley Pass dialogue registry.");
+
+            var graph = ReadDialogueGraph(storyDir, index);
+            if (dialogue == ValleyPassRoadDialogue)
+            {
+                var nodes = RootedDialogueNodes(graph, 2, ["TransitionNode", "TreeCinematicNode", "TreeFinishNode"],
+                    [("0", "1"), ("1", "2")], "The Valley Pass road cinematic");
+                var action = nodes[1]["_actionData"];
+                if ((string?)action?["$type"] != "Beyond.Gameplay.DialogCinematicActData" ||
+                    (string?)action["name"] != "dlgtl_e1m5_0d7_sub_1" || (int?)action["cinematicType"] != 2 || !RefiningFinish(nodes[2], 0))
+                    throw new InvalidDataException("The Valley Pass road dialogue no longer ends after its option-free cinematic.");
+                return (new JArray { new JArray() }, new JArray(0));
+            }
+
+            var aftermath = RootedDialogueNodes(graph, 2,
+                ["TransitionNode", "TreeTrunkNode", "TreeExActorNode", "TreeExActorNode", "TreeExActorNode", "TreeExActorNode", "TreeExActorNode",
+                    "TransitionNode", "TreeOptionNode", "TransitionNode", "TreeTrunkNode", "TreeExCameraNode", "TreeExActorNode", "TreeExActorNode",
+                    "TreeExActorNode", "TreeExActorNode", "TreeTrunkNode", "TreeFinishNode"],
+                [("0", "1"), ("1", "2"), ("1", "3"), ("1", "4"), ("1", "5"), ("1", "6"), ("1", "7"), ("7", "8"),
+                    ("8", "9"), ("9", "10"), ("10", "11"), ("10", "12"), ("10", "13"), ("10", "14"), ("10", "15"), ("10", "16"), ("16", "17")],
+                "The Valley Pass road aftermath");
+            const string option = "option_dlg_e1m5_1_1_001";
+            if (!AuthoredDialogueOptions(aftermath[8], registry["options"]!, (option, 18, 1156)) || !RefiningFinish(aftermath[17], 0))
+                throw new InvalidDataException("The Valley Pass aftermath no longer binds its authored choice to the sole finish.");
+            return (new JArray { new JArray((int)registry["options"]![option]!) }, new JArray(0));
+        }
+
+        private static void AddValleyPassRoadArrival(string jsonDir, IReadOnlyDictionary<string, JToken> quests, JObject routes)
+        {
+            if (!HasValleyPassRoadQuests(quests)) return;
+            const string areaId = "ma_e1m5_6";
+            var objective = Only(quests[ValleyPassRoadExitQuest]["objectiveList"]);
+            var condition = objective?["condition"];
+            var tracker = Only(objective?["trackingInfoList"]);
+            var area = Data(Path.Combine(jsonDir, "GameplayConfig", "MissionAreaTable.json"))
+                ["m_areas"]?[ValleyPassDestinationScene.ToString(CultureInfo.InvariantCulture)]?[areaId];
+            var shape = area?["shape"];
+            if (!MainCondition(condition, ValleyPassRoadExitCondition, "Beyond.Gameplay.ReachDestination, Gameplay.Beyond") ||
+                (string?)condition?["_mapId"]?["constValue"] != ValleyPassDestination || (string?)condition?["_areaId"]?["constValue"] != areaId ||
+                (string?)tracker?["$type"] != "Beyond.Gameplay.MissionAreaTrackingInfo, Gameplay.Beyond" ||
+                (string?)tracker["sceneId"] != ValleyPassDestination || (string?)tracker["missionAreaId"] != areaId ||
+                (string?)area?["missionAreaId"] != areaId || (ulong?)area["subDataParentId"] != 200010000 || (bool?)area["activeOnTravelLine"] != false ||
+                (int?)shape?["type"] != 2 || (float?)shape["radius"] != 12f)
+                throw new InvalidDataException("The Valley Pass aftermath is no longer followed by the authored q7 arrival sphere.");
+            routes.Add(ValleyPassRoadExitQuest, new JObject
+            {
+                ["missionId"] = ValleyPassMission, ["conditionId"] = ValleyPassRoadExitCondition, ["sceneId"] = ValleyPassDestinationScene,
+                ["center"] = new JArray(CommVector(shape["position"])), ["bounds"] = new JObject { ["sphere"] = (float)shape["radius"]! },
+            });
+        }
+    }
+}

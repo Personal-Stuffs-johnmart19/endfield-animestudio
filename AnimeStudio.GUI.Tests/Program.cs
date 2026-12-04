@@ -581,7 +581,7 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "";
                 Field<TextBox>(serverAssets, "_configs").Text =
-                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection, ValleyBridgePower, ValleyPassEntry";
+                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, MissionDefinitions, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection, ValleyBridgePower, ValleyPassEntry, ValleyPassRoad";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
@@ -611,6 +611,27 @@ internal static class Program
                     (int?)arrivals["e1m5_q#3"]?["sceneId"] == 2 && (int?)arrivals["e1m5_q#4"]?["sceneId"] == 2 &&
                     (int?)arrivals["e1m5_q#4d5"]?["sceneId"] == 2 && (float?)arrivals["e1m5_q#4d5"]?["bounds"]?["orientedBox"]?["yaw"] == 359.799683f,
                     "the mounted server-assets GUI keeps the separate Valley Pass move zones in their respective scenes");
+                var passRoad = ReadConfig("ValleyPassRoad")["route"];
+                var roadApproach = passRoad?["approach"];
+                var roadFlight = roadApproach?["teleport"];
+                var roadFight = passRoad?["encounter"];
+                var roadAftermath = passRoad?["aftermath"];
+                var roadFightQuest = ReadConfig("MissionDefinitions")["missions"]?["e1m5"]?["quests"]?.Single(row => (string?)row["id"] == "e1m5_q#6");
+                Expect((ulong?)roadApproach?["scriptId"] == 200010013 && (int?)roadApproach["dialogId"] == 275 &&
+                    (string?)roadApproach["callbackEvent"] == "#4032b11d" && roadApproach["dialogOptionPaths"]?[0] is JArray { Count: 0 } &&
+                    (string?)roadFlight?["validationId"] == "TpForLs_200010013_d8ac1951" && (int?)roadFlight["reason"] == 1002 &&
+                    roadFlight["position"]?.Values<float>().SequenceEqual(new[] { -604.7f, 126.9609f, 15.3f }) == true,
+                    "the mounted server-assets GUI keeps the option-free road cinematic and its validated reason-1002 flight");
+                Expect((long?)roadFightQuest?["objectives"]?[0]?["target"] == 4 && (int?)roadFight?["comparator"] == 3 && (int?)roadFight["target"] == 4 &&
+                    roadFight["enemies"] is JArray roadEnemies && roadEnemies.Select(enemy => (ulong)enemy["logicId"]!).SequenceEqual(
+                        new ulong[] { 200001258, 200001627, 200001554, 200001557 }) &&
+                    roadEnemies.Select(enemy => (int)enemy["level"]!).SequenceEqual(new[] { 12, 12, 12, 13 }),
+                    "the mounted server-assets GUI keeps the four authored enemy placements and the mission kill target");
+                Expect((ulong?)roadAftermath?["scriptId"] == 200010014 && (float?)roadAftermath["bounds"]?["sphere"] == 15f &&
+                    (int?)roadAftermath["dialogId"] == 200 && roadAftermath["dialogOptionPaths"]?[0]?.Values<int>().SequenceEqual(new[] { 1156 }) == true &&
+                    (string?)roadAftermath["callbackEvent"] == "#712e6dd5" && (string?)arrivals?["e1m5_q#7"]?["conditionId"] == "9324df35" &&
+                    (float?)arrivals["e1m5_q#7"]?["bounds"]?["sphere"] == 12f,
+                    "the mounted server-assets GUI keeps the q6d5 aftermath and the separate q7 arrival sphere");
                 Expect((int?)maymay?["dialogue"]?["dialogId"] == 90 && (int?)maymay["dialogue"]?["cancelFinishId"] == 2 &&
                     (int?)maymay["submission"]?["count"] == 10 && maymay["rockQuest"]?["rocks"] is JArray { Count: 2 } &&
                     (int?)maymay["bomb"]?["spawner"]?["slot"] == 40001 && (float?)maymay["bomb"]?["spawner"]?["carryRange"] == 30,

@@ -64,6 +64,7 @@ namespace AnimeStudio.CLI
             ["ValleyBridgeInspection.json"] = "Valley bridge switch inspection, repair bill identity and authored survey",
             ["ValleyBridgePower.json"] = "Valley bridge radio relay, Electric Nexus and pending power objectives",
             ["ValleyPassEntry.json"] = "Valley Pass scene boundary, authored leader volume and entry dialogue",
+            ["ValleyPassRoad.json"] = "Valley Pass road dialogue, validated travel and four fixed enemy placements",
             ["ValleyBppcGate.json"] = "Valley mission, interactive placements and templates, world registry and item turn-in tables: BPPC gate",
             ["ValleyBppcArrival.json"] = "Valley mission, leader trigger, rooted dialogue and level script travel: BPPC arrival",
             ["ValleyBppcInvestigation.json"] = "Valley mission and level scripts: BPPC movement checkpoints and separate Landbreaker objective",
@@ -107,6 +108,7 @@ namespace AnimeStudio.CLI
                                             ValleyBridgeReturn (bridge dialogue and validated stage-three travel),
                                             ValleyBridgeInspection (bridge switch inspection, repair bill, repair objective and survey),
                                             ValleyPassEntry (Valley Pass boundary and entry dialogue),
+                                            ValleyPassRoad (Valley Pass road cutscene, encounter and aftermath),
                                             ValleyBridgePower (bridge radio relay, Electric Nexus and pending power objectives),
                                             ValleyBppcGate (repair and switch actors, quest objectives and item turn-in),
                                             ValleyBppcArrival (leader trigger, dialogue choices and travel callbacks),
@@ -459,6 +461,8 @@ namespace AnimeStudio.CLI
                     return ValleyBridgeInspection(tableDir, jsonDir, storyDir);
                 case "ValleyPassEntry":
                     return ValleyPassEntry(jsonDir, storyDir);
+                case "ValleyPassRoad":
+                    return ValleyPassRoad(tableDir, jsonDir, storyDir);
                 case "ValleyBridgePower":
                     return ValleyBridgePower(tableDir, jsonDir);
                 case "ValleyBppcGate":
@@ -607,7 +611,8 @@ namespace AnimeStudio.CLI
                     foreach (var objective in (JArray?)quest["objectiveList"] ?? new JArray())
                     {
                         var condition = objective["condition"] as JObject ?? throw new InvalidDataException($"{file}: {questId} has an objective without a condition.");
-                        var target = condition["_progressToCompare"]?["constValue"];
+                        var target = id == ValleyPassMission && questId == ValleyPassFightQuest
+                            ? new JValue(ValleyPassFightTarget(condition)) : condition["_progressToCompare"]?["constValue"];
                         var subIds = new JArray();
                         foreach (var sub in NestedConditions(condition))
                             subIds.Add((string)sub["uniqueId"]!);

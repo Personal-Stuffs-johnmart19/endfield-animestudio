@@ -33,6 +33,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyBridgeSurveyArrival(root);
             TestValleyBridgePower(root);
             TestValleyPassGrid(root);
+            TestValleyPassRoadCount(root);
             TestValleyBridgeRadioScript();
             TestValleyBridgeSwitchPower();
             TestRefiningDialogue(root);
@@ -1316,6 +1317,37 @@ internal static class EndfieldServerAssetsTests
         map["sideGridNum"] = 65;
         map["levelIds"] = new JArray(Enumerable.Range(0, 65 * 65).Select(i => i == 0 ? 21 : i == 1 ? 2 : 0));
         Expect(Throws(() => EndfieldServerAssets.ValleyPassGrid(map)), "the server and exporter share the same grid size limit");
+    }
+
+    private static void TestValleyPassRoadCount(string root)
+    {
+        var json = Path.Combine(root, "valley-pass-missions");
+        Directory.CreateDirectory(json);
+        Expect(EndfieldServerAssets.ValleyPassRoad(root, json, root)["route"]?.Type == JTokenType.Null,
+            "a version without the Valley Pass mission exports no road route");
+        var mission = JObject.Parse("""
+            {"missionId":"e1m5","questDic":{"e1m5_q#6":{"objectiveList":[{"condition":{
+                "$type":"Beyond.Gameplay.CheckMonsterKilled, Gameplay.Beyond", "uniqueId":"f9195a66", "useCurrentScope":false,
+                "scopeMask":1, "useGraphScope":true, "_sceneId":{"constValue":"map01_lv002"}, "needKillAll":false,
+                "_enemyIds":{"constValue":[
+                    {"useSlotId":false,"logicId":200001258,"slotId":0}, {"useSlotId":false,"logicId":200001627,"slotId":0},
+                    {"useSlotId":false,"logicId":200001554,"slotId":0}, {"useSlotId":false,"logicId":200001557,"slotId":0}
+                ]}, "_targetValue":{"constValue":4}, "_comparer":{"constValue":3}
+            }}]}}}
+            """);
+        var missionPath = Path.Combine(json, "e1m5.json");
+        File.WriteAllText(missionPath, mission.ToString());
+        var output = EndfieldServerAssets.MissionDefinitions(json);
+        Expect((long?)output["missions"]?["e1m5"]?["quests"]?[0]?["objectives"]?[0]?["target"] == 4,
+            "the authored four-kill target overrides the default completion count for the Valley Pass road encounter");
+        var condition = mission["questDic"]!["e1m5_q#6"]!["objectiveList"]![0]!["condition"]!;
+        condition["_comparer"]!["constValue"] = 0;
+        File.WriteAllText(missionPath, mission.ToString());
+        Expect(Throws(() => EndfieldServerAssets.MissionDefinitions(json)), "the Valley Pass encounter rejects an unverified kill comparator");
+        condition["_comparer"]!["constValue"] = 3;
+        condition["_enemyIds"]!["constValue"]![2]!["logicId"] = 200001555;
+        File.WriteAllText(missionPath, mission.ToString());
+        Expect(Throws(() => EndfieldServerAssets.MissionDefinitions(json)), "the Valley Pass encounter rejects an unrelated enemy ID");
     }
 
     private static void TestValleyBridgePower(string root)

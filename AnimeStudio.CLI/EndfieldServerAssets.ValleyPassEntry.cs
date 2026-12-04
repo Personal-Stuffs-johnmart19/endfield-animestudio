@@ -63,7 +63,9 @@ namespace AnimeStudio.CLI
                 (int?)script["startType"] != 1 || (int?)script["endType"] != 1 || (int?)script["maxStage"] != 0 ||
                 script["startShapeList"] is not (null or { Type: JTokenType.Null } or JArray { Count: 0 }))
                 throw new InvalidDataException("The Valley Pass entry script no longer matches the destination mission layer.");
-            ValidateValleyPassScript(script);
+            var startDialog = ValleyPassLeaderAction(script, "35fad27d", "StartDialogAction", "046a842a", ValleyPassDialogue, ValleyPassCallback);
+            if ((bool?)BppcScriptConstant(startDialog, "_shouldWaitForFinish") != true)
+                throw new InvalidDataException("The Valley Pass entry script no longer waits for its dialogue to finish.");
             var (volumeCenter, volumeYaw, bounds) = BppcLeaderGeometry(script, ValleyPassSlot, expectedShape: 1);
             var (activationCenter, activationRadius) = BridgeInspectionSphere(script["activeShapeList"], 58f);
             if (!CommVectorMatches(activationCenter, volumeCenter))
@@ -112,6 +114,7 @@ namespace AnimeStudio.CLI
             AddDestination("e1m5_q#3", "ma_e1m5_3", "56c60534");
             AddDestination("e1m5_q#4", "ma_e1m5_4", "7435986b");
             AddDestination("e1m5_q#4d5", "ma_e1m5_4d5", "38ea9270");
+            AddValleyPassRoadArrival(jsonDir, quests, routes);
 
             void AddDestination(string quest, string area, string condition) =>
                 routes.Add(quest, ValleyPassArrival(quests[quest], jsonDir, ValleyPassDestination,
@@ -194,7 +197,7 @@ namespace AnimeStudio.CLI
             return (side, levels);
         }
 
-        internal static void ValidateValleyPassScript(JToken script)
+        private static JToken ValleyPassLeaderAction(JToken script, string headerUid, string actionType, string actionUid, string dialogue, string callbackEvent)
         {
             var map = script["actionMap"]?["dataMap"];
             var enter = Only(map?["headerList"]);
@@ -204,7 +207,7 @@ namespace AnimeStudio.CLI
             var stage = getters.SingleOrDefault(row => (int?)row["_ID"] == 0);
             var dialog = actions.SingleOrDefault(row => (int?)row["_ID"] == 3);
             var callback = actions.SingleOrDefault(row => (int?)row["_ID"] == 4);
-            if (!BridgeInspectionNode(enter, "ScriptEvent_OnLeaderEnterTriggerVolume", 2, false) || (string?)enter?["_uid"] != "35fad27d" ||
+            if (!BridgeInspectionNode(enter, "ScriptEvent_OnLeaderEnterTriggerVolume", 2, false) || (string?)enter?["_uid"] != headerUid ||
                 (int?)enter["_nextID"] != 3 || (int?)enter["_triggerActiveDuring"] != 0 || (int?)enter["_triggerTarget"] != 0 ||
                 (bool?)enter["_filterMode"] != true || (int?)BppcScriptConstant(enter, "_triggerSlotIdFilter") != ValleyPassSlot ||
                 (int?)enter["_validate"]?["paramSource"] != -1 || (int?)enter["_validate"]?["idRef"] != 1 ||
@@ -212,10 +215,11 @@ namespace AnimeStudio.CLI
                 (int?)equals?["_valueA"]?["idRef"] != 0 || (int?)BppcScriptConstant(equals, "_valueB") != 0 ||
                 !BridgeInspectionNode(stage, "GetLevelScriptStage", 0, false) || (int?)stage?["_scriptPtr"]?["paramSource"] != 1002 ||
                 (int?)stage?["_scriptPtr"]?["constValue"]?["scriptId"] != 0 || (int?)stage?["_scriptPtr"]?["constValue"]?["levelId"] != 0 ||
-                !BridgeInspectionNode(dialog, "StartDialogAction", 3, true) || (string?)dialog?["_uid"] != "046a842a" ||
-                (int?)dialog["_nextID"] != 4 || (string?)BppcScriptConstant(dialog, "_dialogId") != ValleyPassDialogue ||
-                (bool?)BppcScriptConstant(dialog, "_shouldWaitForFinish") != true || !BridgeInspectionCallback(callback, 4, ValleyPassCallback))
-                throw new InvalidDataException("The Valley Pass leader entry no longer waits for the stage-zero dialogue and then its argument-free callback.");
+                !BridgeInspectionNode(dialog, actionType, 3, true) || (string?)dialog?["_uid"] != actionUid ||
+                (int?)dialog["_nextID"] != 4 || (string?)BppcScriptConstant(dialog, "_dialogId") != dialogue ||
+                !BridgeInspectionCallback(callback, 4, callbackEvent))
+                throw new InvalidDataException($"Valley Pass script {script["scriptId"]} no longer binds stage-zero leader entry to {dialogue} and {callbackEvent}.");
+            return dialog;
         }
 
         internal static (JArray Paths, JArray Finishes) ValleyPassDialoguePaths(JObject graph, JToken options)
