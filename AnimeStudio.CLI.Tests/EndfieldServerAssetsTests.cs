@@ -22,6 +22,7 @@ internal static class EndfieldServerAssetsTests
             TestRefiningDialogue(root);
             TestRefiningHandoffCallback();
             TestRefiningTravel();
+            TestValleyBppcGate(root);
             TestRefiningPlacement(root);
             TestRefiningProduction(root);
             TestRefiningGuide(root);
@@ -685,6 +686,133 @@ internal static class EndfieldServerAssetsTests
 
         JObject Export() => EndfieldServerAssets.RefiningTravel(script, "dlg_e1m3_4", "map01_lv001", poses,
             "e1m3_q#72", "19141eac", "e1m3_q#67");
+    }
+
+    private static void TestValleyBppcGate(string root)
+    {
+        const string level = "map01_lv001";
+        const string access = "e1m3_q#10";
+        const string repair = "e1m3_q#11";
+        const string open = "e1m3_q#55";
+        const string door = "int_fix_map01_lv001_destroyed_door";
+        const string gateSwitch = "int_switch_lock";
+        const ulong doorId = 2100021157;
+        const ulong switchId = 2100021158;
+        var json = Path.Combine(root, "bppc-gate-json");
+        var tables = Path.Combine(root, "bppc-gate-tables");
+        Expect(EndfieldServerAssets.ValleyBppcGate(tables, json)["gate"]?.Type == JTokenType.Null,
+            "a release without the Valley mission exports no BPPC gate");
+        var mission = new JObject
+        {
+            ["missionId"] = "e1m3", ["levelId"] = level, ["scope"] = 0, ["mainPathQuests"] = new JArray(access, repair, open),
+            ["questDic"] = new JObject { [repair] = Quest(repair, "b8941d73", access, 21157), [open] = Quest(open, "2a415da4", repair, 21158) },
+        };
+        Write(Path.Combine(json, "MissionRuntimeAsset", "e1m3.json"), mission.ToString());
+        Write(Path.Combine(json, "LevelConfig", level + ".json"),
+            """{"m_id":"map01_lv001","m_idNum":21,"m_scope":1,"m_isDimensionLevel":false}""");
+        var layer = new JObject { ["sceneId"] = level, ["levelIdNum"] = 21, ["interactives"] = new JArray(), ["interactiveLockData"] = new JArray() };
+        var briefs = new JObject();
+        foreach (var (id, templateId, radius, offset, positionX, lockType) in new[]
+        {
+            (doorId, door, 5f, 0f, 1f, 3), (switchId, gateSwitch, 1.2f, 0.2f, 2f, 1),
+        })
+        {
+            var placed = JObject.Parse("""
+                {"entityType":32,"createState":0,"isClientOnly":false,"isLocked":false,"properties":[],
+                 "progressLockCondition":{"$type":"Beyond_Gameplay_SimpleConditionCheckQuestState","questId":"e1m3_q#10","compareOperator":0,"compareTarget":3}}
+                """);
+            placed["levelLogicId"] = id;
+            placed["entityDataIdKey"] = templateId;
+            placed["dependencyGroupId"] = doorId;
+            placed["position"] = new JObject { ["x"] = positionX, ["y"] = 0, ["z"] = 0 };
+            placed["rotation"] = new JObject { ["x"] = 0, ["y"] = 0, ["z"] = 0 };
+            if (id == switchId)
+                placed["componentProperties"] = new JArray
+                {
+                    new JArray(162, new JArray(Property("is_do_once", 1, 1), Property("target_list", 14, (long)doorId))),
+                };
+            ((JArray)layer["interactives"]!).Add(placed);
+            ((JArray)layer["interactiveLockData"]!).Add(new JObject
+            {
+                ["logicIdGlobal"] = id,
+                ["locks"] = new JArray(new JObject
+                {
+                    ["unlockType"] = lockType, ["skipSubmitBoard"] = false,
+                    ["submitId"] = id == doorId ? new JValue("submit_e1m3_crystalshell") : JValue.CreateNull(),
+                }),
+            });
+            briefs[id.ToString()] = new JObject
+            {
+                ["entityType"] = 32, ["detailId"] = templateId,
+                ["position"] = placed["position"]!.DeepClone(), ["rotation"] = placed["rotation"]!.DeepClone(),
+            };
+            var components = new JArray(new JObject
+            {
+                ["$type"] = "Beyond_Gameplay_Core_TriggerObserverComponentData",
+                ["propertyList"] = new JArray(Property("shape", 3, 2), Property("radius", 5, BitConverter.SingleToInt32Bits(radius)),
+                    Property("center", 11, 0, BitConverter.SingleToInt32Bits(offset), 0)),
+            });
+            if (id == switchId)
+                components.Add(new JObject { ["$type"] = "Beyond_Gameplay_Core_InteractiveSwitchLockComponentData" });
+            var template = new JObject
+            {
+                ["id"] = templateId, ["propertyKeyToIdMap"] = new JObject { ["state"] = 2 },
+                ["saveProperties"] = new JArray(Property("state", 3, 0)), ["componentList"] = components,
+            };
+            Write(Path.Combine(json, "Interactive", "InteractiveData", "data_" + templateId + ".json"), template.ToString());
+        }
+        var layerPath = Path.Combine(json, "LevelData", level, level + "_lv_data_sub_02.json");
+        Write(layerPath, layer.ToString());
+        Write(Path.Combine(json, "GameplayConfig", "WorldEntityRegistry.json"), new JObject { ["worldEntityBriefInfos"] = briefs }.ToString());
+        var submit = JObject.Parse("""
+            {"submit_e1m3_crystalshell":{"submitId":"submit_e1m3_crystalshell","paramData":[{"type":1,"paramList":[
+              {"realType":0,"valueType":0,"valueStringList":["item_crystal_shell"]},{"realType":0,"valueType":0,"valueIntList":[5]}]}]}}
+            """);
+        var submitPath = Path.Combine(tables, "SubmitItem.json");
+        Write(submitPath, submit.ToString());
+        Write(Path.Combine(tables, "ItemTable.json"), """{"item_crystal_shell":{"id":"item_crystal_shell","type":8,"maxBackpackStackCount":50}}""");
+        Write(Path.Combine(tables, "ItemTypeTable.json"), """{"8":{"itemType":8,"storageSpace":3}}""");
+
+        var gate = EndfieldServerAssets.ValleyBppcGate(tables, json)["gate"]!;
+        Expect((int?)gate["count"] == 5 && (ulong?)gate["door"]?["actorId"] == doorId &&
+            (float?)gate["switchActor"]?["yOffset"] == 0.2f && (string?)gate["open"]?["predecessor"] == repair,
+            "the BPPC binding exports the exact repair and switch connection, cost and observer offset");
+        var target = (JArray)layer["interactives"]![1]!["componentProperties"]![0]![1]![1]!["value"]!["valueArray"]!;
+        target.Add(new JObject { ["valueBit64"] = switchId });
+        Write(layerPath, layer.ToString());
+        Expect(Throws(() => EndfieldServerAssets.ValleyBppcGate(tables, json)), "a switch with extra targets cannot open the BPPC gate");
+        target.RemoveAt(1);
+        Write(layerPath, layer.ToString());
+        submit["submit_e1m3_crystalshell"]!["paramData"]![0]!["paramList"]![1]!["valueIntList"]![0] = 4;
+        Write(submitPath, submit.ToString());
+        Expect(Throws(() => EndfieldServerAssets.ValleyBppcGate(tables, json)), "a changed payment fails the BPPC binding");
+
+        static JObject Property(string key, int kind, params long[] raw) => new()
+        {
+            ["key"] = key, ["value"] = new JObject
+            {
+                ["type"] = kind, ["valueArray"] = new JArray(raw.Select(value => new JObject { ["valueBit64"] = value })),
+            },
+        };
+
+        static JObject Quest(string id, string condition, string predecessor, int target) => new()
+        {
+            ["questId"] = id, ["objectiveConditionNum"] = 1, ["rewardId"] = "", ["overrideLevelId"] = false,
+            ["prevQuestIdList"] = new JArray(predecessor), ["objectiveList"] = new JArray(new JObject
+            {
+                ["condition"] = new JObject
+                {
+                    ["$type"] = "Beyond.Gameplay.GameConditionServerPlaceHolder, Gameplay.Beyond",
+                    ["uniqueId"] = condition, ["scopeMask"] = 1, ["useCurrentScope"] = false, ["useGraphScope"] = true,
+                    ["_comparer"] = new JObject { ["constValue"] = 0 }, ["_progressToCompare"] = new JObject { ["constValue"] = 1 },
+                },
+                ["trackingInfoList"] = new JArray(new JObject
+                {
+                    ["$type"] = "Beyond.Gameplay.EntityTrackingInfo, Gameplay.Beyond", ["sceneId"] = "map01_lv001",
+                    ["entityLogicId"] = target, ["trackScriptEntity"] = false, ["useFilterCondition"] = false,
+                }),
+            }),
+        };
     }
 
     private static void TestRefiningPlacement(string root)
