@@ -10,6 +10,8 @@ namespace AnimeStudio.CLI
     internal static partial class EndfieldServerAssets
     {
         private const string EquipmentEnhancementGuide = "guide_group_equip_enhance";
+        private const string SubPacLoaderGuide = "guide_group_loader_e1m6";
+        private const string SubPacLoaderQuest = "e1m6_q#5d1";
         private const string TeamGuide = "guide_group_team";
         private const string ValleyMapGuide = "guide_group_map";
         private const string RefiningGuide = "guide_group_open_furnance";
@@ -31,6 +33,7 @@ namespace AnimeStudio.CLI
             AddRoute(routes, missions, guideAssets, "e1m3", OpenGrinderQuest, OpenGrinderGuide);
             AddRoute(routes, missions, guideAssets, "e1m3", SemyonWeaponQuest, SemyonWeaponGuide);
             AddRoute(routes, missions, guideAssets, BridgeMission, BridgeAdventureQuest, BridgeAdventureGuide);
+            AddRoute(routes, missions, guideAssets, ValleyCampMission, SubPacLoaderQuest, SubPacLoaderGuide);
             return new JObject { ["routes"] = routes };
         }
 
@@ -38,22 +41,23 @@ namespace AnimeStudio.CLI
             string groupId)
         {
             var needsMobile = groupId is TeamGuide or ValleyMapGuide or CharacterLevelGuide or GrinderGuideGroup or SemyonWeaponGuide or BridgeAdventureGuide;
-            var keyedGuide = groupId is TeamGuide or ValleyMapGuide or RefiningGuide or MiningGuide or SemyonWeaponGuide;
+            var keyedGuide = groupId is SubPacLoaderGuide or TeamGuide or ValleyMapGuide or RefiningGuide or MiningGuide or SemyonWeaponGuide;
             var keyCount = groupId switch { RefiningGuide => 3, SemyonWeaponGuide => 2, _ => keyedGuide ? 1 : 0 };
             var missionFile = Path.Combine(missions, missionId + ".json");
             if (!File.Exists(missionFile))
                 return;
 
             var mission = Data(missionFile);
-            var quest = mission["questDic"]?[questId];
+            var quests = Pairs(mission["questDic"], missionFile).ToDictionary(row => row.Key, row => row.Value, StringComparer.Ordinal);
+            var quest = quests.GetValueOrDefault(questId);
             var mainPath = mission["mainPathQuests"] as JArray;
-            if ((groupId is CharacterLevelGuide or MiningGuide or GrinderGuideGroup or OpenGrinderGuide or SemyonWeaponGuide or BridgeAdventureGuide) &&
+            if ((groupId is CharacterLevelGuide or MiningGuide or GrinderGuideGroup or OpenGrinderGuide or SemyonWeaponGuide or BridgeAdventureGuide or SubPacLoaderGuide) &&
                 quest == null && mainPath?.Values<string>().Contains(questId) != true)
                 return;
             var predecessors = quest?["prevQuestIdList"] as JArray;
             if (quest?["objectiveList"] is not JArray { Count: 1 } objectives ||
                 (int?)quest["objectiveConditionNum"] != 1 || (string?)quest["rewardId"] != "" ||
-                predecessors is not { Count: 1 } || mission["questDic"]?[(string)predecessors[0]!] == null)
+                predecessors is not { Count: 1 } || !quests.ContainsKey((string)predecessors[0]!))
                 throw new InvalidDataException($"{groupId} needs one authored predecessor and one unrewarded objective.");
             var condition = objectives[0]["condition"];
             if (groupId == GrinderGuideGroup) condition = GrinderGuideObjective(condition);
@@ -64,6 +68,11 @@ namespace AnimeStudio.CLI
                 (string?)mission["missionId"] != missionId || (string?)mission["levelId"] is not { Length: > 0 } levelId ||
                 (bool?)quest["overrideLevelId"] == true)
                 throw new InvalidDataException($"{groupId} no longer matches its quest completion contract.");
+            if (groupId == SubPacLoaderGuide && ((string?)predecessors[0] != SubPacLessonQuest || levelId != ValleyPassDestination ||
+                conditionId != "d7c69549" || (int?)condition["scopeMask"] != 1 || (bool?)condition["useGraphScope"] != true ||
+                (bool?)condition["useCurrentScope"] != false || mainPath == null ||
+                mainPath.Zip(mainPath.Skip(1)).Count(pair => (string?)pair.First == SubPacLessonQuest && (string?)pair.Second == questId) != 1))
+                throw new InvalidDataException("The Sub-PAC Loader guide no longer follows the authored factory introduction.");
             if (groupId == ValleyMapGuide && ((string?)predecessors[0] != "e1m2_q#15" || levelId != "map01_lv001" ||
                 mission["mainPathQuests"] is not JArray { Count: > 0 } path || (string?)path.Last != questId))
                 throw new InvalidDataException($"{groupId} is no longer the final Valley reboot quest after e1m2_q#15.");
@@ -220,6 +229,11 @@ namespace AnimeStudio.CLI
                         throw new InvalidDataException($"Guide asset {file} no longer follows the authored Adventure Book panels and mission close.");
                     closeMissionId = missionId;
                 }
+                else if (groupId == SubPacLoaderGuide)
+                {
+                    if (closeRid != -2 || references == null || !HasSubPacLoaderPath(asset, name, steps, references, startId, rule))
+                        throw new InvalidDataException($"Guide asset {file} no longer follows the authored Sub-PAC Loader panels and ore selection.");
+                }
                 else if (closeRid != -2 || (string?)start?["waitPanelOpenName"] != "EquipTech" ||
                          !RuleIs(rule, "OnUIPanelOpen", "Beyond.Gameplay.Conditions") ||
                          (int?)rule?["data"]?["_panelId"]?["paramSource"] != 0 ||
@@ -229,7 +243,7 @@ namespace AnimeStudio.CLI
                 }
             }
             if (!variants.Contains(groupId) || !variants.Contains(groupId + "_ct") ||
-                (needsMobile && !variants.Contains(groupId + "_mb")) || ((groupId is RefiningGuide or MiningGuide or OpenGrinderGuide) && variants.Count != 2))
+                (needsMobile && !variants.Contains(groupId + "_mb")) || ((groupId is RefiningGuide or MiningGuide or OpenGrinderGuide or SubPacLoaderGuide) && variants.Count != 2))
                 throw new InvalidDataException($"The configured device variants of {groupId} are needed in {guideAssets}.");
 
             var route = new JObject
@@ -245,7 +259,7 @@ namespace AnimeStudio.CLI
                     TeamGuide => new JArray(5),
                     ValleyMapGuide => new JArray(0, 2),
                     BridgeAdventureGuide => new JArray(652),
-                    RefiningGuide or CharacterLevelGuide or MiningGuide or GrinderGuideGroup or OpenGrinderGuide or SemyonWeaponGuide => new JArray(),
+                    RefiningGuide or CharacterLevelGuide or MiningGuide or GrinderGuideGroup or OpenGrinderGuide or SemyonWeaponGuide or SubPacLoaderGuide => new JArray(),
                     _ => new JArray(67, 253),
                 },
                 ["keyStep"] = keyedGuide,
@@ -253,7 +267,50 @@ namespace AnimeStudio.CLI
             };
             if (closeMissionId != null)
                 route["closeMissionId"] = closeMissionId;
+            if (groupId == SubPacLoaderGuide) route["selectorItemId"] = "item_originium_ore";
             routes.Add(groupId, route);
+        }
+
+        private static bool HasSubPacLoaderPath(JToken asset, string name, JArray steps, JArray references, int? start, JToken? rule)
+        {
+            var controller = name == SubPacLoaderGuide + "_ct";
+            var origin = asset["$animestudio"];
+            if ((long?)origin?["pathId"] != (controller ? 7059847054828096149L : -6056366348461270149L) ||
+                (int?)origin?["classId"] != 114 || (string?)origin?["name"] != name ||
+                (bool?)origin?["managedReferencesRegistryFullyDecoded"] != true || start != 2 ||
+                (int?)asset["groupInfo"]?["clientEndActionId"] != -1 || (int?)asset["groupInfo"]?["needFlushSync"] != 0 ||
+                asset["branchInfos"]?["_keyData"] is not JArray { Count: 0 } || asset["branchInfos"]?["_valueData"] is not JArray { Count: 0 } ||
+                !MainGuideRule(rule, "OnUIPanelOpen", "Beyond.Gameplay.Conditions") ||
+                (string?)Constant(rule, "_panelId") != "FacUnloader" || (int?)Constant(rule, "_needWaitAnimation") != 0 ||
+                (string?)Constant(rule, "_topPhaseId") != "" || steps.Count != 4)
+                return false;
+
+            string[] panels = ["FacUnloader", "FacUnloaderSelect", "", ""];
+            string[] actions = ["fac_valve_switch_select_item", "navigation_target_click", "", "common_cancel"];
+            for (var i = 0; i < steps.Count; ++i)
+            {
+                var step = steps[i];
+                var action = controller ? actions[i] : "";
+                if ((int?)step["id"] != i + 2 || (int?)step["nextStepId"] != (i == 3 ? -1 : i + 3) ||
+                    (int?)step["isKeyStep"] != (i == 1 ? 1 : 0) || (string?)step["waitPanelOpenName"] != panels[i] ||
+                    (long?)step["startCondition"]?["rid"] != -2 || (string?)step["enableActionId"] != action ||
+                    (int?)step["endActionId"] != (i == 3 ? 6 : -1))
+                    return false;
+                var finishRid = (long?)step["finishCondition"]?["rid"];
+                if (action.Length == 0)
+                {
+                    if (finishRid != -2) return false;
+                }
+                else
+                {
+                    var finish = references.SingleOrDefault(r => (long?)r["rid"] == finishRid);
+                    if (!MainGuideRule(finish, "OnPlayerActionTriggerOnly", "Beyond.Gameplay.Conditions") ||
+                        (string?)Constant(finish, "_actionId") != action)
+                        return false;
+                }
+            }
+            return (string?)Only(steps[1]["uiHighlightInfos"])?["path"] ==
+                "FacUnloaderSelectPanel/Depot/Content/DepotContent/ItemList/Container/Item_item_originium_ore";
         }
 
         private static bool HasBridgeAdventureGuidePath(JToken asset, string name, JArray steps, int? start)

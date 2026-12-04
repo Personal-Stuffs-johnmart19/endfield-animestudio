@@ -581,7 +581,7 @@ internal static class Program
                 Directory.CreateDirectory(mountedServer);
                 Field<TextBox>(serverAssets, "_source").Text = mounted;
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
-                Field<TextBox>(serverAssets, "_tables").Text = "";
+                Field<TextBox>(serverAssets, "_tables").Text = "FactoryItemTable";
                 Field<TextBox>(serverAssets, "_configs").Text =
                     "QuestGuideRoutes, RefiningProduction, QuestArrivals, MissionDefinitions, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection, ValleyBridgePower, ValleyPassEntry, ValleyPassRoad, ValleyCampBriefing, ValleySubPac";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
@@ -590,6 +590,15 @@ internal static class Program
                 WaitFor(() => start.Enabled, 120_000);
                 var dir = Path.Combine(mountedServer, "assets", "configs");
                 var routes = ReadConfig("QuestGuideRoutes")["routes"];
+                var factoryItems = JArray.Parse(File.ReadAllText(Path.Combine(mountedServer, "assets", "tables", "FactoryItemTable.json")));
+                var originium = factoryItems.Single(row => (string?)row["Key"] == "item_originium_ore")["Value"];
+                Expect((bool?)originium?["showInUnloader"] == true && (int?)originium["phaseType"] == 1,
+                    "the mounted GUI exports the source table that makes the tutorial ore selectable");
+                var loader = routes?["guide_group_loader_e1m6"];
+                Expect((string?)loader?["questId"] == "e1m6_q#5d1" && (string?)loader["predecessor"] == "e1m6_q#5" &&
+                    (string?)loader["conditionId"] == "d7c69549" && (string?)loader["levelId"] == "map01_lv002" &&
+                    (bool?)loader["keyStep"] == true && (string?)loader["selectorItemId"] == "item_originium_ore",
+                    "the mounted GUI preserves the Loader guide and its authored Originium Ore key step");
                 var route = routes?["guide_group_open_grinder"];
                 var production = ReadConfig("RefiningProduction");
                 Expect((string?)route?["conditionId"] == "807c2315" && (bool?)route["keyStep"] == false && (string?)route["closeMissionId"] == "e1m3",
