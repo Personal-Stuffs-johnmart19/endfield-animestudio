@@ -80,6 +80,24 @@ namespace AnimeStudio.CLI
             Need(tier.Any(box => position.Select((n, axis) => n >= (int)box["start"]![axis]! &&
                 (long)n + size[axis] <= (long)(int)box["start"]![axis]! + (int)box["size"]![axis]!).All(inBounds => inBounds)),
                 "hub footprint in the first tier");
+            const string pylonId = "power_diffuser_1";
+            const string pylonItem = "item_port_power_diffuser_1";
+            var pylon = Read(Path.Combine(tables, "FactoryBuildingTable.json"))[pylonId]!;
+            var pole = Read(Path.Combine(tables, "FactoryPowerPoleTable.json"))[pylonId]!;
+            var pylonRange = pylon["range"]!;
+            var padding = Vector(pole["rangeExtend"]!);
+            var pylonSize = new[] { (int)pylonRange["width"]!, (int)pylonRange["height"]!, (int)pylonRange["depth"]! };
+            Need((string?)pylon["id"] == pylonId && (int?)pylon["type"] == 23 &&
+                (bool?)pylon["onlyShowOnMain"] == false && (bool?)pylon["needPower"] == true &&
+                (bool?)pylon["canDelete"] == true && (long?)pylon["powerConsume"] == 0 &&
+                (string?)Read(Path.Combine(tables, "FactoryBuildingItemTable.json"))[pylonItem]?["buildingId"] == pylonId &&
+                (string?)pole["id"] == pylonId && (bool?)pole["autoConnect"] == false &&
+                (bool?)pole["defaultEnableDiffuser"] == true && (bool?)pole["defaultCanBeWireStart"] == false &&
+                Vector(pylonRange).All(n => n == 0) && pylonSize.All(n => n > 0) &&
+                padding.All(n => n > 0 && n == MathF.Truncate(n)), "exterior Pylon");
+            var hubWireRange = WireLimit(template, true);
+            _ = WireLimit(pylonId, false);
+
             return new JObject { ["placement"] = new JObject
             {
                 ["sceneId"] = scene,
@@ -101,7 +119,35 @@ namespace AnimeStudio.CLI
                 ["powerStorageCapacity"] = (long)h["powerStorageCapacity"]!,
                 ["inputPorts"] = PortIndices(b, "inputPorts"),
                 ["outputPorts"] = PortIndices(b, "outputPorts"),
+                ["pylon"] = new JObject
+                {
+                    ["templateId"] = pylonId,
+                    ["itemId"] = pylonItem,
+                    ["size"] = new JArray(pylonSize),
+                    ["padding"] = new JArray(padding.Select(n => checked((int)n))),
+                    ["hubWireRange"] = hubWireRange,
+                },
             } };
+
+            float WireLimit(string building, bool output)
+            {
+                var wrapper = (string?)Read(Path.Combine(tables, "InteractiveFacWrapperTable.json"))[building]?["interactiveTemplateId"];
+                Need(!string.IsNullOrEmpty(wrapper) && Path.GetFileName(wrapper) == wrapper, "wire wrapper");
+                var data = Data(Path.Combine(json, "Interactive", "InteractiveData", "data_" + wrapper + ".json"));
+                var properties = ((JArray)data["configProperties"]!).ToDictionary(p => (string)p["key"]!, p => p["value"]!);
+                Need((string?)data["id"] == wrapper && Bits("allow_output", 1) == (output ? 1 : 0) &&
+                    Bits("ignore_in_power_net", 1) == 1, "wire endpoint direction");
+                var distance = BitConverter.Int32BitsToSingle(checked((int)Bits("max_length", 5)));
+                Need(float.IsFinite(distance) && distance > 0, "wire range");
+                return distance;
+
+                long Bits(string key, int type)
+                {
+                    var property = properties[key];
+                    Need((int?)property["type"] == type, key);
+                    return (long)property["valueArray"]!.Single()["valueBit64"]!;
+                }
+            }
 
             static float[] Vector(JToken p) => new[] { (float)p["x"]!, (float)p["y"]!, (float)p["z"]! };
             static JArray PortIndices(JToken row, string key) =>
