@@ -97,6 +97,25 @@ namespace AnimeStudio.CLI
                 padding.All(n => n > 0 && n == MathF.Truncate(n)), "exterior Pylon");
             var hubWireRange = WireLimit(template, true);
             _ = WireLimit(pylonId, false);
+            const string relayId = "power_pole_2";
+            const string relayItem = "item_port_power_pole_2";
+            var relay = Read(Path.Combine(tables, "FactoryBuildingTable.json"))[relayId]!;
+            var relayPole = Read(Path.Combine(tables, "FactoryPowerPoleTable.json"))[relayId]!;
+            var relayRange = relay["range"]!;
+            var relaySize = new[] { (int)relayRange["width"]!, (int)relayRange["height"]!, (int)relayRange["depth"]! };
+            var relayRecipe = Read(Path.Combine(tables, "FactoryHubCraftTable.json"))[relayId]!;
+            var relayKit = Only(relayRecipe["outcomes"]);
+            Need((string?)relay["id"] == relayId && (int?)relay["type"] == 2 &&
+                (bool?)relay["onlyShowOnMain"] == false && (bool?)relay["canDelete"] == true &&
+                (bool?)relay["needPower"] == true && (long?)relay["powerConsume"] == 0 &&
+                relay["placeDomains"]!.Values<string>().Contains(chapterId) && !relay["placeLevels"]!.Any() &&
+                (string?)Read(Path.Combine(tables, "FactoryBuildingItemTable.json"))[relayItem]?["buildingId"] == relayId &&
+                (string?)relayPole["id"] == relayId && (bool?)relayPole["autoConnect"] == false &&
+                (bool?)relayPole["defaultEnableDiffuser"] == false && (bool?)relayPole["defaultCanBeWireStart"] == true &&
+                (bool?)relayRecipe["defaultUnlock"] == true && (int?)relayRecipe["usableLevel"] == 1 &&
+                (string?)relayKit?["id"] == relayItem && (int?)relayKit?["count"] == 1 &&
+                Vector(relayRange).All(n => n == 0) && relaySize.All(n => n > 0), "exterior Relay Tower");
+            var relayWireRange = WireLimit(relayId, true);
 
             return new JObject { ["placement"] = new JObject
             {
@@ -126,6 +145,13 @@ namespace AnimeStudio.CLI
                     ["size"] = new JArray(pylonSize),
                     ["padding"] = new JArray(padding.Select(n => checked((int)n))),
                     ["hubWireRange"] = hubWireRange,
+                },
+                ["relay"] = new JObject
+                {
+                    ["templateId"] = relayId,
+                    ["itemId"] = relayItem,
+                    ["size"] = new JArray(relaySize),
+                    ["wireRange"] = relayWireRange,
                 },
             } };
 
