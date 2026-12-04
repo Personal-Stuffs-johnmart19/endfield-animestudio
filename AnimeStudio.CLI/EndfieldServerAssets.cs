@@ -53,6 +53,7 @@ namespace AnimeStudio.CLI
             ["RefiningProduction.json"] = "Refining Unit normal formula group, factory items and activity limits: solid production recipes",
             ["ValleyBppcGate.json"] = "Valley mission, interactive placements and templates, world registry and item turn-in tables: BPPC gate",
             ["ValleyBppcArrival.json"] = "Valley mission, leader trigger, rooted dialogue and level script travel: BPPC arrival",
+            ["ValleyBppcInvestigation.json"] = "Valley mission and level scripts: BPPC investigation leader triggers and callbacks",
             ["NpcProxyDefinitions.json"] = "GameplayConfig/NpcProxy{,ExData}Table.json: proxy numbers, placements and ordered dialogue variants",
         };
 
@@ -81,6 +82,7 @@ namespace AnimeStudio.CLI
                                             (Refining Unit and Electric Pylon placement), RefiningProduction (normal solid recipes),
                                             ValleyBppcGate (repair and switch actors, quest objectives and item turn-in),
                                             ValleyBppcArrival (leader trigger, dialogue choices and travel callbacks),
+                                            ValleyBppcInvestigation (ordered corridor checkpoints and callbacks),
                                             NpcProxyDefinitions
                                             (proxy IDs, optional placements and dialogue variants), MissionGuideBindings
                                             (quest guide hooks and completion conditions), SnsDialogGraph (SNS
@@ -408,6 +410,8 @@ namespace AnimeStudio.CLI
                     return ValleyBppcGate(tableDir, jsonDir);
                 case "ValleyBppcArrival":
                     return ValleyBppcArrival(jsonDir, storyDir);
+                case "ValleyBppcInvestigation":
+                    return ValleyBppcInvestigation(jsonDir);
                 case "DialogIds":
                     return DialogIds(Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json"));
                 case "DialogContracts":

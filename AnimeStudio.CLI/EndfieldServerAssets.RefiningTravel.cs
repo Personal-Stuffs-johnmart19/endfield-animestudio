@@ -17,7 +17,7 @@ namespace AnimeStudio.CLI
         private static JObject LoadRefiningTravel(string json, string level, int scene, string exitQuestId,
             JToken exitCondition, string arrivalQuestId, string dialogue)
         {
-            var script = LoadRefiningScript(json, level, scene, RefiningTravelScript);
+            var script = LoadValleyStoryScript(json, level, scene, RefiningTravelScript);
             var table = Path.Combine(json, "GameplayConfig", "GuideTeleportValidationDataTable.json");
             return RefiningTravel(script, dialogue, level, Data(table)["teleportValidationDatas"], exitQuestId,
                 (string)exitCondition["uniqueId"]!, arrivalQuestId);

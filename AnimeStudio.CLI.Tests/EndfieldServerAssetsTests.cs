@@ -24,6 +24,7 @@ internal static class EndfieldServerAssetsTests
             TestRefiningTravel();
             TestValleyBppcGate(root);
             TestValleyBppcArrival(root);
+            TestValleyBppcInvestigation(root);
             TestRefiningPlacement(root);
             TestRefiningProduction(root);
             TestRefiningGuide(root);
@@ -901,6 +902,57 @@ internal static class EndfieldServerAssetsTests
         actions[2]["_nextID"] = 4;
         script["triggerVolumes"]![0]![1]!["triggerCountLimit"] = 2;
         Expect(Throws(() => EndfieldServerAssets.BppcArrivalTrigger(script)), "a repeatable BPPC trigger fails the binding");
+    }
+
+    private static void TestValleyBppcInvestigation(string root)
+    {
+        Expect(EndfieldServerAssets.ValleyBppcInvestigation(Path.Combine(root, "no-bppc-investigation"))["investigation"]?.Type == JTokenType.Null,
+            "a release without the Valley mission exports no BPPC investigation");
+        var script = JObject.Parse("""
+            {"scriptId":2100130034,"startType":1,"triggerVolumes":[[80003,{
+               "$type":"Beyond_Gameplay_LevelScriptTriggerVolumeDataForLeader","slotId":80003,
+               "triggerCountLimit":1,"waitSrvRes":false,"triggerOnPole":false,"enterCheckOnGround":false,
+               "usePointCheck":false,"exitShapeStartIndex":-1,"shapeList":[{"shapeType":1,
+               "position":{"x":1,"y":2,"z":3},"rotation":{"x":0,"y":312.7868,"z":0},"size":{"x":20,"y":8,"z":6}}]}]],
+             "actionMap":{"dataMap":{"headerList":[{"$type":"ScriptEvent_OnLeaderEnterTriggerVolume","_ID":21,
+               "_nextID":22,"_filterMode":true,"_validate":true,"_triggerSlotIdFilter":80003}],"actionList":[
+                {"$type":"WaitForSeconds","_ID":22,"_nextID":23,"_seconds":2},
+                {"$type":"Split","_ID":23,"_nextID":-1,"_idList":[24,26]},
+                {"$type":"Play3DRadioAndWait","_ID":24,"_nextID":25},
+                {"$type":"PlayRadio","_ID":25,"_nextID":-1},
+                {"$type":"CallServer","_ID":26,"_nextID":-1,"_uid":"231a3f5b","_eventName":"#231a3f5b",
+                 "_waitForCallback":true,"_useCustomEvent":false,"_withEventArgs":false}]}}}
+            """);
+        var graph = script["actionMap"]!["dataMap"]!;
+        var headers = (JArray)graph["headerList"]!;
+        var actions = (JArray)graph["actionList"]!;
+        foreach (var node in headers.Concat(actions))
+        {
+            var type = (string)node["$type"]!;
+            node["$type"] = "Beyond_Gameplay_Actions_" + type;
+            node["scopeMask"] = 1;
+            node["useGraphScope"] = true;
+            node["useCurrentScope"] = type is not ("ScriptEvent_OnLeaderEnterTriggerVolume" or "Split");
+            foreach (var field in new[] { "_validate", "_triggerSlotIdFilter", "_seconds", "_eventName" })
+                if (node[field] is JToken value)
+                    node[field] = new JObject { ["paramSource"] = 0, ["constValue"] = value.DeepClone() };
+        }
+        var (center, yaw, bounds) = Export();
+        Expect(center.SequenceEqual(new[] { 1f, 2f, 3f }) && yaw == 312.7868f &&
+            bounds["box"]!.Values<float>().SequenceEqual(new[] { 10f, 4f, 3f }),
+            "the final BPPC corridor box preserves yaw and halves the authored size");
+        actions[1]["_idList"] = new JArray(24);
+        Expect(Throws(() => Export()), "the BPPC final callback must be reachable beside the radio branch");
+        actions[1]["_idList"] = new JArray(24, 26);
+        var volume = script["triggerVolumes"]![0]![1]!;
+        volume["triggerCountLimit"] = 2;
+        Expect(Throws(() => Export()), "the BPPC corridor leader trigger must be one-shot");
+        volume["triggerCountLimit"] = 1;
+        volume["shapeList"]![0]!["rotation"]!["z"] = 10;
+        Expect(Throws(() => Export()), "a pitched or rolled BPPC box cannot be represented by the yaw-only binding");
+
+        (float[] Center, float Yaw, JObject Bounds) Export() =>
+            EndfieldServerAssets.BppcInvestigationTrigger(script, 2100130034, 80003, "#231a3f5b");
     }
 
     private static void TestRefiningPlacement(string root)

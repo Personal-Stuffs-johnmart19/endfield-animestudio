@@ -84,7 +84,7 @@ namespace AnimeStudio.CLI
                 .Select(JObject.Parse).ToLookup(row => (string?)row["asset_name"], StringComparer.Ordinal);
             var sceneId = (int)level["m_idNum"]!;
             var handoffDialog = Dialog(handoffId, handoff, 6, RefiningHandoffTrigger);
-            var callback = RefiningHandoffCallback(LoadRefiningScript(jsonDir, levelId, sceneId, RefiningHandoffScript), handoffId);
+            var callback = RefiningHandoffCallback(LoadValleyStoryScript(jsonDir, levelId, sceneId, RefiningHandoffScript), handoffId);
             var travel = LoadRefiningTravel(jsonDir, levelId, sceneId, exitQuestId, exitCondition, arrivalQuestId,
                 (string)handoff["condition"]!["_dialogId"]!["constValue"]!);
 
@@ -173,14 +173,14 @@ namespace AnimeStudio.CLI
             }
         }
 
-        private static JToken LoadRefiningScript(string json, string level, int scene, ulong scriptId)
+        private static JToken LoadValleyStoryScript(string json, string level, int scene, ulong scriptId)
         {
             var layer = Data(Path.Combine(json, "LevelData", level, level + "_lv_data_sub_e1m3.json"));
             var brief = (layer["levelScriptBriefDataDict"] as JArray)?.SingleOrDefault(pair =>
                 pair is JArray { Count: 2 } && (ulong?)pair[0] == scriptId)?[1];
             if ((string?)layer["sceneId"] != level || (int?)layer["levelIdNum"] != scene ||
                 (ulong?)brief?["scriptId"] != scriptId || (int?)brief["levelScriptType"] != 1)
-                throw new InvalidDataException($"Refining Unit script {scriptId} is not bound to the Valley mission layer.");
+                throw new InvalidDataException($"Story script {scriptId} is not bound to the Valley mission layer.");
             return Data(Path.Combine(json, "LevelScriptData", level, FormattableString.Invariant($"{scriptId}.json")));
         }
 
