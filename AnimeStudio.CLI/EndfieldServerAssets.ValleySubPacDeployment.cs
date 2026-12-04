@@ -132,13 +132,17 @@ namespace AnimeStudio.CLI
             hub["face"] = hubFace;
             refinery["position"] = new JArray(refineryOrigin);
             refinery["face"] = refineryFace;
+            var belt = Table("FactoryGridBeltTable")["grid_belt_01"];
+            if ((string?)belt?["id"] != "grid_belt_01" || (string?)belt["beltData"]?["itemId"] != "item_log_belt_01" ||
+                (int?)belt["beltData"]?["msPerRound"] is not int beltRound || beltRound <= 0)
+                throw new InvalidDataException("The Sub-PAC solid belt has no valid authored round duration.");
             return new JObject
             {
                 ["chapterId"] = SubPacChapter, ["mapId"] = SubPacMap,
                 ["panel"] = new JObject { ["index"] = 0, ["level"] = 1, ["start"] = new JArray(panelBox.Start), ["size"] = new JArray(panelBox.Size) },
                 ["objective"] = new JObject { ["questId"] = SubPacDeploymentQuest, ["conditionId"] = SubPacDeploymentCondition,
                     ["center"] = new JArray(objectiveCenter), ["half"] = new JArray(objectiveHalf) },
-                ["layoutPolicy"] = "localTutorial", ["hub"] = hub, ["refinery"] = refinery, ["connections"] = connections,
+                ["layoutPolicy"] = "localTutorial", ["hub"] = hub, ["refinery"] = refinery, ["connections"] = connections, ["beltRoundMs"] = beltRound,
             };
 
             JToken Table(string table) => Read(Path.Combine(tableDir, table + ".json"));

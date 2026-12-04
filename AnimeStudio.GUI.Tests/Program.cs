@@ -785,7 +785,7 @@ internal static class Program
                 var subPacObjective = subPacDeployment?["objective"];
                 var subPacHub = subPacDeployment?["hub"];
                 var subPacRefinery = subPacDeployment?["refinery"];
-                Expect((string?)subPacDeployment?["chapterId"] == "domain_1" && (int?)subPacDeployment["mapId"] == 2 &&
+                Expect((string?)subPacDeployment?["chapterId"] == "domain_1" && (int?)subPacDeployment["mapId"] == 2 && (long?)subPacDeployment["beltRoundMs"] == 2000 &&
                     (int?)subPacPanel?["index"] == 0 && (int?)subPacPanel["level"] == 1 &&
                     subPacPanel["start"]?.Values<int>().SequenceEqual(new[] { -732, 104, 190 }) == true &&
                     subPacPanel["size"]?.Values<int>().SequenceEqual(new[] { 27, 50, 24 }) == true &&
