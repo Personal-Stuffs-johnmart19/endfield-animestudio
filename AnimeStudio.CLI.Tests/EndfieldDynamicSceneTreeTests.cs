@@ -25,7 +25,8 @@ internal static class EndfieldDynamicSceneTreeTests
         Expect(Throws(() => EndfieldDynamicSceneTrees.Decode("map01", new Dictionary<string, byte[]> { ["a"] = Chunk(99, position) })), "another chunk version is rejected");
         Expect(Throws(() => EndfieldDynamicSceneTrees.Decode("map01", new Dictionary<string, byte[]> { ["a"] = chunk, ["b"] = chunk })), "a grid in two chunks is rejected");
         TestInteractiveStates();
-        TestInteractiveResume(writeVfsBlock);
+        TestMissionControls();
+        TestPlacementResume(writeVfsBlock);
     }
 
     private const ulong WatchedId = 0xFEDCBA9876543210;
@@ -79,7 +80,76 @@ internal static class EndfieldDynamicSceneTreeTests
         [33] = new Structs(Words(84, 1, 0, 0, 0, 9, 0, 2)),
     };
 
-    private static void TestInteractiveResume(Action<string, string, byte[]> writeVfsBlock)
+    private static void TestMissionControls()
+    {
+        const string componentPath = "Scene/map01/fb_main_1_0_0.bytes";
+        const string conditionPath = "Scene/map01/fb_main_2_0_0.bytes";
+        const string ownerPath = "Scene/map01/fb_main_3_0_0.bytes";
+
+        byte[] Component(int kind = 14, int conditionGrid = 8, int count = 2) => Write(new Table
+        {
+            [0] = 100,
+            [3] = new Tables(new Table { [0] = 42, [27] = new Structs(Words(32, 0, kind, conditionGrid, 1, count, 4, 1, 2)) }),
+            [4] = new Strings("not-the-condition-owner"),
+        });
+        byte[] Conditions(int idIndex = 1) => Write(new Table
+        {
+            [0] = 100,
+            [3] = new Tables(new Table { [0] = 8, [16] = new Structs(Words(16, 2, 0, 0, 0), Words(16, 0, 1, 3, 1), Words(16, idIndex, 0, 2, 0)) }),
+            [4] = new Strings("e1m4_q#16", "e1m4", "skipped"),
+        });
+        byte[] Owner(int ordinal = 0)
+        {
+            var identity = new byte[16];
+            BinaryPrimitives.WriteUInt64LittleEndian(identity, OwnerId);
+            BinaryPrimitives.WriteUInt64LittleEndian(identity.AsSpan(8), OverrideId);
+            return Write(new Table
+            {
+                [0] = 100,
+                [3] = new Tables(new Table
+                {
+                    [0] = 9,
+                    [5] = new Structs(Words(16, 0, 25, 42, ordinal), Words(16, 0, 15, 9, 0)),
+                    [17] = new Structs(identity),
+                    [33] = new Structs(Words(84, 1, 0, 0, 0, 9, 0, 2)),
+                }),
+            });
+        }
+
+        var chunks = new Dictionary<string, byte[]> { [componentPath] = Component(), [conditionPath] = Conditions(), [ownerPath] = Owner() };
+        var control = EndfieldDynamicSceneTrees.DecodeMissionControls("map01", chunks).Single();
+        Expect(control.Chunk == componentPath && control.Grid == 42 && control.Ordinal == 0 &&
+            control.CompareType == 1 && control.ToBeTrue == 2, "the mission control's authored numeric fields are retained");
+        var quest = control.Conditions[0];
+        var mission = control.Conditions[1];
+        Expect(quest.Chunk == conditionPath && quest.Grid == 8 && quest.Ordinal == 1 && quest.IdIndex == 0 &&
+            quest.Id == "e1m4_q#16" && quest.IsQuest == 1 && quest.State == 3 && quest.IsSame == 1 &&
+            mission.Ordinal == 2 && mission.Id == "e1m4" && mission.IsQuest == 0 && mission.State == 2 && mission.IsSame == 0,
+            "condition slices and string tables follow the condition-owning grid and chunk");
+        var root = control.References.Single();
+        Expect(root.Chunk == ownerPath && root.Grid == 9 && root.Kind == 1 && root.UniqueId == OwnerId && root.OverrideId == OverrideId,
+            "mission controls resolve root references and full identity values in a third chunk");
+        Expect(control.SourceSha256 == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(chunks[componentPath])) &&
+            quest.SourceSha256 == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(chunks[conditionPath])) &&
+            root.SourceSha256 == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(chunks[ownerPath])),
+            "mission control, condition and root identify their own source bytes");
+
+        bool Fault() => Throws(() => EndfieldDynamicSceneTrees.DecodeMissionControls("map01", chunks));
+        chunks[componentPath] = Component(kind: 23);
+        Expect(Fault(), "incorrect mission condition group kind is rejected");
+        chunks[componentPath] = Component(conditionGrid: 99);
+        Expect(Fault(), "missing mission condition grid is rejected");
+        chunks[componentPath] = Component(count: 3);
+        Expect(Fault(), "condition slice outside the target vector is rejected");
+        chunks[componentPath] = Component();
+        chunks[conditionPath] = Conditions(idIndex: 3);
+        Expect(Fault(), "an unresolved mission ID is rejected");
+        chunks[conditionPath] = Conditions();
+        chunks[ownerPath] = Owner(ordinal: 1);
+        Expect(Fault(), "missing mission control referenced by a scene root is rejected");
+    }
+
+    private static void TestPlacementResume(Action<string, string, byte[]> writeVfsBlock)
     {
         var root = Path.Combine(Path.GetTempPath(), $"animestudio-interactive-resume-{Guid.NewGuid():N}");
         var game = Path.Combine(root, "game");
@@ -87,6 +157,7 @@ internal static class EndfieldDynamicSceneTreeTests
         var placements = Path.Combine(output, "placements");
         var summary = Path.Combine(placements, EndfieldDynamicSceneTrees.SummaryFile);
         var states = Path.Combine(placements, EndfieldDynamicSceneTrees.InteractiveStateFile);
+        var missionControls = Path.Combine(placements, EndfieldDynamicSceneTrees.MissionControlFile);
         var resume = new[] { "decompile-game", "--resume", output };
         try
         {
@@ -106,11 +177,14 @@ internal static class EndfieldDynamicSceneTreeTests
                     "the JSONL stores unsigned IDs as exact decimal strings");
             }
 
-            File.WriteAllText(summary, """{"format":"animestudio-endfield-dynamic-trees-v1","chunk_version":100,"failures":0}""");
+            File.WriteAllText(summary, """{"format":"animestudio-endfield-dynamic-trees-v1","interactive_state_format":"animestudio-endfield-dynamic-interactive-states-v1","chunk_version":100,"failures":0}""");
             File.WriteAllText(states, "interrupted");
             Expect(!EndfieldDynamicSceneTrees.HasCompleteOutput(placements) && EndfieldDecompileGame.Run(resume) == 0 &&
-                File.ReadAllText(states) == expected && EndfieldDynamicSceneTrees.HasCompleteOutput(placements),
-                "resume rebuilds a completed legacy step with partially migrated output");
+                File.ReadAllText(states) == expected && File.Exists(missionControls) && EndfieldDynamicSceneTrees.HasCompleteOutput(placements),
+                "resume replaces the legacy marker even when all current output paths exist");
+            File.Delete(missionControls);
+            Expect(!EndfieldDynamicSceneTrees.HasCompleteOutput(placements) && EndfieldDecompileGame.Run(resume) == 0 && File.Exists(missionControls),
+                "resume rebuilds after a mission control artifact is missing");
             var stamp = new DateTime(2022, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             File.SetLastWriteTimeUtc(states, stamp);
             Expect(EndfieldDecompileGame.Run(resume) == 0 && File.GetLastWriteTimeUtc(states) == stamp,

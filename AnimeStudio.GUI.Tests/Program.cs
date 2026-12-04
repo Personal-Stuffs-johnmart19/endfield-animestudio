@@ -179,13 +179,13 @@ internal static class Program
                 WaitFor(() => start.Enabled && File.Exists(Path.Combine(output, "decompile-report.json")), 180_000);
                 var complete = AnimeStudio.Endfield.EndfieldDynamicSceneTrees.HasCompleteOutput(directory);
                 Expect(complete,
-                    $"the selected GUI placement run publishes the tree and interactive-state outputs ({Field<Label>(decompile, "_status").Text})");
+                    $"the selected GUI placement run publishes tree placements and scene controls ({Field<Label>(decompile, "_status").Text})");
                 if (complete)
                     Expect(AnimeStudio.Endfield.EndfieldDecompileTask.Load(output).Steps.SequenceEqual(new[] { "release", "placements", "report" }),
                         "the GUI preserves the selected placements-only task when a game folder is entered");
                 if (Option(args, "--placements-test-reference") is { } reference)
                 {
-                    foreach (var file in new[] { "trees.jsonl", "interactive-state.jsonl", "summary.json" })
+                    foreach (var file in new[] { "trees.jsonl", "interactive-state.jsonl", "mission-control.jsonl", "summary.json" })
                     {
                         var actual = Path.Combine(directory, file);
                         var expected = Path.Combine(reference, "placements", file);

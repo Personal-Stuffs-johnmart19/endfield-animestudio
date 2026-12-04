@@ -40,6 +40,7 @@ namespace AnimeStudio.Endfield
         public const string SummaryFile = "summary.json";
         public const int ChunkVersion = 100;
         private const string InteractiveStateFormat = "animestudio-endfield-dynamic-interactive-states-v1";
+        private const string MissionControlFormat = "animestudio-endfield-dynamic-mission-control-v1";
 
         private static readonly Regex Source = new(@"(?:^|/)Scene/(?<map>[^/]+)/(?<name>fb_main_[0-9]+_[0-9]+_[0-9]+|FBStreamArea)\.bytes$",
             RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
@@ -50,6 +51,7 @@ namespace AnimeStudio.Endfield
             public int Chunks { get; set; }
             public int Trees { get; set; }
             public int InteractiveStates { get; set; }
+            public int MissionControls { get; set; }
             public List<(string Map, string Error)> Failures { get; } = new();
         }
 
@@ -63,12 +65,14 @@ namespace AnimeStudio.Endfield
 
         public static bool HasCompleteOutput(string outputRoot)
         {
-            if (!File.Exists(Path.Combine(outputRoot, OutputFile)) || !File.Exists(Path.Combine(outputRoot, InteractiveStateFile)))
+            if (!File.Exists(Path.Combine(outputRoot, OutputFile)) || !File.Exists(Path.Combine(outputRoot, InteractiveStateFile)) ||
+                !File.Exists(Path.Combine(outputRoot, MissionControlFile)))
                 return false;
             try
             {
                 var summary = JObject.Parse(File.ReadAllText(Path.Combine(outputRoot, SummaryFile)));
                 return summary["interactive_state_format"] is JValue { Value: string format } && format == InteractiveStateFormat &&
+                    summary["mission_control_format"] is JValue { Value: string missionFormat } && missionFormat == MissionControlFormat &&
                     summary["chunk_version"] is JValue { Value: long version } && version == ChunkVersion &&
                     summary["failures"] is JValue { Value: long failures } && failures == 0;
             }
@@ -78,7 +82,7 @@ namespace AnimeStudio.Endfield
             }
         }
 
-        /// <summary>Writes tree placements, interactive states and coverage under <paramref name="outputRoot"/>.</summary>
+        /// <summary>Writes tree placements, scene controls and coverage under <paramref name="outputRoot"/>.</summary>
         public static Summary DecodeTree(EndfieldFileTree input, string outputRoot, Action<int, int>? progress = null)
         {
             var maps = new SortedDictionary<string, SortedDictionary<string, string>>(StringComparer.Ordinal);
@@ -96,8 +100,10 @@ namespace AnimeStudio.Endfield
             var areas = new SortedDictionary<string, object>(StringComparer.Ordinal);
             var temp = Path.Combine(outputRoot, OutputFile + ".tmp");
             var interactiveTemp = Path.Combine(outputRoot, InteractiveStateFile + ".tmp");
+            var missionTemp = Path.Combine(outputRoot, MissionControlFile + ".tmp");
             using (var writer = new StreamWriter(temp, false, new UTF8Encoding(false)) { NewLine = "\n" })
             using (var interactiveWriter = new StreamWriter(interactiveTemp, false, new UTF8Encoding(false)) { NewLine = "\n" })
+            using (var missionWriter = new StreamWriter(missionTemp, false, new UTF8Encoding(false)) { NewLine = "\n" })
             {
                 var done = 0;
                 foreach (var (map, files) in maps)
@@ -116,34 +122,42 @@ namespace AnimeStudio.Endfield
                         summary.Maps++;
                         summary.Chunks += chunks.Count;
                         summary.Trees += trees.Count;
+                        var hashes = HashChunks(chunks);
+                        var mapCoverage = new JObject
+                        {
+                            ["area"] = areaPath,
+                            ["chunks"] = chunks.Count,
+                            ["trees"] = trees.Count,
+                            ["root_visible"] = rootVisible == null ? JValue.CreateNull() : JArray.FromObject(rootVisible),
+                        };
+                        areas[map] = mapCoverage;
                         try
                         {
-                            var hashes = HashChunks(chunks);
                             var states = DecodeInteractiveStates(map, grids, hashes);
                             foreach (var state in states)
                                 interactiveWriter.WriteLine(JsonConvert.SerializeObject(InteractiveRow(state)));
                             summary.InteractiveStates += states.Count;
-                            var counts = states.GroupBy(state => state.Chunk).ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
-                            areas[map] = new
-                            {
-                                area = areaPath,
-                                chunks = chunks.Count,
-                                trees = trees.Count,
-                                root_visible = rootVisible,
-                                interactive_states = states.Count,
-                                interactive_state_chunks = chunks.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => new
-                                {
-                                    chunk = pair.Key,
-                                    source_sha256 = hashes[pair.Key],
-                                    bytes = pair.Value.Length,
-                                    records = counts.GetValueOrDefault(pair.Key),
-                                }).ToArray(),
-                            };
+                            mapCoverage.Add("interactive_states", states.Count);
+                            mapCoverage.Add("interactive_state_chunks", ChunkCoverage(chunks, hashes, states.Select(state => state.Chunk)));
                         }
                         catch (Exception e) when (e is InvalidDataException or ArgumentOutOfRangeException or IndexOutOfRangeException or OverflowException)
                         {
                             summary.Failures.Add((map, $"Interactive states: {e.Message}"));
-                            areas[map] = new { area = areaPath, chunks = chunks.Count, trees = trees.Count, root_visible = rootVisible, interactive_state_error = e.Message };
+                            mapCoverage.Add("interactive_state_error", e.Message);
+                        }
+                        try
+                        {
+                            var controls = DecodeMissionControls(map, grids, hashes);
+                            foreach (var control in controls)
+                                missionWriter.WriteLine(JsonConvert.SerializeObject(MissionControlRow(control)));
+                            summary.MissionControls += controls.Count;
+                            mapCoverage.Add("mission_controls", controls.Count);
+                            mapCoverage.Add("mission_control_chunks", ChunkCoverage(chunks, hashes, controls.Select(control => control.Chunk)));
+                        }
+                        catch (Exception e) when (e is InvalidDataException or ArgumentOutOfRangeException or IndexOutOfRangeException or OverflowException)
+                        {
+                            summary.Failures.Add((map, $"Mission control: {e.Message}"));
+                            mapCoverage.Add("mission_control_error", e.Message);
                         }
                     }
                     catch (Exception e) when (e is InvalidDataException or ArgumentOutOfRangeException or IndexOutOfRangeException)
@@ -154,21 +168,40 @@ namespace AnimeStudio.Endfield
                 }
                 progress?.Invoke(maps.Count, maps.Count);
             }
+            var summaryPath = Path.Combine(outputRoot, SummaryFile);
+            // Invalidate the previous receipt before replacing any of its files.
+            File.Delete(summaryPath);
             File.Move(temp, Path.Combine(outputRoot, OutputFile), true);
             File.Move(interactiveTemp, Path.Combine(outputRoot, InteractiveStateFile), true);
-            EndfieldDecompileTask.WriteAtomic(Path.Combine(outputRoot, SummaryFile), JsonConvert.SerializeObject(new
+            File.Move(missionTemp, Path.Combine(outputRoot, MissionControlFile), true);
+            EndfieldDecompileTask.WriteAtomic(summaryPath, JsonConvert.SerializeObject(new
             {
                 format = "animestudio-endfield-dynamic-trees-v1",
                 interactive_state_format = InteractiveStateFormat,
+                mission_control_format = MissionControlFormat,
                 chunk_version = ChunkVersion,
                 maps = summary.Maps,
                 chunks = summary.Chunks,
                 trees = summary.Trees,
                 interactive_states = summary.InteractiveStates,
+                mission_controls = summary.MissionControls,
                 failures = summary.Failures.Count,
                 per_map = areas,
             }, Formatting.Indented).ReplaceLineEndings("\n") + "\n");
             return summary;
+        }
+
+        private static JArray ChunkCoverage(IReadOnlyDictionary<string, byte[]> chunks, IReadOnlyDictionary<string, string> hashes,
+            IEnumerable<string> records)
+        {
+            var counts = records.GroupBy(chunk => chunk, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+            return JArray.FromObject(chunks.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => new
+            {
+                chunk = pair.Key,
+                source_sha256 = hashes[pair.Key],
+                bytes = pair.Value.Length,
+                records = counts.GetValueOrDefault(pair.Key),
+            }));
         }
 
         private static object Row(TreeRoot tree) => new

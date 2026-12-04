@@ -59,14 +59,21 @@ namespace AnimeStudio.Endfield
                     references.Add((gridId, ordinal), rootReferences);
                     states.Add(new InteractiveState(map, grid.Path, gridId, ordinal, BinaryPrimitives.ReadUInt64LittleEndian(record),
                         record[8] != 0, BinaryPrimitives.ReadInt32LittleEndian(record[12..]), BinaryPrimitives.ReadInt32LittleEndian(record[16..]),
-                        BinaryPrimitives.ReadInt32LittleEndian(record[20..]), keyIndex, PropertyName(grid, keyIndex), rootReferences)
+                        BinaryPrimitives.ReadInt32LittleEndian(record[20..]), keyIndex, ChunkString(grid, keyIndex), rootReferences)
                     {
                         SourceSha256 = hashes[grid.Path],
                     });
                 }
             }
 
-            // FBDynamicSceneRootComp.Comps refers to DataIndex records, which may designate another grid.
+            AttachControlRoots(grids, hashes, InteractiveStateKind, "interactive state", references);
+            return states;
+        }
+
+        // FBDynamicSceneRootComp.Comps refers to DataIndex records, which may designate another grid.
+        private static void AttachControlRoots(SortedDictionary<uint, SceneGrid> grids, IReadOnlyDictionary<string, string> hashes,
+            int componentKind, string componentName, Dictionary<(uint Grid, int Ordinal), List<InteractiveStateReference>> references)
+        {
             foreach (var (gridId, grid) in grids)
             {
                 var roots = FixedVector(grid.Data, grid.Table, 33, 84);
@@ -95,10 +102,10 @@ namespace AnimeStudio.Endfield
                         var address = ((uint)Int(joinGrid.Data, at + 8), Int(joinGrid.Data, at + 12));
                         if (kind == IdentityKind)
                             identity = address;
-                        if (kind != InteractiveStateKind)
+                        if (kind != componentKind)
                             continue;
                         if (!references.TryGetValue(address, out var recordReferences))
-                            throw new InvalidDataException($"{grid.Path}: root {gridId}/{ordinal} references missing interactive state {address}.");
+                            throw new InvalidDataException($"{grid.Path}: root {gridId}/{ordinal} references missing {componentName} {address}.");
                         (watched ??= new List<List<InteractiveStateReference>>()).Add(recordReferences);
                     }
                     if (watched == null)
@@ -126,11 +133,10 @@ namespace AnimeStudio.Endfield
                         recordReferences.Add(reference);
                 }
             }
-            return states;
         }
 
-        // DynamicSceneChunkStrExt.GetStrSpan (96391) resolves PropertyKey through the owning chunk's string vector.
-        private static string? PropertyName(SceneGrid grid, int index)
+        // DynamicSceneChunkStrExt.GetStrSpan (96391) resolves indices through the owning chunk's string vector.
+        private static string? ChunkString(SceneGrid grid, int index)
         {
             var strings = FixedVector(grid.Data, grid.Chunk, 4, 4);
             if (index < 0 || index >= strings.Count)
@@ -163,16 +169,18 @@ namespace AnimeStudio.Endfield
             compare_target = state.CompareTarget,
             property_key_index = state.PropertyKeyIndex,
             property_key = state.PropertyKey,
-            references = state.References.Select(reference => new
-            {
-                chunk = reference.Chunk,
-                source_sha256 = reference.SourceSha256,
-                grid = reference.Grid,
-                ordinal = reference.Ordinal,
-                kind = reference.Kind,
-                unique_id = reference.UniqueId?.ToString(CultureInfo.InvariantCulture),
-                override_id = reference.OverrideId?.ToString(CultureInfo.InvariantCulture),
-            }),
+            references = state.References.Select(ControlRootRow),
+        };
+
+        private static object ControlRootRow(InteractiveStateReference reference) => new
+        {
+            chunk = reference.Chunk,
+            source_sha256 = reference.SourceSha256,
+            grid = reference.Grid,
+            ordinal = reference.Ordinal,
+            kind = reference.Kind,
+            unique_id = reference.UniqueId?.ToString(CultureInfo.InvariantCulture),
+            override_id = reference.OverrideId?.ToString(CultureInfo.InvariantCulture),
         };
     }
 }
