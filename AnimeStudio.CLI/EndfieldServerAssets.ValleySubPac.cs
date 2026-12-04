@@ -58,6 +58,8 @@ namespace AnimeStudio.CLI
                 route.Add("deployment", ExportSubPacDeployment(tableDir, jsonDir, quests));
             if (quests.ContainsKey(SubPacLessonQuest) || main?.Contains(SubPacLessonQuest) == true)
                 route.Add("lesson", ExportSubPacLesson(jsonDir, layer, quests, guideAssets));
+            if (quests.ContainsKey(SubPacDefenseKitQuest) || main?.Contains(SubPacDefenseKitQuest) == true)
+                route.Add("defenseSupply", ExportSubPacDefenseSupply(tableDir, quests));
             result["route"] = route;
             return result;
         }

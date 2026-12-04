@@ -784,6 +784,12 @@ internal static class Program
                 Expect((string?)depotGuide?["groupId"] == "guide_group_depot_unloader_e1m6" &&
                     (string?)depotGuide["activeQuestId"] == "e1m6_q#5d1" && (string?)depotGuide["taskId"] == "1cd676f8" &&
                     (string?)depotGuide["conditionId"] == "1bcff5e7", "the mounted GUI exports the separate Depot Unloader script task");
+                var defense = subPac?["defenseSupply"];
+                var defenseArrival = arrivals?["e1m6_q#6d1"];
+                Expect((string?)defense?["questId"] == "e1m6_q#6" && (string?)defense["technologyId"] == "tech_tundra_1_battle_turret_1" &&
+                    (string?)defense["kitItemId"] == "item_port_battle_turret_1" && (int?)defense["kitCount"] == 3 &&
+                    (string?)defenseArrival?["conditionId"] == "f7c4b8ef" && (float?)defenseArrival["bounds"]?["sphere"] == 20,
+                    "the mounted GUI exports the authored turret supply and defense arrival");
                 var subPacDeployment = subPac?["deployment"];
                 var subPacPanel = subPacDeployment?["panel"];
                 var subPacObjective = subPacDeployment?["objective"];
