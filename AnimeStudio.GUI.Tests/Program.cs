@@ -421,7 +421,7 @@ internal static class Program
                 "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, " +
                 "EquipmentTurnInRoutes, QuestGuideRoutes, QuestArrivals, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, " +
                 "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew, ValleyMaymay, ValleySemyon, " +
-                "ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave";
+                "ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn";
             var guideAssets = Path.Combine(_shots, "converted guide assets");
             Directory.CreateDirectory(guideAssets);
             var guideField = Field<TextBox>(serverAssets, "_guideAssets");
@@ -496,6 +496,9 @@ internal static class Program
             var wavePath = Path.Combine(server, "assets", "configs", "ValleyBridgeWave.json");
             Expect(File.Exists(wavePath) && JObject.Parse(File.ReadAllText(wavePath))["route"]?.Type == JTokenType.Null,
                 "the server assets window leaves the bridge wave empty without its quest");
+            var bridgeReturnPath = Path.Combine(server, "assets", "configs", "ValleyBridgeReturn.json");
+            Expect(File.Exists(bridgeReturnPath) && JObject.Parse(File.ReadAllText(bridgeReturnPath))["route"]?.Type == JTokenType.Null,
+                "the server assets window leaves the bridge return empty without its quest");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");
@@ -529,7 +532,7 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "";
                 Field<TextBox>(serverAssets, "_configs").Text =
-                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave";
+                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
@@ -636,6 +639,22 @@ internal static class Program
                         (string?)row["templateId"] == "eny_0029_lbmob" && (string?)row["libraryKey"] == "E10A6545" &&
                         JToken.DeepEquals(row["position"], bridge?["activationCenter"])),
                     "the mounted server-assets GUI writes the authored wave mappings, common anchor and follow-up quest");
+
+                var bridgeReturn = ReadConfig("ValleyBridgeReturn")["route"];
+                Expect((long?)bridgeReturn?["scriptId"] == 2100170005L && (int?)bridgeReturn["stage"] == 3 &&
+                    (int?)bridgeReturn["triggerSlot"] == 80001 && (string?)bridgeReturn["questId"] == "e1m4_q#22" &&
+                    (string?)bridgeReturn["predecessor"] == "e1m4_q#13" && (string?)bridgeReturn["successor"] == "e1m4_q#2" &&
+                    (int?)bridgeReturn["dialogId"] == 75 && (int?)bridgeReturn["optionId"] == 1414 && (int?)bridgeReturn["finishId"] == 0 &&
+                    JToken.DeepEquals(bridgeReturn["activationCenter"], bridge?["activationCenter"]) &&
+                    (float?)bridgeReturn["activationRadius"] == (float?)bridge?["activationRadius"] &&
+                    JToken.DeepEquals(bridgeReturn["center"], approach?["center"]) &&
+                    (string?)bridgeReturn["release"]?["validationId"] == "TpForLs_2100170005_0e610ca6" &&
+                    (string?)bridgeReturn["release"]?["event"] == "#cc101bac" &&
+                    (string?)bridgeReturn["reentry"]?["validationId"] == "TpForLs_2100170005_e2f1e971" &&
+                    (string?)bridgeReturn["reentry"]?["event"] == "#14ff237a" &&
+                    bridgeReturn["landingPosition"]?.Values<float>().SequenceEqual(new[] { -533.8999f, 121.1987f, -165.9109f }) == true &&
+                    bridgeReturn["landingRotation"]?.Values<float>().SequenceEqual(new[] { 0f, 308.5234f, 0f }) == true,
+                    "the mounted server-assets GUI writes the separate stage-three return paths, shared geometry and required dialogue choice");
 
                 JObject ReadConfig(string name)
                 {

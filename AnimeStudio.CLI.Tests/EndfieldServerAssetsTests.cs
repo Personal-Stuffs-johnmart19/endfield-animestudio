@@ -28,6 +28,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyBridgeEncounter(root);
             TestValleyBridgeAftermath(root);
             TestValleyBridgeWave(root);
+            TestValleyBridgeReturn(root);
             TestRefiningDialogue(root);
             TestRefiningReturn(root);
             TestOrigocrustTurnIn();
@@ -1153,6 +1154,41 @@ internal static class EndfieldServerAssetsTests
             "the wave rejects changes to the authored no-drop policy");
 
         static JObject Vec(float x, float y, float z) => new() { ["x"] = x, ["y"] = y, ["z"] = z };
+    }
+
+    private static void TestValleyBridgeReturn(string root)
+    {
+        var json = Path.Combine(root, "bridge-return-json");
+        var mission = Path.Combine(json, "MissionRuntimeAsset", "e1m4.json");
+        Write(mission, """{"questDic":{"e1m4_q#13":{}},"mainPathQuests":["e1m4_q#13"]}""");
+        Expect(EndfieldServerAssets.ValleyBridgeReturn(json, root)["route"]?.Type == JTokenType.Null,
+            "a source with only the bridge wave has no bridge return binding");
+        Write(mission, """{"questDic":{"e1m4_q#22":{}},"mainPathQuests":["e1m4_q#22"]}""");
+        Expect(Throws(() => EndfieldServerAssets.ValleyBridgeReturn(json, root)),
+            "the stage-three bridge return requires its authored quest chain");
+
+        const string option = "option_dlg_e1m4_3_1_001";
+        string[] chain = ["0", "1", "2", "3", "4", "5", "6", "7", "10", "13", "14", "17", "21", "25", "29", "30"];
+        var nodes = new JArray(chain.Select(id => new JObject { ["$id"] = id, ["$type"] = "Beyond.Gameplay.Dialog" + (id switch
+        {
+            "0" or "3" or "29" => "TransitionNode", "4" => "TreeOptionNode", "30" => "TreeFinishNode", _ => "TreeTrunkNode",
+        }) }));
+        nodes[4]["_normalOptions"] = new JArray(new JObject { ["_optionId"] = option, ["logicId"] = 34 });
+        nodes.Add(new JObject { ["$id"] = "42", ["$type"] = "Beyond.Gameplay.DialogTreeExActorNode" });
+        var links = new JArray(chain.Zip(chain.Skip(1)).Select(pair => Edge(pair.First, pair.Second)));
+        links.Add(Edge("1", "42"));
+        var graph = new JObject { ["nodes"] = nodes, ["connections"] = links, ["derivedData"] = new JObject { ["_dialogType"] = 2 } };
+        var numbers = new JObject { [option] = 1414 };
+        Expect(EndfieldServerAssets.BridgeReturnChoice(graph, numbers) == (1414, 0),
+            "the rooted bridge return requires the exact option and finish with an auxiliary actor");
+        links.Add(Edge("3", "30"));
+        Expect(Throws(() => EndfieldServerAssets.BridgeReturnChoice(graph, numbers)),
+            "the return dialogue cannot gain an alternate path that bypasses the required option");
+
+        static JObject Edge(string source, string target) => new()
+        {
+            ["_sourceNode"] = new JObject { ["$ref"] = source }, ["_targetNode"] = new JObject { ["$ref"] = target },
+        };
     }
 
     private static void TestRefiningDialogue(string root)
