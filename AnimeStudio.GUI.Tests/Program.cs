@@ -581,7 +581,7 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "";
                 Field<TextBox>(serverAssets, "_configs").Text =
-                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, MissionDefinitions, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection, ValleyBridgePower, ValleyPassEntry, ValleyPassRoad";
+                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, MissionDefinitions, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection, ValleyBridgePower, ValleyPassEntry, ValleyPassRoad, ValleyCampBriefing";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
@@ -683,6 +683,23 @@ internal static class Program
                     (string?)afterShelter["conditionId"] == "9db6a719" && (float?)afterShelter["bounds"]?["orientedBox"]?["yaw"] == 0.6740828f &&
                     afterShelter["bounds"]?["orientedBox"]?["half"]?.Values<float>().SequenceEqual(new[] { 10f, 1.5f, 5f }) == true &&
                     arrivals?["e1m6_q#1"] == null, "the mounted server-assets GUI keeps the authored opening arrival of e1m6");
+                var camp = ReadConfig("ValleyCampBriefing")["route"];
+                var campBriefing = camp?["briefing"];
+                var campFight = camp?["encounter"];
+                var campQuest = ReadConfig("MissionDefinitions")["missions"]?["e1m6"]?["quests"]?.Single(row => (string?)row["id"] == "e1m6_q#2");
+                Expect((int?)camp?["sceneId"] == 2 && (ulong?)campBriefing?["scriptId"] == 200000064 && (int?)campBriefing["volumeSlot"] == 80001 &&
+                    (float?)campBriefing["activationRadius"] == 70f && (float?)campBriefing["enterYaw"] == 342.57666f &&
+                    (float?)campBriefing["exitYaw"] == 342.57666f && campBriefing["enterHalf"]?.Values<float>().SequenceEqual(new[] { 12f, 5f, 5f }) == true &&
+                    campBriefing["exitHalf"]?.Values<float>().SequenceEqual(new[] { 15f, 8f, 8f }) == true && (int?)campBriefing["doneProperty"] == 1 &&
+                    (string?)campBriefing["callbackEvent"] == "#63ab9c1c" && (int?)campBriefing["dialogId"] == 46 &&
+                    campBriefing["dialogFinishIds"]?.Values<int>().SequenceEqual(new[] { 0 }) == true && campBriefing["dialogOptionPaths"]?[0] is JArray { Count: 0 },
+                    "the mounted server-assets GUI keeps both Valley Camp leader volumes, the done property and the exact briefing dialogue");
+                Expect((long?)campQuest?["objectives"]?[0]?["target"] == 7 && (string?)campFight?["conditionId"] == "c96bf77e" &&
+                    (int?)campFight["target"] == 7 && (int?)campFight["comparator"] == 3 && campFight["enemies"] is JArray campEnemies &&
+                    campEnemies.Select(enemy => (ulong)enemy["logicId"]!).SequenceEqual(new ulong[]
+                        { 200001402, 200001403, 200001404, 200001621, 200001622, 200001623, 200001624 }) &&
+                    campEnemies.All(enemy => (int?)enemy["level"] == 14) && arrivals?["e1m6_q#3"] == null,
+                    "the mounted server-assets GUI exports the seven Valley Camp placements without treating q3 as an arrival");
                 Expect((int?)maymay?["dialogue"]?["dialogId"] == 90 && (int?)maymay["dialogue"]?["cancelFinishId"] == 2 &&
                     (int?)maymay["submission"]?["count"] == 10 && maymay["rockQuest"]?["rocks"] is JArray { Count: 2 } &&
                     (int?)maymay["bomb"]?["spawner"]?["slot"] == 40001 && (float?)maymay["bomb"]?["spawner"]?["carryRange"] == 30,

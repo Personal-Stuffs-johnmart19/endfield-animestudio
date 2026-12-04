@@ -35,6 +35,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyPassGrid(root);
             TestValleyPassRoadCount(root);
             TestValleyPassShelterChoices();
+            TestValleyCampFightCount(root);
             TestValleyBridgeRadioScript();
             TestValleyBridgeSwitchPower();
             TestRefiningDialogue(root);
@@ -1379,6 +1380,37 @@ internal static class EndfieldServerAssetsTests
         Expect(formatted.Contains("2065,231,1168,2068") && formatted.Contains("229,230,2065,2066,2067,2069") &&
             formatted.Contains("230,229,2065,2066,2067,2069") && !formatted.Contains("229,230,229,2065,2066,2067,2069"),
             "the normalized finish list keeps the final occurrence of each optional question");
+    }
+
+    private static void TestValleyCampFightCount(string root)
+    {
+        var json = Path.Combine(root, "valley-camp");
+        Expect(EndfieldServerAssets.ValleyCampBriefing(root, json, root)["route"]?.Type == JTokenType.Null,
+            "a version without the Valley Camp mission exports no briefing route");
+        Directory.CreateDirectory(json);
+        var path = Path.Combine(json, "e1m6.json");
+        var mission = JObject.Parse("""
+            {"missionId":"e1m6","questDic":{"e1m6_q#2":{"objectiveList":[{"condition":{
+              "$type":"Beyond.Gameplay.CheckMonsterKilled, Gameplay.Beyond", "uniqueId":"c96bf77e", "_sceneId":{"constValue":"map01_lv002"},
+              "scopeMask":1,"useCurrentScope":false,"useGraphScope":true,"needKillAll":true,
+              "_targetValue":{"constValue":7},"_comparer":{"constValue":3}
+            }}]}}}
+            """);
+        var condition = mission["questDic"]!["e1m6_q#2"]!["objectiveList"]![0]!["condition"]!;
+        var enemies = new JArray(new[] { 200001402, 200001403, 200001404, 200001621, 200001622, 200001623, 200001624 }
+            .Select(id => new JObject { ["useSlotId"] = false, ["logicId"] = id, ["slotId"] = 0 }));
+        condition["_enemyIds"] = new JObject { ["constValue"] = enemies };
+        File.WriteAllText(path, mission.ToString());
+        var quests = EndfieldServerAssets.MissionDefinitions(json)["missions"]!["e1m6"]!["quests"]!;
+        Expect((long?)quests[0]?["objectives"]?[0]?["target"] == 7,
+            "the Valley Camp fight mission uses its authored seven-monster target");
+        condition["needKillAll"] = false;
+        File.WriteAllText(path, mission.ToString());
+        Expect(Throws(() => EndfieldServerAssets.MissionDefinitions(json)), "the Valley Camp fight requires its authored kill-all rule");
+        condition["needKillAll"] = true;
+        enemies[6]!["logicId"] = 200001625;
+        File.WriteAllText(path, mission.ToString());
+        Expect(Throws(() => EndfieldServerAssets.MissionDefinitions(json)), "the Valley Camp fight rejects a different base-scene placement");
     }
 
     private static void TestValleyBridgePower(string root)

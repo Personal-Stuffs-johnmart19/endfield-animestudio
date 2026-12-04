@@ -123,7 +123,7 @@ namespace AnimeStudio.CLI
                 {
                     ["questId"] = id, ["predecessor"] = predecessor, ["conditionId"] = conditionId,
                     ["comparator"] = (int)fight["_comparer"]!["constValue"]!, ["target"] = target,
-                    ["enemies"] = ExportValleyPassRoadEnemies(tableDir, jsonDir, actors, respawnable),
+                    ["enemies"] = ExportValleyPassBaseEnemies(tableDir, jsonDir, actors, respawnable),
                 };
             }
         }
@@ -145,9 +145,15 @@ namespace AnimeStudio.CLI
             var isFirst = questId == ValleyPassFightQuest;
             var conditionId = isFirst ? ValleyPassFightCondition : ValleyPassSecondFightCondition;
             var actors = isFirst ? ValleyPassRoadEnemies : ValleyPassSecondEnemies;
+            return ValleyPassFixedFightTarget(fight, questId, conditionId, actors, killAll: false);
+        }
+
+        private static int ValleyPassFixedFightTarget(JToken fight, string questId, string conditionId,
+            (ulong LogicId, string Template, int Level)[] actors, bool killAll)
+        {
             var enemies = fight["_enemyIds"]?["constValue"] as JArray;
             if (!MainCondition(fight, conditionId, "Beyond.Gameplay.CheckMonsterKilled, Gameplay.Beyond") ||
-                (string?)fight["_sceneId"]?["constValue"] != ValleyPassDestination || (bool?)fight["needKillAll"] != false ||
+                (string?)fight["_sceneId"]?["constValue"] != ValleyPassDestination || (bool?)fight["needKillAll"] != killAll ||
                 (int?)fight["_comparer"]?["constValue"] != 3 || (int?)fight["_targetValue"]?["constValue"] != actors.Length ||
                 enemies?.Count != actors.Length || !actors.Select((enemy, i) =>
                     (bool?)enemies[i]["useSlotId"] == false && (ulong?)enemies[i]["slotId"] == 0 &&
@@ -194,7 +200,7 @@ namespace AnimeStudio.CLI
             };
         }
 
-        private static JArray ExportValleyPassRoadEnemies(string tableDir, string jsonDir, (ulong, string, int)[] actors, bool respawnable)
+        private static JArray ExportValleyPassBaseEnemies(string tableDir, string jsonDir, (ulong, string, int)[] actors, bool respawnable)
         {
             var baseLayer = Data(Path.Combine(jsonDir, "LevelData", ValleyPassDestination, ValleyPassDestination + "_lv_data.json"));
             var world = Data(Path.Combine(jsonDir, "GameplayConfig", "WorldEntityRegistry.json"))["worldEntityBriefInfos"];
@@ -203,7 +209,7 @@ namespace AnimeStudio.CLI
             var attributes = Read(Path.Combine(tableDir, "EnemyAttributeTemplateTable.json"));
             if ((string?)baseLayer["sceneId"] != ValleyPassDestination || (int?)baseLayer["levelIdNum"] != ValleyPassDestinationScene ||
                 baseLayer["enemies"] is not JArray placements)
-                throw new InvalidDataException("The Valley Pass road enemies are no longer placed in the authored base scene.");
+                throw new InvalidDataException("The Valley Pass enemies are no longer placed in the authored base scene.");
             var result = new JArray();
             foreach (var (logicId, template, level) in actors)
             {
@@ -216,11 +222,11 @@ namespace AnimeStudio.CLI
                     (string?)enemies[template]?["enemyId"] != template || (string?)enemies[template]?["templateId"] != template ||
                     (string?)enemies[template]?["attrTemplateId"] != template || (string?)templates[template]?["templateId"] != template ||
                     attributes[template]?["levelDependentAttributes"] is not JArray rows || rows.Count < level)
-                    throw new InvalidDataException($"Valley Pass road enemy {logicId} no longer matches its disabled placement and template.");
+                    throw new InvalidDataException($"Valley Pass enemy {logicId} no longer matches its disabled placement and template.");
                 var position = CommVector(placement["position"]);
                 var rotation = CommVector(placement["rotation"]);
                 if (!CommVectorMatches(position, CommVector(brief["position"])) || !CommVectorMatches(rotation, CommVector(brief["rotation"])))
-                    throw new InvalidDataException($"Valley Pass road enemy {logicId} has different transforms in the level and world registry.");
+                    throw new InvalidDataException($"Valley Pass enemy {logicId} has different transforms in the level and world registry.");
                 result.Add(new JObject { ["logicId"] = logicId, ["templateId"] = template, ["level"] = level,
                     ["position"] = new JArray(position), ["rotation"] = new JArray(rotation) });
             }
@@ -229,22 +235,11 @@ namespace AnimeStudio.CLI
 
         private static (JArray Options, JArray Finishes) ValleyPassRoadDialogueContract(string jsonDir, string storyDir, string dialogue, int number)
         {
-            var registryPath = Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json");
-            var table = Data(registryPath);
-            var registry = DialogIds(registryPath);
-            var brief = Pairs(table["dialogBriefInfo"], registryPath).SingleOrDefault(row => row.Key == dialogue).Value;
-            var index = File.ReadLines(Path.Combine(storyDir, EndfieldStoryGraphs.IndexFile)).Where(line => line.Contains(dialogue, StringComparison.Ordinal))
-                .Select(JObject.Parse).SingleOrDefault(row => (string?)row["asset_name"] == dialogue);
-            if (index == null || (int?)registry["dialogs"]?[dialogue] != number || (string?)brief?["dialogId"] != dialogue ||
-                (int?)brief["dialogType"] != 2 || brief["npcProxyIds"] is not (null or { Type: JTokenType.Null } or JArray { Count: 0 }) ||
-                (table["dialogNumToStr"] as JArray)?.Count(row => row is JArray { Count: 2 } && (int?)row[0] == number && (string?)row[1] == dialogue) != 1)
-                throw new InvalidDataException($"{dialogue} no longer matches the scripted Valley Pass dialogue registry.");
-
-            var graph = ReadDialogueGraph(storyDir, index);
+            var graph = ReadValleyPassScriptedDialogue(jsonDir, storyDir, dialogue, number, out var options);
             if (dialogue is ValleyPassSecondRoadDialogue or ValleyPassSecondAftermathDialogue)
-                return ValleyPassSecondDialogueContract(graph, registry["options"]!, dialogue);
+                return ValleyPassSecondDialogueContract(graph, options, dialogue);
             if (dialogue is ValleyPassShelterApproachDialogue or ValleyPassShelterAjiDialogue or ValleyPassShelterSothDialogue)
-                return ValleyPassShelterDialogueContract(graph, registry["options"]!, dialogue);
+                return ValleyPassShelterDialogueContract(graph, options, dialogue);
             if (dialogue == ValleyPassRoadDialogue)
             {
                 var nodes = RootedDialogueNodes(graph, 2, ["TransitionNode", "TreeCinematicNode", "TreeFinishNode"],
@@ -264,9 +259,26 @@ namespace AnimeStudio.CLI
                     ("8", "9"), ("9", "10"), ("10", "11"), ("10", "12"), ("10", "13"), ("10", "14"), ("10", "15"), ("10", "16"), ("16", "17")],
                 "The Valley Pass road aftermath");
             const string option = "option_dlg_e1m5_1_1_001";
-            if (!AuthoredDialogueOptions(aftermath[8], registry["options"]!, (option, 18, 1156)) || !RefiningFinish(aftermath[17], 0))
+            if (!AuthoredDialogueOptions(aftermath[8], options, (option, 18, 1156)) || !RefiningFinish(aftermath[17], 0))
                 throw new InvalidDataException("The Valley Pass aftermath no longer binds its authored choice to the sole finish.");
-            return (new JArray { new JArray((int)registry["options"]![option]!) }, new JArray(0));
+            return (new JArray { new JArray((int)options[option]!) }, new JArray(0));
+        }
+
+        private static JObject ReadValleyPassScriptedDialogue(string jsonDir, string storyDir, string dialogue, int number, out JToken options)
+        {
+            var registryPath = Path.Combine(jsonDir, "GameplayConfig", "DialogIdTable.json");
+            var table = Data(registryPath);
+            var registry = DialogIds(registryPath);
+            var brief = Pairs(table["dialogBriefInfo"], registryPath).SingleOrDefault(row => row.Key == dialogue).Value;
+            var index = File.ReadLines(Path.Combine(storyDir, EndfieldStoryGraphs.IndexFile)).Where(line => line.Contains(dialogue, StringComparison.Ordinal))
+                .Select(JObject.Parse).SingleOrDefault(row => (string?)row["asset_name"] == dialogue);
+            if (index == null || (int?)registry["dialogs"]?[dialogue] != number || (string?)brief?["dialogId"] != dialogue ||
+                (int?)brief["dialogType"] != 2 || brief["npcProxyIds"] is not (null or { Type: JTokenType.Null } or JArray { Count: 0 }) ||
+                (table["dialogNumToStr"] as JArray)?.Count(row => row is JArray { Count: 2 } && (int?)row[0] == number && (string?)row[1] == dialogue) != 1)
+                throw new InvalidDataException($"{dialogue} no longer matches the scripted Valley Pass dialogue registry.");
+
+            options = registry["options"]!;
+            return ReadDialogueGraph(storyDir, index);
         }
 
         private static void AddValleyPassRoadArrival(string jsonDir, IReadOnlyDictionary<string, JToken> quests, JObject routes)
