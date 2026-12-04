@@ -45,9 +45,13 @@ namespace AnimeStudio.CLI
                 Add(MiningAreaQuest, RefiningReturnQuest, "e1m3_007", 2);
             if (quests.ContainsKey(MiningNextArrivalQuest))
                 Add(MiningNextArrivalQuest, MiningGuideQuest, "e1m3_020", 1);
+            if (quests.ContainsKey(MaymayApproachQuest))
+                Add(MaymayApproachQuest, "e1m3_q#75", "e1m3_010", 1, oriented: true, expectedConditionId: "375884fa");
+            if (quests.ContainsKey("e1m3_q#29"))
+                Add("e1m3_q#29", MaymayRockQuest, "e1m3_012", 1, oriented: true, expectedConditionId: "53610ee3");
             return result;
 
-            void Add(string id, string predecessor, string areaId, int expectedShape)
+            void Add(string id, string predecessor, string areaId, int expectedShape, bool oriented = false, string? expectedConditionId = null)
             {
                 var quest = quests.GetValueOrDefault(id);
                 if ((string?)quest?["questId"] != id || (bool?)quest["overrideLevelId"] != false ||
@@ -60,14 +64,16 @@ namespace AnimeStudio.CLI
                     (bool?)condition["useGraphScope"] != true || (bool?)condition["useCurrentScope"] != false ||
                     (string?)condition["_mapId"]?["constValue"] != levelId ||
                     (string?)condition["_areaId"]?["constValue"] != areaId ||
-                    (string?)condition["uniqueId"] is not { Length: > 0 } conditionId)
+                    (string?)condition["uniqueId"] is not { Length: > 0 } conditionId ||
+                    (expectedConditionId != null && conditionId != expectedConditionId))
                     throw new InvalidDataException($"{id} does not match the expected MAIN arrival condition.");
 
                 var area = areas?[areaId];
                 var shape = area?["shape"];
+                var angles = Vector(shape?["eulerAngles"], areaId);
                 if ((string?)area?["missionAreaId"] != areaId || (bool?)area["activeOnTravelLine"] != false ||
                     (ulong?)area["subDataParentId"] != 2100130000 || (int?)shape?["type"] != expectedShape ||
-                    Vector(shape?["eulerAngles"], areaId).Any(angle => angle != 0))
+                    angles[0] != 0 || angles[2] != 0 || (oriented ? expectedShape != 1 || angles[1] == 0 : angles[1] != 0))
                     throw new InvalidDataException($"{areaId} does not match the expected placed arrival shape.");
                 var center = Vector(shape?["position"], areaId);
                 var extents = expectedShape == 1
@@ -80,7 +86,8 @@ namespace AnimeStudio.CLI
                 {
                     ["missionId"] = missionId, ["conditionId"] = conditionId, ["sceneId"] = sceneId,
                     ["center"] = new JArray(center),
-                    ["bounds"] = expectedShape == 1 ? new JObject { ["box"] = new JArray(extents) } :
+                    ["bounds"] = oriented ? new JObject { ["orientedBox"] = new JObject { ["half"] = new JArray(extents), ["yaw"] = angles[1] } } :
+                        expectedShape == 1 ? new JObject { ["box"] = new JArray(extents) } :
                         new JObject { ["sphere"] = extents[0] },
                 });
             }

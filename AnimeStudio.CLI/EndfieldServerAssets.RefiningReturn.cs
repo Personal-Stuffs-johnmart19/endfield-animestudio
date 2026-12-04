@@ -57,11 +57,11 @@ namespace AnimeStudio.CLI
                 ((int?)submit["panelType"] ?? 0) != 0 || (bool?)submit["_canSkip"] == true ||
                 (bool?)submit["continueAfterOpen"] == true || (bool?)submit["syncSubmitToServerImmediately"] == true ||
                 (string?)submit["param"] is not { Length: > 0 } parameters)
-                throw new InvalidDataException($"Andre's dialogue no longer checks the {questId} hand-in and defers the submission until dialogue finish.");
+                throw new InvalidDataException($"The dialogue no longer checks the {questId} hand-in and defers the submission until dialogue finish.");
 
             var submission = JObject.Parse(parameters);
             if (submission.Count != 2 || (string?)submission["submitId"] != submitId || (string?)submission["questId"] != questId)
-                throw new InvalidDataException($"Andre's dialogue no longer links {submitId} to the {questId} mission hand-in.");
+                throw new InvalidDataException($"The dialogue no longer links {submitId} to the {questId} mission hand-in.");
         }
 
         private static bool RefiningFinish(JToken node, int finish) => ((int?)node["finishId"] ?? 0) == finish &&

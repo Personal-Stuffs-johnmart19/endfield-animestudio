@@ -19,6 +19,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyMapGuideRoute(root);
             TestDoodadHarvest(root);
             TestQuestArrivals(root);
+            TestValleyMaymay(root);
             TestRefiningDialogue(root);
             TestRefiningReturn(root);
             TestOrigocrustTurnIn();
@@ -617,6 +618,109 @@ internal static class EndfieldServerAssetsTests
         bounds["m_areas"]!["21"]!["e1m3_001"]!["shape"]!["eulerAngles"]!["y"] = 35;
         Write(table, bounds.ToString());
         Expect(Throws(() => EndfieldServerAssets.QuestArrivals(json)), "a rotated arrival box requires a different binding");
+        bounds["m_areas"]!["21"]!["e1m3_001"]!["shape"]!["eulerAngles"]!["y"] = 0;
+
+        foreach (var (questId, predecessor, areaId, conditionId, yaw) in new[]
+        {
+            ("e1m3_q#26", "e1m3_q#75", "e1m3_010", "375884fa", 19.973711f),
+            ("e1m3_q#29", "e1m3_q#28", "e1m3_012", "53610ee3", 20.97498f),
+        })
+        {
+            var quest = returnQuest.DeepClone();
+            quest["questId"] = questId;
+            quest["prevQuestIdList"]![0] = predecessor;
+            var objective = quest["objectiveList"]![0]!["condition"]!;
+            objective["uniqueId"] = conditionId;
+            objective["_areaId"]!["constValue"] = areaId;
+            mission["questDic"]![questId] = quest;
+            var area = bounds["m_areas"]!["21"]!["e1m3_001"]!.DeepClone();
+            area["missionAreaId"] = areaId;
+            area["shape"]!["eulerAngles"]!["y"] = yaw;
+            bounds["m_areas"]!["21"]![areaId] = area;
+        }
+        Write(Path.Combine(json, "MissionRuntimeAsset", "e1m3.json"), mission.ToString());
+        Write(table, bounds.ToString());
+        var maymay = EndfieldServerAssets.QuestArrivals(json)["routes"]!;
+        var approach = maymay["e1m3_q#26"]?["bounds"]?["orientedBox"];
+        var beyondRocks = maymay["e1m3_q#29"]?["bounds"]?["orientedBox"];
+        Expect((float?)approach?["yaw"] == 19.973711f && (float?)beyondRocks?["yaw"] == 20.97498f &&
+            approach?["half"]?.Values<float>().SequenceEqual(new[] { 1f, 2f, 3f }) == true &&
+            JToken.DeepEquals(maymay["e1m3_q#51"], routes["e1m3_q#51"]), "the Maymay arrival boxes retain distinct authored yaw and prior boxes are unchanged");
+        bounds["m_areas"]!["21"]!["e1m3_012"]!["shape"]!["eulerAngles"]!["x"] = 12;
+        Write(table, bounds.ToString());
+        Expect(Throws(() => EndfieldServerAssets.QuestArrivals(json)), "the yaw-only arrival cannot drop authored pitch");
+    }
+
+    private static void TestValleyMaymay(string root)
+    {
+        var json = Path.Combine(root, "maymay-json");
+        Expect(EndfieldServerAssets.ValleyMaymay(root, json, root)["route"]?.Type == JTokenType.Null,
+            "a source without Valley quests exports an empty Maymay route");
+        var file = Path.Combine(json, "MissionRuntimeAsset", "e1m3.json");
+        Write(file, """{"questDic":{"e1m3_q#9":{}},"mainPathQuests":["e1m3_q#9"]}""");
+        Expect(EndfieldServerAssets.ValleyMaymay(root, json, root)["route"]?.Type == JTokenType.Null,
+            "an older Valley fixture omits the absent Maymay route");
+        Write(file, """{"questDic":{"e1m3_q#26":{}},"mainPathQuests":["e1m3_q#26"]}""");
+        Expect(Throws(() => EndfieldServerAssets.ValleyMaymay(root, json, root)), "a partially decoded Maymay route reports the missing quest sequence");
+
+        const string prefix = "Beyond.Gameplay.Dialog";
+        string[] types = ["TreeIfNode", "TreeTrunkNode", "TreeTrunkNode", "TreeOpenUINode", "TransitionNode", "TreeTrunkNode",
+            "TreeTrunkNode", "TreeTrunkNode", "TransitionNode", "TreeFinishNode", "TreeExActorNode", "TreeExActorNode",
+            "TreeExActorNode", "TreeFinishNode", "TreeExSummaryNode"];
+        (int From, int To)[] edges = [(0, 1), (0, 5), (1, 2), (1, 14), (2, 3), (3, 4), (3, 13), (4, 5),
+            (5, 6), (5, 12), (6, 7), (7, 8), (7, 10), (7, 11), (8, 9)];
+        var nodes = new JArray(types.Select((type, index) => new JObject { ["$id"] = index.ToString(), ["$type"] = prefix + type }));
+        nodes[0]["_dialogIfData"] = JObject.Parse("""
+            {"condition":{"$type":"Beyond.Gameplay.CheckQuestState","_questId":{"constValue":"e1m3_q#52"},
+             "_targetQuestState":{"constValue":3},"_comparer":{}}}
+            """);
+        nodes[3]["_actionData"] = new JObject
+        {
+            ["$type"] = "Beyond.Gameplay.DialogOpenUIAction", ["actionEnum"] = 57,
+            ["param"] = """{"submitId":"submit_e1m3_powder","questId":"e1m3_q#52"}""",
+        };
+        nodes[9]["finishId"] = 1;
+        nodes[13]["finishId"] = 2;
+        var graph = new JObject
+        {
+            ["derivedData"] = new JObject { ["_dialogType"] = 2 }, ["nodes"] = nodes,
+            ["connections"] = new JArray(edges.Select(edge => new JObject
+            {
+                ["_sourceNode"] = new JObject { ["$ref"] = edge.From.ToString() },
+                ["_targetNode"] = new JObject { ["$ref"] = edge.To.ToString() },
+            })),
+        };
+        Expect(EndfieldServerAssets.MaymayDialogueFinishes(graph) == (1, 2),
+            "Maymay's authored payment and prior-payment routes converge, while cancellation has its own finish");
+        nodes[3]["_actionData"]!["syncSubmitToServerImmediately"] = true;
+        Expect(Throws(() => EndfieldServerAssets.MaymayDialogueFinishes(graph)), "Maymay's bill is deferred until dialogue finish");
+        nodes[3]["_actionData"]!["syncSubmitToServerImmediately"] = false;
+        graph["connections"]![6]!["_targetNode"]!["$ref"] = "5";
+        Expect(Throws(() => EndfieldServerAssets.MaymayDialogueFinishes(graph)), "cancel cannot enter the paid dialogue branch");
+
+        Write(Path.Combine(json, "LevelScriptData", "map01_lv001", "2100130025.json"), """
+            {"scriptId":2100130025,"interactives":[[40001,{"belongLevelScriptId":2100130025,"levelLogicId":0,
+             "entityDataIdKey":"int_interact_bomb_spawner","entityType":32,"createState":0,"forceLoad":true,
+             "isClientOnly":false,"isLocked":false,"progressLockCondition":null,
+             "position":{"x":-56.212,"y":98.2,"z":-403.166},"rotation":{"x":0,"y":198.83,"z":0},
+             "componentProperties":[[50,[{"key":"use_level_event_click","value":{"type":2,"valueArray":[{"valueBit64":0}]}}]]]}]]}
+            """);
+        var template = Path.Combine(json, "Interactive", "InteractiveData", "data_int_interact_bomb_spawner.json");
+        var barrel = JObject.Parse("""
+            {"id":"int_interact_bomb_spawner","configProperties":[{"key":"radius","value":{"type":5,"valueArray":[{"valueBit64":1106247680}]}}],
+             "componentList":[{"$type":"Beyond_Gameplay_BombSpawnerComponentData","propertyList":[
+               {"key":"maxDistance","value":{"type":5,"valueArray":[{"valueBit64":1106247680}]}},
+               {"key":"bombTemplateId","value":{"type":7,"valueArray":[{"valueString":"abilityentity_interact_bomb"}]}},
+               {"key":"bombSkillId","value":{"type":7,"valueArray":[{"valueString":"int_interact_bomb_spawn_abilityentity"}]}}
+             ]}]}
+            """);
+        Write(template, barrel.ToString());
+        var spawner = EndfieldServerAssets.MaymayBombSpawner(json, "map01_lv001");
+        Expect((int?)spawner["slot"] == 40001 && (float?)spawner["carryRange"] == 30 && (float?)spawner["rotation"]?[1] == 198.83f,
+            "the script-owned bomb barrel carries native range and authored rotation");
+        barrel["configProperties"]![0]!["value"]!["valueArray"]![0]!["valueBit64"] = 1092616192;
+        Write(template, barrel.ToString());
+        Expect(Throws(() => EndfieldServerAssets.MaymayBombSpawner(json, "map01_lv001")), "an inconsistent bomb carry distance is rejected");
     }
 
     private static void TestRefiningDialogue(string root)

@@ -420,7 +420,7 @@ internal static class Program
             Field<TextBox>(serverAssets, "_configs").Text =
                 "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, " +
                 "EquipmentTurnInRoutes, QuestGuideRoutes, QuestArrivals, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, " +
-                "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew";
+                "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew, ValleyMaymay";
             var guideAssets = Path.Combine(_shots, "converted guide assets");
             Directory.CreateDirectory(guideAssets);
             var guideField = Field<TextBox>(serverAssets, "_guideAssets");
@@ -468,6 +468,9 @@ internal static class Program
             Expect(crewConfig.Contains("\"crew\": null", StringComparison.Ordinal) && crewConfig.Contains("\"repair\": null", StringComparison.Ordinal) &&
                 !crewConfig.Contains("\"exitObjectives\"", StringComparison.Ordinal) && !crewConfig.Contains("\"exit\"", StringComparison.Ordinal),
                 "the server assets window exports empty BPPC crew bindings for a fixture without the Valley mission");
+            var maymayPath = Path.Combine(server, "assets", "configs", "ValleyMaymay.json");
+            Expect(File.Exists(maymayPath) && JObject.Parse(File.ReadAllText(maymayPath))["route"]?.Type == JTokenType.Null,
+                "the server assets window writes an empty Maymay route for a fixture without the Valley mission");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");
@@ -500,7 +503,7 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_source").Text = mounted;
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "";
-                Field<TextBox>(serverAssets, "_configs").Text = "QuestGuideRoutes, RefiningProduction";
+                Field<TextBox>(serverAssets, "_configs").Text = "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
@@ -513,6 +516,15 @@ internal static class Program
                 Expect((string?)production["grinder"]?["recipe"]?["formulaId"] == "grinder_originium_powder_1" &&
                     (int?)production["grinder"]?["ownedGoal"]?["count"] == 10 && production["production"]?["recipes"] is JArray { Count: > 0 },
                     "the mounted server-assets GUI exports Shredding Unit production and preserves Refining Unit recipes");
+                var maymay = ReadConfig("ValleyMaymay")["route"];
+                var arrivals = ReadConfig("QuestArrivals")["routes"];
+                Expect((int?)maymay?["dialogue"]?["dialogId"] == 90 && (int?)maymay["dialogue"]?["cancelFinishId"] == 2 &&
+                    (int?)maymay["submission"]?["count"] == 10 && maymay["rockQuest"]?["rocks"] is JArray { Count: 2 } &&
+                    (int?)maymay["bomb"]?["spawner"]?["slot"] == 40001 && (float?)maymay["bomb"]?["spawner"]?["carryRange"] == 30,
+                    "the mounted server-assets GUI writes Maymay's authored dialogue, bill, two rocks and bomb supply");
+                Expect((float?)arrivals?["e1m3_q#26"]?["bounds"]?["orientedBox"]?["yaw"] == 19.973711f &&
+                    (float?)arrivals?["e1m3_q#29"]?["bounds"]?["orientedBox"]?["yaw"] == 20.97498f,
+                    "the mounted server-assets GUI preserves the yaw on both Maymay arrival areas");
 
                 JObject ReadConfig(string name)
                 {

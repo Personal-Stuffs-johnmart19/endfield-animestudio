@@ -51,6 +51,7 @@ namespace AnimeStudio.CLI
             ["RefiningTutorial.json"] = "Valley mission, NPC variants, rooted dialogue graphs, level scripts and guide landing validations",
             ["RefiningPlacement.json"] = "Valley mission, mission area and starter building tables: Refining Unit placement and power",
             ["RefiningProduction.json"] = "Refining Unit normal formula group, factory items and activity limits: solid production recipes",
+            ["ValleyMaymay.json"] = "Valley quest, NPC dialogue, powder bill and bombable interactive data for Maymay's route",
             ["ValleyBppcGate.json"] = "Valley mission, interactive placements and templates, world registry and item turn-in tables: BPPC gate",
             ["ValleyBppcArrival.json"] = "Valley mission, leader trigger, rooted dialogue and level script travel: BPPC arrival",
             ["ValleyBppcInvestigation.json"] = "Valley mission and level scripts: BPPC movement checkpoints and separate Landbreaker objective",
@@ -82,6 +83,7 @@ namespace AnimeStudio.CLI
                                             (story prompt, hub and tier-one panel), ValleyRelayTutorial (start of power transmission),
                                             RefiningTutorial (Andre's dialogue, ore requirement and travel callbacks), RefiningPlacement
                                             (Refining Unit and Electric Pylon placement), RefiningProduction (normal solid recipes),
+                                            ValleyMaymay (Maymay's dialogue, powder turn-in and bombable rocks),
                                             ValleyBppcGate (repair and switch actors, quest objectives and item turn-in),
                                             ValleyBppcArrival (leader trigger, dialogue choices and travel callbacks),
                                             ValleyBppcInvestigation (movement checkpoint callbacks and Landbreaker objective),
@@ -410,6 +412,8 @@ namespace AnimeStudio.CLI
                     return RefiningPlacement(tableDir, jsonDir);
                 case "RefiningProduction":
                     return RefiningProduction(tableDir, jsonDir, Console.WriteLine);
+                case "ValleyMaymay":
+                    return ValleyMaymay(tableDir, jsonDir, storyDir);
                 case "ValleyBppcGate":
                     return ValleyBppcGate(tableDir, jsonDir);
                 case "ValleyBppcArrival":
