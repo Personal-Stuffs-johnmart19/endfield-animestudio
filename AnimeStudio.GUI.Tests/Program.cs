@@ -769,6 +769,17 @@ internal static class Program
                     (int?)lesson["taskTargetProperty"] == 1057 && (int?)lesson["outer"]?["slot"] == 80002 &&
                     (int?)lesson["inner"]?["slot"] == 80003 && (float?)lesson["inner"]?["radius"] == 10f,
                     "the mounted server-assets GUI exports the authored Sub-PAC introduction and separates its guide task properties");
+                var refiningLesson = lesson?["refining"];
+                var subPacReturn = arrivals?["e1m6_q#5d6"];
+                Expect((string?)refiningLesson?["panelQuestId"] == "e1m6_q#5d4" &&
+                    (string?)refiningLesson["buildingId"] == "furnance_1" && (string?)refiningLesson["panelConditionId"] == "93eef1c5" &&
+                    (string?)refiningLesson["inventoryQuestId"] == "e1m6_q#5d5" &&
+                    (string?)refiningLesson["inventoryConditionId"] == "7d3bb26c" &&
+                    (string?)refiningLesson["itemId"] == "item_crystal_shell" && (int?)refiningLesson["count"] == 30 &&
+                    (string?)subPacReturn?["conditionId"] == "3ef21c77" && (int?)subPacReturn["sceneId"] == 2 &&
+                    subPacReturn["center"]?.Values<float>().SequenceEqual(new[] { -718.5f, 129f, 202f }) == true &&
+                    subPacReturn["bounds"]?["box"]?.Values<float>().SequenceEqual(new[] { 12.5f, 5f, 12f }) == true,
+                    "the mounted GUI exports the Sub-PAC panel, Crystal Shell goal and authored return box");
                 var subPacDeployment = subPac?["deployment"];
                 var subPacPanel = subPacDeployment?["panel"];
                 var subPacObjective = subPacDeployment?["objective"];

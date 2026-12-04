@@ -17,6 +17,7 @@ namespace AnimeStudio.CLI
             AddBridgeSurveyArrival(json, routes);
             AddValleyPassArrivals(json, routes);
             AddValleyPassShelterSuccessorArrival(json, routes);
+            AddSubPacReturnArrival(json, routes);
             return new JObject { ["routes"] = routes };
         }
 

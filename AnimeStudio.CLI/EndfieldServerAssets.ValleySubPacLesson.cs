@@ -15,6 +15,80 @@ namespace AnimeStudio.CLI
         private const ulong SubPacLessonScript = 200020000;
         private const string SubPacLessonCallback = "#236df247";
 
+        private const string SubPacPanelQuest = "e1m6_q#5d4";
+        private const string SubPacPanelCondition = "93eef1c5";
+        private const string SubPacCrystalQuest = "e1m6_q#5d5";
+        private const string SubPacCrystalCondition = "7d3bb26c";
+        private const string SubPacReturnQuest = "e1m6_q#5d6";
+        private const string SubPacReturnCondition = "3ef21c77";
+
+        private static JObject? ExportSubPacRefining(IReadOnlyDictionary<string, JToken> quests)
+        {
+            if (!quests.ContainsKey(SubPacPanelQuest) && !quests.ContainsKey(SubPacCrystalQuest)) return null;
+            var panel = quests.GetValueOrDefault(SubPacPanelQuest);
+            var inventory = quests.GetValueOrDefault(SubPacCrystalQuest);
+            var panelObjective = Only(panel?["objectiveList"]);
+            var panelCondition = panelObjective?["condition"];
+            var tracking = Only(panelObjective?["trackingInfoList"]);
+            var inventoryCondition = Only(inventory?["objectiveList"])?["condition"];
+            if (!BridgeChainQuest(panel, SubPacPanelQuest, "e1m6_q#5d3", 1) ||
+                !MainCondition(panelCondition, SubPacPanelCondition, "Beyond.Gameplay.Conditions.OnBuildingPanelOpen, Gameplay.Beyond") ||
+                (string?)panelCondition?["_buildingId"]?["constValue"] != SubPacRefineryTemplate ||
+                (bool?)panelCondition?["_needWaitAnimation"]?["constValue"] != false ||
+                (string?)tracking?["$type"] != "Beyond.Gameplay.PosTrackingInfo, Gameplay.Beyond" ||
+                (string?)tracking?["sceneId"] != ValleyPassDestination || (bool?)tracking?["useFilterCondition"] != false ||
+                !BridgeChainQuest(inventory, SubPacCrystalQuest, SubPacPanelQuest, 1) ||
+                !MainCondition(inventoryCondition, SubPacCrystalCondition, "Beyond.Gameplay.PlayerHasItem, Gameplay.Beyond") ||
+                (string?)inventoryCondition?["_itemId"]?["constValue"] != "item_crystal_shell" ||
+                (int?)inventoryCondition?["_comparer"]?["constValue"] != 3 ||
+                (int?)inventoryCondition?["_progressToCompare"]?["constValue"] != 30)
+                throw new InvalidDataException("The Sub-PAC Refining Unit panel or Crystal Shell objectives changed.");
+
+            return new JObject
+            {
+                ["panelQuestId"] = SubPacPanelQuest, ["panelConditionId"] = SubPacPanelCondition,
+                ["panelPredecessor"] = "e1m6_q#5d3", ["buildingId"] = (string)panelCondition!["_buildingId"]!["constValue"]!,
+                ["inventoryQuestId"] = SubPacCrystalQuest, ["inventoryConditionId"] = SubPacCrystalCondition,
+                ["itemId"] = (string)inventoryCondition!["_itemId"]!["constValue"]!,
+                ["count"] = (int)inventoryCondition["_progressToCompare"]!["constValue"]!,
+            };
+        }
+
+        private static void AddSubPacReturnArrival(string json, JObject routes)
+        {
+            var path = Path.Combine(json, "MissionRuntimeAsset", ValleyCampMission + ".json");
+            if (!File.Exists(path)) return;
+            var mission = Data(path);
+            var quests = Pairs(mission["questDic"], path).ToDictionary(row => row.Key, row => row.Value, StringComparer.Ordinal);
+            if (!quests.TryGetValue(SubPacReturnQuest, out var quest)) return;
+            var objective = Only(quest["objectiveList"]);
+            var condition = objective?["condition"];
+            var tracker = Only(objective?["trackingInfoList"]);
+            const string areaId = "ma_e1m6_2copy";
+            if ((string?)mission["missionId"] != ValleyCampMission || (string?)mission["levelId"] != ValleyPassDestination ||
+                !BridgeChainQuest(quest, SubPacReturnQuest, SubPacCrystalQuest, 1) ||
+                !MainCondition(condition, SubPacReturnCondition, "Beyond.Gameplay.ReachDestination, Gameplay.Beyond") ||
+                (string?)condition?["_mapId"]?["constValue"] != ValleyPassDestination || (string?)condition?["_areaId"]?["constValue"] != areaId ||
+                (string?)tracker?["$type"] != "Beyond.Gameplay.MissionAreaTrackingInfo, Gameplay.Beyond" ||
+                (string?)tracker?["sceneId"] != ValleyPassDestination || (string?)tracker?["missionAreaId"] != areaId)
+                throw new InvalidDataException("The Sub-PAC return no longer uses the authored Crystal Shell follow-up area.");
+            var area = Data(Path.Combine(json, "GameplayConfig", "MissionAreaTable.json"))
+                ["m_areas"]?[ValleyPassDestinationScene.ToString(System.Globalization.CultureInfo.InvariantCulture)]?[areaId];
+            var shape = area?["shape"];
+            if ((string?)area?["missionAreaId"] != areaId || (ulong?)area["subDataParentId"] != SubPacLessonScript ||
+                (bool?)area["activeOnTravelLine"] != false || (int?)shape?["type"] != 1 ||
+                CommVector(shape["eulerAngles"]).Any(value => value != 0f))
+                throw new InvalidDataException("The Sub-PAC return box changed.");
+            var half = CommVector(shape["size"]).Select(extent => extent / 2f).ToArray();
+            if (half.Any(value => value <= 0f)) throw new InvalidDataException("The Sub-PAC return box is empty.");
+
+            routes.Add(SubPacReturnQuest, new JObject
+            {
+                ["missionId"] = ValleyCampMission, ["conditionId"] = SubPacReturnCondition, ["sceneId"] = ValleyPassDestinationScene,
+                ["center"] = new JArray(CommVector(shape["position"])), ["bounds"] = new JObject { ["box"] = new JArray(half) },
+            });
+        }
+
         private static JObject ExportSubPacLesson(string jsonDir, JToken layer, IReadOnlyDictionary<string, JToken> quests)
         {
             var quest = quests.GetValueOrDefault(SubPacLessonQuest);
@@ -92,6 +166,7 @@ namespace AnimeStudio.CLI
                 ["doneProperty"] = Property("done", 1, 0), ["guideProperty"] = Property("guide", 1, 0),
                 ["taskProgressProperty"] = Property($"lt:p:{taskId}:{taskCondition}", 3, 0),
                 ["taskTargetProperty"] = Property($"lt:mp:{taskId}:{taskCondition}", 3, 1),
+                ["refining"] = ExportSubPacRefining(quests),
             };
         }
     }
