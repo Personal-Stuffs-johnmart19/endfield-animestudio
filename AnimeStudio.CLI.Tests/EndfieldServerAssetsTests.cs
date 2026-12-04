@@ -22,6 +22,8 @@ internal static class EndfieldServerAssetsTests
             TestValleyMaymay(root);
             TestValleySemyon(root);
             TestValleyAndreHandoff(root);
+            TestValleyQinHandoff(root);
+            TestValleyCommRepair(root);
             TestRefiningDialogue(root);
             TestRefiningReturn(root);
             TestOrigocrustTurnIn();
@@ -890,6 +892,98 @@ internal static class EndfieldServerAssetsTests
             action["_shouldWaitForFinish"] = Constant(true);
             return action;
         }
+    }
+
+    private static void TestValleyQinHandoff(string root)
+    {
+        var json = Path.Combine(root, "qin-handoff-json");
+        Expect(EndfieldServerAssets.ValleyQinHandoff(json, root)["route"]?.Type == JTokenType.Null,
+            "a source without the Valley mission can omit the comm station introduction");
+        var mission = Path.Combine(json, "MissionRuntimeAsset", "e1m3.json");
+        Write(mission, """{"questDic":{"e1m3_q#42":{}},"mainPathQuests":["e1m3_q#42"]}""");
+        Expect(EndfieldServerAssets.ValleyQinHandoff(json, root)["route"]?.Type == JTokenType.Null,
+            "a selected source containing only the comm station arrival has no introduction binding");
+        Write(mission, """{"questDic":{"e1m3_q#41":{}},"mainPathQuests":["e1m3_q#41"]}""");
+        Expect(Throws(() => EndfieldServerAssets.ValleyQinHandoff(json, root)), "an incomplete introduction diagnoses its missing arrival predecessor");
+
+        var script = JObject.Parse("""
+            {"scriptId":2100130043,"startType":1,"actionMap":{"dataMap":{"headerList":[
+              {"$type":"Beyond_Gameplay_Actions_ScriptEvent_OnLeaderEnterTriggerVolume","_ID":4,"_nextID":5,
+               "scopeMask":1,"useCurrentScope":false,"useGraphScope":true,"_filterMode":true,"_triggerTarget":0,
+               "_validate":{"paramSource":0,"constValue":true},"_triggerSlotIdFilter":{"paramSource":0,"constValue":80001}}
+            ],"actionList":[
+              {"$type":"Beyond_Gameplay_Actions_StartDialogAndTeleportAction","_ID":5,"_nextID":6,"_uid":"54772412",
+               "scopeMask":1,"useCurrentScope":true,"useGraphScope":true,"levelIdStr":{"paramSource":1000},
+               "position":{"paramSource":0,"constValue":{"x":-20.15401,"y":97.99737,"z":-373.6279}},
+               "rotationEuler":{"paramSource":0,"constValue":{"x":0,"y":270,"z":0}},
+               "teleportUIType":{"paramSource":0,"constValue":0},"teleportId":{"paramSource":0,"constValue":"TpForLs_2100130043_54772412"},
+               "_dialogId":{"paramSource":0,"constValue":"dlg_e1m3_14"}},
+              {"$type":"Beyond_Gameplay_Actions_CallServer","_ID":6,"_nextID":-1,"_uid":"8c31e97d",
+               "scopeMask":1,"useCurrentScope":true,"useGraphScope":true,"_waitForCallback":true,"_useCustomEvent":false,
+               "_withEventArgs":false,"_eventName":{"paramSource":0,"constValue":"#8c31e97d"}}
+            ]}}}
+            """);
+        var (travel, id, terminal) = EndfieldServerAssets.CommIntroActions(script, 2100130043, 80001);
+        var validation = JObject.Parse("""
+            {"id":"TpForLs_2100130043_54772412","subDataParentId":2100130000,"sceneId":"map01_lv001","teleportReason":1002,
+             "uiTypeOut":0,"deviation":0,"position":{"x":-20.15401,"y":97.99737,"z":-373.6279},
+             "rotationEuler":{"x":0,"y":270,"z":0}}
+            """);
+        var landing = EndfieldServerAssets.CommIntroLanding(travel, validation, "map01_lv001", id);
+        Expect(terminal == "#8c31e97d" && landing.Yaw == 270f && landing.Position.SequenceEqual(new[] { -20.15401f, 97.99737f, -373.6279f }),
+            "the introduction projects its exact dialogue teleport and separate terminal event");
+        validation["rotationEuler"]!["y"] = 0;
+        Expect(Throws(() => EndfieldServerAssets.CommIntroLanding(travel, validation, "map01_lv001", id)), "the introduction does not accept a mismatched landing pose");
+        script["actionMap"]!["dataMap"]!["actionList"]![1]!["_waitForCallback"] = false;
+        Expect(Throws(() => EndfieldServerAssets.CommIntroActions(script, 2100130043, 80001)), "the introduction requires the authored waiting callback");
+    }
+
+    private static void TestValleyCommRepair(string root)
+    {
+        var json = Path.Combine(root, "comm-repair-json");
+        var mission = Path.Combine(json, "MissionRuntimeAsset", "e1m3.json");
+        Write(mission, """{"questDic":{"e1m3_q#41":{}},"mainPathQuests":["e1m3_q#41"]}""");
+        Expect(EndfieldServerAssets.ValleyCommRepair(json)["route"]?.Type == JTokenType.Null,
+            "a selected source containing only the introduction has no comm station repair binding");
+        Write(mission, """{"questDic":{"e1m3_q#44":{}},"mainPathQuests":["e1m3_q#44"]}""");
+        Expect(Throws(() => EndfieldServerAssets.ValleyCommRepair(json)), "a partial board objective diagnoses the missing repair bridge and introduction");
+
+        var header = Action("ScriptEvent_OnCustomEvent", 43, 1, false);
+        header["_triggerActiveDuring"] = 0;
+        header["_triggerTarget"] = 0;
+        header["_filterMode"] = false;
+        header["_validate"] = Constant(true);
+        header["_eventKey"] = Constant("#d7eee1d5");
+        var getter = Action("GetterBool", 0, -1, false);
+        getter["_value"] = new JObject { ["paramSource"] = 300, ["path"] = "comm_fixed" };
+        var guard = Action("CheckBoolIfFalse", 1, 2);
+        guard["_value"] = new JObject { ["paramSource"] = -1, ["idRef"] = 0 };
+        var playback = Action("PlayCutsceneAction", 11, 12);
+        playback["_cutsceneId"] = Constant("cutscene_e1m3_2");
+        playback["_shouldWaitForFinish"] = Constant(true);
+        var callback = Action("CallServer", 4, -1);
+        callback["_uid"] = "04f62301";
+        callback["_waitForCallback"] = true;
+        callback["_withEventArgs"] = false;
+        callback["_useCustomEvent"] = false;
+        callback["_eventName"] = Constant("#04f62301");
+        var actions = new JArray(guard, Action("StartLevelCustomPerformance", 2, 8), Action("BlackScreenFadeIn", 8, 9),
+            Action("WaitForSeconds", 9, 10), Action("BlackScreenFadeOut", 10, 11), playback, Action("BlackScreenFadeIn", 12, 3),
+            Action("ExitLevelCustomPerformance", 3, 4), callback);
+        var script = new JObject { ["scriptId"] = 2100130002L, ["startType"] = 1,
+            ["actionMap"] = new JObject { ["dataMap"] = new JObject { ["headerList"] = new JArray(header),
+                ["getterList"] = new JArray(getter), ["actionList"] = actions } } };
+        Expect(EndfieldServerAssets.CommRepairActions(script, 2100130002) == ("#d7eee1d5", "#04f62301", "cutscene_e1m3_2"),
+            "the repair uses its authored cutscene and waiting terminal after the false property guard");
+        playback["_shouldWaitForFinish"] = Constant(false);
+        Expect(Throws(() => EndfieldServerAssets.CommRepairActions(script, 2100130002)), "the repair cannot complete before the authored cutscene finishes");
+
+        static JObject Constant(JToken value) => new() { ["constValue"] = value, ["paramSource"] = 0 };
+        static JObject Action(string type, int id, int next, bool current = true) => new()
+        {
+            ["$type"] = "Beyond_Gameplay_Actions_" + type, ["_ID"] = id, ["_nextID"] = next,
+            ["scopeMask"] = 1, ["useCurrentScope"] = current, ["useGraphScope"] = true,
+        };
     }
 
     private static void TestRefiningDialogue(string root)

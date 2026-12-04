@@ -420,7 +420,8 @@ internal static class Program
             Field<TextBox>(serverAssets, "_configs").Text =
                 "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, " +
                 "EquipmentTurnInRoutes, QuestGuideRoutes, QuestArrivals, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, " +
-                "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew, ValleyMaymay, ValleySemyon, ValleyAndreHandoff";
+                "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew, ValleyMaymay, ValleySemyon, " +
+                "ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair";
             var guideAssets = Path.Combine(_shots, "converted guide assets");
             Directory.CreateDirectory(guideAssets);
             var guideField = Field<TextBox>(serverAssets, "_guideAssets");
@@ -477,6 +478,12 @@ internal static class Program
             var andrePath = Path.Combine(server, "assets", "configs", "ValleyAndreHandoff.json");
             Expect(File.Exists(andrePath) && JObject.Parse(File.ReadAllText(andrePath))["route"]?.Type == JTokenType.Null,
                 "the server assets window writes an empty Andre handoff for a fixture without the Valley mission");
+            var qinPath = Path.Combine(server, "assets", "configs", "ValleyQinHandoff.json");
+            Expect(File.Exists(qinPath) && JObject.Parse(File.ReadAllText(qinPath))["route"]?.Type == JTokenType.Null,
+                "the server assets window writes an empty Qin handoff for a fixture without the Valley mission");
+            var repairPath = Path.Combine(server, "assets", "configs", "ValleyCommRepair.json");
+            Expect(File.Exists(repairPath) && JObject.Parse(File.ReadAllText(repairPath))["route"]?.Type == JTokenType.Null,
+                "the server assets window writes an empty repair route for a fixture without the Valley mission");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");
@@ -509,7 +516,8 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_source").Text = mounted;
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "";
-                Field<TextBox>(serverAssets, "_configs").Text = "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff";
+                Field<TextBox>(serverAssets, "_configs").Text =
+                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
@@ -556,6 +564,19 @@ internal static class Program
                     commStation["center"]?.Values<float>().SequenceEqual(new[] { -20.65876f, 97.99737f, -373.464539f }) == true &&
                     commStation["bounds"]?["box"]?.Values<float>().SequenceEqual(new[] { 5f, 2.5f, 5f }) == true,
                     "the mounted server-assets GUI writes the authored comm station arrival box");
+                var qin = ReadConfig("ValleyQinHandoff")["route"];
+                var paths = qin?["dialogue"]?["optionPaths"] as JArray;
+                Expect((long?)qin?["scriptId"] == 2100130043L && (string?)qin["terminalEvent"] == "#8c31e97d" &&
+                    (int?)qin["dialogue"]?["dialogId"] == 168 && paths is { Count: 2 } &&
+                    paths[0].Values<int>().SequenceEqual(new[] { 137, 2062, 2063, 16 }) && paths[1].Values<int>().SequenceEqual(new[] { 137, 2062, 2063, 1150 }) &&
+                    (string?)qin["validationId"] == "TpForLs_2100130043_54772412" && (float?)qin["landingYaw"] == 270f,
+                    "the mounted server-assets GUI writes both Qin dialogue paths and the authored handoff travel");
+                var repair = ReadConfig("ValleyCommRepair")["route"];
+                Expect((long?)repair?["boardActorId"] == 2100130040L && (float?)repair["radius"] == 5f &&
+                    repair["boardIds"]?.Values<string>().SequenceEqual(new[] { "M01L01_guide01", "M01L01_guide02" }) == true &&
+                    (long?)repair["terminalActorId"] == 2100130029L && (string?)repair["fixedConditionId"] == "a38a8398" &&
+                    (string?)repair["cutsceneId"] == "cutscene_e1m3_2" && (string?)repair["finishEvent"] == "#04f62301",
+                    "the mounted server-assets GUI writes the repair boards, fixed terminal and separate cutscene");
 
                 JObject ReadConfig(string name)
                 {

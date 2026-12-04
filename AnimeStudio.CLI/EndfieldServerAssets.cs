@@ -54,6 +54,8 @@ namespace AnimeStudio.CLI
             ["ValleyMaymay.json"] = "Valley quest, NPC dialogue, powder bill and bombable interactive data for Maymay's route",
             ["ValleySemyon.json"] = "Valley quests, NPC dialogue and local weapon shop catalog for Semyon's route",
             ["ValleyAndreHandoff.json"] = "Valley quest, leader trigger, paired story dialogues and basement remote communication",
+            ["ValleyQinHandoff.json"] = "Valley comm station quest, leader trigger, Qin dialogue and validated landing",
+            ["ValleyCommRepair.json"] = "Valley comm station lock boards, repair cutscene and terminal state properties",
             ["ValleyBppcGate.json"] = "Valley mission, interactive placements and templates, world registry and item turn-in tables: BPPC gate",
             ["ValleyBppcArrival.json"] = "Valley mission, leader trigger, rooted dialogue and level script travel: BPPC arrival",
             ["ValleyBppcInvestigation.json"] = "Valley mission and level scripts: BPPC movement checkpoints and separate Landbreaker objective",
@@ -88,6 +90,8 @@ namespace AnimeStudio.CLI
                                             ValleyMaymay (Maymay's dialogue, powder turn-in and bombable rocks),
                                             ValleySemyon (Semyon's dialogue and local weapon shop goods),
                                             ValleyAndreHandoff (Andre's basement trigger and paired dialogue finishes),
+                                            ValleyQinHandoff (comm station trigger, Qin dialogue and validated travel),
+                                            ValleyCommRepair (comm station repair boards and cutscene),
                                             ValleyBppcGate (repair and switch actors, quest objectives and item turn-in),
                                             ValleyBppcArrival (leader trigger, dialogue choices and travel callbacks),
                                             ValleyBppcInvestigation (movement checkpoint callbacks and Landbreaker objective),
@@ -422,6 +426,10 @@ namespace AnimeStudio.CLI
                     return ValleySemyon(tableDir, jsonDir, storyDir);
                 case "ValleyAndreHandoff":
                     return ValleyAndreHandoff(tableDir, jsonDir, storyDir);
+                case "ValleyQinHandoff":
+                    return ValleyQinHandoff(jsonDir, storyDir);
+                case "ValleyCommRepair":
+                    return ValleyCommRepair(jsonDir);
                 case "ValleyBppcGate":
                     return ValleyBppcGate(tableDir, jsonDir);
                 case "ValleyBppcArrival":
