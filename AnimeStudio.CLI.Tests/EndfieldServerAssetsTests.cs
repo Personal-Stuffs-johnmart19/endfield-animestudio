@@ -559,6 +559,23 @@ internal static class EndfieldServerAssetsTests
         Expect((string?)routes["e1m3_q#10"]!["conditionId"] == "test_10" &&
             routes["e1m3_q#10"]!["bounds"]!["box"]!.Values<float>().SequenceEqual(new[] { 1f, 2f, 3f }),
             "the movement checkpoint after the Refining Unit travel uses its authored box");
+        Expect(routes["e1m3_q#54"] == null, "partial Valley corpora can omit the return to Andre");
+
+        var returnQuest = mission["questDic"]!["e1m3_q#51"]!.DeepClone();
+        returnQuest["questId"] = "e1m3_q#54";
+        returnQuest["prevQuestIdList"]![0] = "e1m3_q#15";
+        returnQuest["objectiveList"]![0]!["condition"]!["uniqueId"] = "019c6b51";
+        mission["questDic"]!["e1m3_q#54"] = returnQuest;
+        Write(Path.Combine(json, "MissionRuntimeAsset", "e1m3.json"), mission.ToString());
+        var returnRoute = EndfieldServerAssets.QuestArrivals(json)["routes"]!["e1m3_q#54"]!;
+        Expect((string?)returnRoute["conditionId"] == "019c6b51" && (int?)returnRoute["sceneId"] == 21 &&
+            JToken.DeepEquals(returnRoute["bounds"], routes["e1m3_q#51"]!["bounds"]),
+            "returning to Andre reuses the authored box with its own arrival condition");
+        returnQuest["prevQuestIdList"]![0] = "e1m3_q#69";
+        Write(Path.Combine(json, "MissionRuntimeAsset", "e1m3.json"), mission.ToString());
+        Expect(Throws(() => EndfieldServerAssets.QuestArrivals(json)), "returning to Andre requires the rear ambush objective");
+        returnQuest["prevQuestIdList"]![0] = "e1m3_q#15";
+
         var next = mission["questDic"]!["e1m3_q#10"]!;
         next["prevQuestIdList"]![0] = "e1m3_q#72";
         Write(Path.Combine(json, "MissionRuntimeAsset", "e1m3.json"), mission.ToString());

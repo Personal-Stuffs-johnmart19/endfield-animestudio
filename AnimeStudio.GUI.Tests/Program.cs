@@ -417,7 +417,7 @@ internal static class Program
             Field<TextBox>(serverAssets, "_tables").Text = "StageTable";
             Field<TextBox>(serverAssets, "_configs").Text =
                 "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, " +
-                "EquipmentTurnInRoutes, QuestGuideRoutes, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, " +
+                "EquipmentTurnInRoutes, QuestGuideRoutes, QuestArrivals, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, " +
                 "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew";
             var guideAssets = Path.Combine(_shots, "converted guide assets");
             Directory.CreateDirectory(guideAssets);
@@ -476,6 +476,8 @@ internal static class Program
                 "the server assets window exports equipment hand-in routes to the selected folder");
             Expect(File.Exists(Path.Combine(server, "assets", "configs", "QuestGuideRoutes.json")),
                 "the server assets window exports the supported quest guide routes to the selected folder");
+            Expect(File.Exists(Path.Combine(server, "assets", "configs", "QuestArrivals.json")),
+                "the server assets window exports mission arrival routes to the selected folder");
             Expect(File.Exists(Path.Combine(server, "assets", "configs", "ValleyPacPlacement.json")),
                 "the server assets window exports the Valley PAC recipe to the selected folder");
             Expect(File.Exists(Path.Combine(server, "assets", "configs", "ValleyRelayTutorial.json")),

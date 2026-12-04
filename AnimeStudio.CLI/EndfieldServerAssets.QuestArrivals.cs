@@ -39,6 +39,8 @@ namespace AnimeStudio.CLI
             Add("e1m3_q#51", "e1m3_q#40", "e1m3_001", 1);
             Add("e1m3_q#2", "e1m3_q#3", "e1m3_007", 2);
             Add("e1m3_q#10", "e1m3_q#67", "e1m3_004", 1);
+            if (quests.ContainsKey("e1m3_q#54"))
+                Add("e1m3_q#54", "e1m3_q#15", "e1m3_001", 1);
             return result;
 
             void Add(string id, string predecessor, string areaId, int expectedShape)
