@@ -421,7 +421,7 @@ internal static class Program
                 "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, " +
                 "EquipmentTurnInRoutes, QuestGuideRoutes, QuestArrivals, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, " +
                 "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew, ValleyMaymay, ValleySemyon, " +
-                "ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection";
+                "ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection, ValleyBridgePower";
             var guideAssets = Path.Combine(_shots, "converted guide assets");
             Directory.CreateDirectory(guideAssets);
             var guideField = Field<TextBox>(serverAssets, "_guideAssets");
@@ -502,6 +502,9 @@ internal static class Program
             var inspectionPath = Path.Combine(server, "assets", "configs", "ValleyBridgeInspection.json");
             Expect(File.Exists(inspectionPath) && JObject.Parse(File.ReadAllText(inspectionPath))["route"]?.Type == JTokenType.Null,
                 "the server assets window leaves the bridge inspection empty without its quest");
+            var bridgePowerPath = Path.Combine(server, "assets", "configs", "ValleyBridgePower.json");
+            Expect(File.Exists(bridgePowerPath) && JObject.Parse(File.ReadAllText(bridgePowerPath))["route"]?.Type == JTokenType.Null,
+                "the server assets window leaves bridge power empty without its quests");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");
@@ -535,7 +538,7 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "";
                 Field<TextBox>(serverAssets, "_configs").Text =
-                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection";
+                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection, ValleyBridgePower";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
@@ -676,6 +679,19 @@ internal static class Program
                     (string?)survey["terminalEvent"] == "#e2e0953a" &&
                     (string?)bridgeArrival?["conditionId"] == "bb0cb6ef" && (float?)bridgeArrival["bounds"]?["sphere"] == 15f,
                     "the mounted server-assets GUI exports the survey's two alternatives and the separate q5 arrival sphere");
+
+                var bridgePower = ReadConfig("ValleyBridgePower")["route"];
+                var bridgeRadio = bridgePower?["radio"];
+                Expect((int?)bridgePower?["sceneId"] == 21 && (string?)bridgeRadio?["questId"] == "e1m4_q#9" &&
+                    (string?)bridgeRadio["predecessor"] == "e1m4_q#11" && (string?)bridgeRadio["conditionId"] == "c94d8d9d" &&
+                    (string?)bridgeRadio["facilityId"] == "power_pole_2" && (int?)bridgeRadio["facilityStateType"] == 1 &&
+                    (string?)bridgeRadio["areaId"] == "Power_pole_2_radio" && (float?)bridgeRadio["yaw"] == 2.984129f &&
+                    bridgeRadio["half"]?.Values<float>().SequenceEqual(new[] { 65f, 20f, 50f }) == true &&
+                    bridgePower["pending"] is JArray { Count: 2 } pendingPower && (string?)pendingPower[0]["questId"] == "e1m4_q#6" &&
+                    pendingPower[0]["conditionIds"]?.Values<string>().SequenceEqual(new[] { "5ff6cd33", "6b8862c4", "37b1fab1" }) == true &&
+                    (string?)pendingPower[1]["questId"] == "e1m4_q#7" &&
+                    pendingPower[1]["conditionIds"]?.Values<string>().SequenceEqual(new[] { "4e3e1d62" }) == true,
+                    "the mounted server-assets GUI writes the authored bridge relay and all pending port and power conditions");
 
                 JObject ReadConfig(string name)
                 {

@@ -31,6 +31,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyBridgeReturn(root);
             TestValleyBridgeInspection(root);
             TestValleyBridgeSurveyArrival(root);
+            TestValleyBridgePower(root);
             TestRefiningDialogue(root);
             TestRefiningReturn(root);
             TestOrigocrustTurnIn();
@@ -1251,6 +1252,30 @@ internal static class EndfieldServerAssetsTests
         var route = EndfieldServerAssets.QuestArrivals(json)["routes"]?["e1m4_q#5"];
         Expect((string?)route?["conditionId"] == "bb0cb6ef" && (float?)route["bounds"]?["sphere"] == 15f &&
             route["bounds"]?["box"] == null, "the q5 authored area owns the OR objective and uses its sphere without box yaw");
+    }
+
+    private static void TestValleyBridgePower(string root)
+    {
+        var json = Path.Combine(root, "bridge-power-json");
+        var mission = Path.Combine(json, "MissionRuntimeAsset", "e1m4.json");
+        Write(mission, """{"questDic":{"e1m4_q#11":{}},"mainPathQuests":[]}""");
+        Expect(EndfieldServerAssets.ValleyBridgePower(root, json)["route"]?.Type == JTokenType.Null,
+            "the empty bridge introduction alone has no power objective bindings");
+        Write(mission, """{"questDic":{"e1m4_q#9":{}},"mainPathQuests":[]}""");
+        Expect(Throws(() => EndfieldServerAssets.ValleyBridgePower(root, json)),
+            "a relay objective without its complete bridge quest chain cannot be projected");
+
+        var area = JObject.Parse("""
+            {"missionAreaId":"Power_pole_2_radio","subDataParentId":2100170000,"activeOnTravelLine":false,
+             "shape":{"type":1,"position":{"x":-483.6,"y":121.33,"z":-161.9},"size":{"x":130,"y":40,"z":100},
+              "eulerAngles":{"x":0,"y":2.984129,"z":0},"radius":0}}
+            """);
+        var (center, half, yaw) = EndfieldServerAssets.BridgePowerArea(area, "Power_pole_2_radio");
+        Expect(center.SequenceEqual(new[] { -483.6f, 121.33f, -161.9f }) && half.SequenceEqual(new[] { 65f, 20f, 50f }) &&
+            yaw == 2.984129f, "bridge relay placement keeps the oriented box's exact center, half extents and yaw");
+        area["shape"]!["eulerAngles"]!["z"] = 1;
+        Expect(Throws(() => EndfieldServerAssets.BridgePowerArea(area, "Power_pole_2_radio")),
+            "a tilted bridge relay box cannot be represented by the yaw-only export");
     }
 
     private static void TestRefiningDialogue(string root)
