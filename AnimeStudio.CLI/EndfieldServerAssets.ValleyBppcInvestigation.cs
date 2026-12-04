@@ -25,14 +25,14 @@ namespace AnimeStudio.CLI
             var mission = Data(missionPath);
             var path = (mission["mainPathQuests"] as JArray)?.Values<string>().ToArray() ?? Array.Empty<string>();
             var start = Array.IndexOf(path, arrivalQuest);
-            // The client authors the ordered quest placeholders and trigger branches independently.
-            // This local binding pairs each callback with its corresponding checkpoint in story order.
-            var definitions = new (string Quest, string Condition, int Value, int Comparer, ulong Script, int Slot, string Callback)[]
+            // The authored callbacks and quest placeholders are independent. The local binding gives arrival
+            // credit to the first three callbacks. The q12 approach callback precedes the Landbreaker combat.
+            var definitions = new (string Quest, string Condition, int Value, int Comparer, ulong Script, int Slot, string Callback, bool CompleteOnCallback)[]
             {
-                ("e1m3_q#59", "e7a10dbb", 1, 3, BppcCheckpointScript, 80001, "#912d59ff"),
-                ("e1m3_q#13", "74f57da8", 1, 3, BppcCorridorScript, 80001, "#87208f14"),
-                ("e1m3_q#14", "4cf3bdeb", 2, 3, BppcCorridorScript, 80002, "#1fab098b"),
-                ("e1m3_q#12", "d3478cb3", 3, 0, BppcCorridorScript, 80003, "#231a3f5b"),
+                ("e1m3_q#59", "e7a10dbb", 1, 3, BppcCheckpointScript, 80001, "#912d59ff", true),
+                ("e1m3_q#13", "74f57da8", 1, 3, BppcCorridorScript, 80001, "#87208f14", true),
+                ("e1m3_q#14", "4cf3bdeb", 2, 3, BppcCorridorScript, 80002, "#1fab098b", true),
+                ("e1m3_q#12", "d3478cb3", 3, 0, BppcCorridorScript, 80003, "#231a3f5b", false),
             };
             if ((string?)mission["missionId"] != missionId || (string?)mission["levelId"] != levelId ||
                 (int?)mission["scope"] != 0 || start < 0 ||
@@ -50,10 +50,12 @@ namespace AnimeStudio.CLI
             foreach (var step in definitions)
             {
                 var quest = quests.GetValueOrDefault(step.Quest);
+                var descriptionKey = step.CompleteOnCallback ? "objective_e1m3_10d7_001" : "objective_e1m3_11_001";
                 if ((string?)quest?["questId"] != step.Quest || (bool?)quest["overrideLevelId"] != false ||
                     (string?)quest["rewardId"] != "" || (int?)quest["objectiveConditionNum"] != 1 ||
                     quest["prevQuestIdList"] is not JArray { Count: 1 } prev || (string?)prev[0] != predecessor ||
-                    quest["objectiveList"] is not JArray { Count: 1 } objectives || objectives[0]["condition"] is not JObject condition ||
+                    quest["objectiveList"] is not JArray { Count: 1 } objectives ||
+                    (string?)objectives[0]["description"]?["key"] != descriptionKey || objectives[0]["condition"] is not JObject condition ||
                     (string?)condition["$type"] != ServerPlaceholder || (string?)condition["uniqueId"] != step.Condition ||
                     (int?)condition["scopeMask"] != 1 || (bool?)condition["useCurrentScope"] != false ||
                     (bool?)condition["useGraphScope"] != true || (int?)condition["_comparer"]?["constValue"] != step.Comparer ||
@@ -65,6 +67,7 @@ namespace AnimeStudio.CLI
                 {
                     ["questId"] = step.Quest, ["conditionId"] = step.Condition, ["predecessor"] = predecessor, ["value"] = step.Value,
                     ["scriptId"] = step.Script, ["triggerSlot"] = step.Slot, ["callbackEvent"] = step.Callback,
+                    ["completeOnCallback"] = step.CompleteOnCallback,
                     ["center"] = new JArray(center), ["yaw"] = yaw, ["bounds"] = bounds,
                 });
                 predecessor = step.Quest;

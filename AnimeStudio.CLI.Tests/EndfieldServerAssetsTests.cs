@@ -941,6 +941,7 @@ internal static class EndfieldServerAssetsTests
         Expect(center.SequenceEqual(new[] { 1f, 2f, 3f }) && yaw == 312.7868f &&
             bounds["box"]!.Values<float>().SequenceEqual(new[] { 10f, 4f, 3f }),
             "the final BPPC corridor box preserves yaw and halves the authored size");
+        TestBppcInvestigationCompletion(root, script);
         actions[1]["_idList"] = new JArray(24);
         Expect(Throws(() => Export()), "the BPPC final callback must be reachable beside the radio branch");
         actions[1]["_idList"] = new JArray(24, 26);
@@ -953,6 +954,130 @@ internal static class EndfieldServerAssetsTests
 
         (float[] Center, float Yaw, JObject Bounds) Export() =>
             EndfieldServerAssets.BppcInvestigationTrigger(script, 2100130034, 80003, "#231a3f5b");
+    }
+
+    private static void TestBppcInvestigationCompletion(string root, JObject radioScript)
+    {
+        const string level = "map01_lv001";
+        const string movement = "objective_e1m3_10d7_001";
+        const string combat = "objective_e1m3_11_001";
+        var json = Path.Combine(root, "bppc-investigation-json");
+        var scripts = Path.Combine(json, "LevelScriptData", level);
+        var missionFile = Path.Combine(json, "MissionRuntimeAsset", "e1m3.json");
+        var corridor = (JObject)radioScript.DeepClone();
+        var corridorMap = corridor["actionMap"]!["dataMap"]!;
+        var headers = (JArray)corridorMap["headerList"]!;
+        var actions = (JArray)corridorMap["actionList"]!;
+        var volumes = (JArray)corridor["triggerVolumes"]!;
+        headers.Add(Header(0, 1, 80001));
+        headers.Add(Header(17, 18, 80002));
+        var sequence = new[]
+        {
+            (1, 5, "StartLevelCustomPerformance"), (5, 6, "SetCharacterGait"), (6, 7, "LevelCameraLookAt"),
+            (7, 8, "PlayRadio"), (8, 9, "WaitForSeconds"), (9, 10, "RestoreCharacterGait"),
+            (10, 2, "RemoveCameraControlState"), (2, 3, "ExitLevelCustomPerformance"),
+        };
+        foreach (var (id, next, type) in sequence)
+        {
+            var action = Node(id, next, type);
+            if (type == "WaitForSeconds") action["_seconds"] = Constant(3.5f);
+            actions.Add(action);
+        }
+        actions.Add(Call(3, "#87208f14"));
+        var split = Node(18, -1, "Split", false);
+        split["_idList"] = new JArray(19);
+        actions.Add(split);
+        actions.Add(Call(19, "#1fab098b"));
+        volumes.Add(Volume(80001, 1));
+        volumes.Add(Volume(80002, 1));
+        Write(Path.Combine(scripts, "2100130034.json"), corridor.ToString());
+        var checkpoint = new JObject
+        {
+            ["scriptId"] = 2100130056, ["startType"] = 1, ["triggerVolumes"] = new JArray { Volume(80001, 2) },
+            ["actionMap"] = new JObject { ["dataMap"] = new JObject
+            {
+                ["headerList"] = new JArray(Header(4, 5, 80001)), ["actionList"] = new JArray(Call(5, "#912d59ff")),
+            } },
+        };
+        Write(Path.Combine(scripts, "2100130056.json"), checkpoint.ToString());
+        Write(Path.Combine(json, "LevelConfig", level + ".json"),
+            """{"m_id":"map01_lv001","m_idNum":21,"m_scope":1,"m_isDimensionLevel":false}""");
+        Write(Path.Combine(json, "LevelData", level, level + "_lv_data_sub_e1m3.json"), """
+            {"sceneId":"map01_lv001","levelIdNum":21,"levelScriptBriefDataDict":[
+              [2100130056,{"scriptId":2100130056,"levelScriptType":1}],[2100130034,{"scriptId":2100130034,"levelScriptType":1}]]}
+            """);
+        var path = new JArray("e1m3_q#70");
+        var quests = new JObject();
+        foreach (var (id, condition, value, compare, description) in new[]
+        {
+            ("e1m3_q#59", "e7a10dbb", 1, 3, movement), ("e1m3_q#13", "74f57da8", 1, 3, movement),
+            ("e1m3_q#14", "4cf3bdeb", 2, 3, movement), ("e1m3_q#12", "d3478cb3", 3, 0, combat),
+        })
+        {
+            quests[id] = new JObject
+            {
+                ["questId"] = id, ["overrideLevelId"] = false, ["rewardId"] = "", ["objectiveConditionNum"] = 1,
+                ["prevQuestIdList"] = new JArray(path.Last!.DeepClone()), ["objectiveList"] = new JArray(new JObject
+                {
+                    ["description"] = new JObject { ["key"] = description },
+                    ["condition"] = new JObject
+                    {
+                        ["$type"] = "Beyond.Gameplay.GameConditionServerPlaceHolder, Gameplay.Beyond",
+                        ["uniqueId"] = condition, ["scopeMask"] = 1, ["useCurrentScope"] = false, ["useGraphScope"] = true,
+                        ["_comparer"] = Constant(compare), ["_progressToCompare"] = Constant(value),
+                    },
+                }),
+            };
+            path.Add(id);
+        }
+        var mission = new JObject { ["missionId"] = "e1m3", ["levelId"] = level, ["scope"] = 0, ["mainPathQuests"] = path, ["questDic"] = quests };
+        Write(missionFile, mission.ToString());
+        var steps = (JArray)EndfieldServerAssets.ValleyBppcInvestigation(json)["investigation"]!["steps"]!;
+        Expect(steps.Select(step => (bool)step["completeOnCallback"]!).SequenceEqual(new[] { true, true, true, false }) &&
+            (int?)steps[3]["value"] == 3 && (string?)steps[3]["callbackEvent"] == "#231a3f5b",
+            "the BPPC combat approach preserves the callback and objective target without granting the combat objective");
+        quests["e1m3_q#12"]!["objectiveList"]![0]!["description"]!["key"] = movement;
+        Write(missionFile, mission.ToString());
+        Expect(Throws(() => EndfieldServerAssets.ValleyBppcInvestigation(json)),
+            "a changed combat objective cannot silently use the movement callback policy");
+
+        JArray Volume(int slot, int type)
+        {
+            var volume = (JObject)radioScript["triggerVolumes"]![0]![1]!.DeepClone();
+            volume["slotId"] = slot;
+            volume["shapeList"]![0]!["shapeType"] = type;
+            if (type == 2)
+            {
+                volume["shapeList"]![0]!["radius"] = 20;
+                volume["shapeList"]![0]!["rotation"]!["y"] = 0;
+            }
+            return new JArray(slot, volume);
+        }
+
+        static JObject Constant(object value) => new() { ["paramSource"] = 0, ["constValue"] = new JValue(value) };
+        static JObject Node(int id, int next, string type, bool current = true) => new()
+        {
+            ["$type"] = "Beyond_Gameplay_Actions_" + type, ["_ID"] = id, ["_nextID"] = next,
+            ["scopeMask"] = 1, ["useGraphScope"] = true, ["useCurrentScope"] = current,
+        };
+        static JObject Header(int id, int next, int slot)
+        {
+            var header = Node(id, next, "ScriptEvent_OnLeaderEnterTriggerVolume", false);
+            header["_filterMode"] = true;
+            header["_validate"] = Constant(true);
+            header["_triggerSlotIdFilter"] = Constant(slot);
+            return header;
+        }
+        static JObject Call(int id, string name)
+        {
+            var call = Node(id, -1, "CallServer");
+            call["_eventName"] = Constant(name);
+            call["_uid"] = name[1..];
+            call["_useCustomEvent"] = false;
+            call["_withEventArgs"] = false;
+            call["_waitForCallback"] = true;
+            return call;
+        }
     }
 
     private static void TestRefiningPlacement(string root)
