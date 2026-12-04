@@ -790,6 +790,11 @@ internal static class Program
                     (string?)defense["kitItemId"] == "item_port_battle_turret_1" && (int?)defense["kitCount"] == 3 &&
                     (string?)defenseArrival?["conditionId"] == "f7c4b8ef" && (float?)defenseArrival["bounds"]?["sphere"] == 20,
                     "the mounted GUI exports the authored turret supply and defense arrival");
+                var defensePlacement = subPac?["defense"];
+                Expect((float?)defensePlacement?["wireLength"] == 80 && (string?)defensePlacement["powered"]?["conditionId"] == "80a5e0ca" &&
+                    (int?)defensePlacement["turret"]?["powerCost"] == 5 && (int?)defensePlacement["turret"]?["energyMax"] == 2400 &&
+                    defensePlacement["pylon"]?["range"]?.Values<int>().SequenceEqual(new[] { 5, 5, 5 }) == true,
+                    "the mounted GUI exports the defense placements, manual wire and Pylon coverage");
                 var subPacDeployment = subPac?["deployment"];
                 var subPacPanel = subPacDeployment?["panel"];
                 var subPacObjective = subPacDeployment?["objective"];
