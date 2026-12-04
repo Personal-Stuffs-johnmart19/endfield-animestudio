@@ -950,7 +950,7 @@ internal static class EndfieldServerAssetsTests
         Expect(EndfieldServerAssets.ValleyBppcInvestigation(Path.Combine(root, "no-bppc-investigation"))["investigation"]?.Type == JTokenType.Null,
             "a release without the Valley mission exports no BPPC investigation");
         var script = JObject.Parse("""
-            {"scriptId":2100130034,"startType":1,"triggerVolumes":[[80003,{
+            {"scriptId":2100130034,"startType":1,"endType":1,"triggerVolumes":[[80003,{
                "$type":"Beyond_Gameplay_LevelScriptTriggerVolumeDataForLeader","slotId":80003,
                "triggerCountLimit":1,"waitSrvRes":false,"triggerOnPole":false,"enterCheckOnGround":false,
                "usePointCheck":false,"exitShapeStartIndex":-1,"shapeList":[{"shapeType":1,
@@ -959,8 +959,8 @@ internal static class EndfieldServerAssetsTests
                "_nextID":22,"_filterMode":true,"_validate":true,"_triggerSlotIdFilter":80003}],"actionList":[
                 {"$type":"WaitForSeconds","_ID":22,"_nextID":23,"_seconds":2},
                 {"$type":"Split","_ID":23,"_nextID":-1,"_idList":[24,26]},
-                {"$type":"Play3DRadioAndWait","_ID":24,"_nextID":25},
-                {"$type":"PlayRadio","_ID":25,"_nextID":-1},
+                {"$type":"Play3DRadioAndWait","_ID":24,"_nextID":25,"_radioId":"radio_e1m3_14d7"},
+                {"$type":"PlayRadio","_ID":25,"_nextID":-1,"_radioId":"radio_e1m3_15"},
                 {"$type":"CallServer","_ID":26,"_nextID":-1,"_uid":"231a3f5b","_eventName":"#231a3f5b",
                  "_waitForCallback":true,"_useCustomEvent":false,"_withEventArgs":false}]}}}
             """);
@@ -974,7 +974,7 @@ internal static class EndfieldServerAssetsTests
             node["scopeMask"] = 1;
             node["useGraphScope"] = true;
             node["useCurrentScope"] = type is not ("ScriptEvent_OnLeaderEnterTriggerVolume" or "Split");
-            foreach (var field in new[] { "_validate", "_triggerSlotIdFilter", "_seconds", "_eventName" })
+            foreach (var field in new[] { "_validate", "_triggerSlotIdFilter", "_seconds", "_eventName", "_radioId" })
                 if (node[field] is JToken value)
                     node[field] = new JObject { ["paramSource"] = 0, ["constValue"] = value.DeepClone() };
         }
@@ -986,6 +986,9 @@ internal static class EndfieldServerAssetsTests
         actions[1]["_idList"] = new JArray(24);
         Expect(Throws(() => Export()), "the BPPC final callback must be reachable beside the radio branch");
         actions[1]["_idList"] = new JArray(24, 26);
+        actions[2]["_radioId"]!["constValue"] = "radio_other";
+        Expect(Throws(() => Export()), "the BPPC survivor radio identifies the final checkpoint");
+        actions[2]["_radioId"]!["constValue"] = "radio_e1m3_14d7";
         var volume = script["triggerVolumes"]![0]![1]!;
         volume["triggerCountLimit"] = 2;
         Expect(Throws(() => Export()), "the BPPC corridor leader trigger must be one-shot");
@@ -1006,6 +1009,20 @@ internal static class EndfieldServerAssetsTests
         var scripts = Path.Combine(json, "LevelScriptData", level);
         var missionFile = Path.Combine(json, "MissionRuntimeAsset", "e1m3.json");
         var corridor = (JObject)radioScript.DeepClone();
+        var taskCondition = new JObject
+        {
+            ["$type"] = "Beyond_Gameplay_CheckQuestState", ["uniqueId"] = "d9e58d69", ["scopeMask"] = 1,
+            ["useCurrentScope"] = false, ["useGraphScope"] = true, ["_questId"] = Constant("e1m3_q#12"),
+            ["_comparer"] = Constant(0), ["_targetQuestState"] = Constant(3),
+        };
+        corridor["taskMap"] = new JArray { new JArray("8c86c8a6", new JObject
+        {
+            ["canBeTracked"] = false, ["needManualCheck"] = false, ["taskType"] = 0,
+            ["conditionDict"] = new JArray { new JArray("d9e58d69", new JObject
+            {
+                ["condition"] = taskCondition, ["isMainObjective"] = true,
+            }) },
+        }) };
         var corridorMap = corridor["actionMap"]!["dataMap"]!;
         var headers = (JArray)corridorMap["headerList"]!;
         var actions = (JArray)corridorMap["actionList"]!;
@@ -1031,7 +1048,8 @@ internal static class EndfieldServerAssetsTests
         actions.Add(Call(19, "#1fab098b"));
         volumes.Add(Volume(80001, 1));
         volumes.Add(Volume(80002, 1));
-        Write(Path.Combine(scripts, "2100130034.json"), corridor.ToString());
+        var corridorFile = Path.Combine(scripts, "2100130034.json");
+        Write(corridorFile, corridor.ToString());
         var checkpoint = new JObject
         {
             ["scriptId"] = 2100130056, ["startType"] = 1, ["triggerVolumes"] = new JArray { Volume(80001, 2) },
@@ -1053,6 +1071,7 @@ internal static class EndfieldServerAssetsTests
         {
             ("e1m3_q#59", "e7a10dbb", 1, 3, movement), ("e1m3_q#13", "74f57da8", 1, 3, movement),
             ("e1m3_q#14", "4cf3bdeb", 2, 3, movement), ("e1m3_q#12", "d3478cb3", 3, 0, combat),
+            ("e1m3_q#57", "3d3f7924", 4, 0, movement),
         })
         {
             quests[id] = new JObject
@@ -1073,10 +1092,28 @@ internal static class EndfieldServerAssetsTests
         }
         var mission = new JObject { ["missionId"] = "e1m3", ["levelId"] = level, ["scope"] = 0, ["mainPathQuests"] = path, ["questDic"] = quests };
         Write(missionFile, mission.ToString());
-        var steps = (JArray)EndfieldServerAssets.ValleyBppcInvestigation(json)["investigation"]!["steps"]!;
-        Expect(steps.Select(step => (bool)step["completeOnCallback"]!).SequenceEqual(new[] { true, true, true, false }) &&
-            (int?)steps[3]["value"] == 3 && (string?)steps[3]["callbackEvent"] == "#231a3f5b",
-            "the BPPC combat approach preserves the callback and objective target without granting the combat objective");
+        var investigation = EndfieldServerAssets.ValleyBppcInvestigation(json)["investigation"]!;
+        var steps = (JArray)investigation["steps"]!;
+        Expect(steps.Select(step => (string?)step["questId"]).SequenceEqual(new[] { "e1m3_q#59", "e1m3_q#13", "e1m3_q#14", "e1m3_q#57" }) &&
+            steps.All(step => step["completeOnCallback"] == null) &&
+            (string?)steps[3]["predecessor"] == "e1m3_q#12" && (string?)steps[3]["conditionId"] == "3d3f7924" &&
+            (int?)steps[3]["value"] == 4 && (string?)steps[3]["callbackEvent"] == "#231a3f5b",
+            "the survivor checkpoint follows combat and exports the authored objective target of four");
+        Expect(JToken.DeepEquals(investigation["combat"], new JObject
+        {
+            ["questId"] = "e1m3_q#12", ["conditionId"] = "d3478cb3", ["predecessor"] = "e1m3_q#14", ["value"] = 3,
+        }), "the Landbreaker objective is separate from the corridor callbacks");
+        taskCondition["_targetQuestState"]!["constValue"] = 2;
+        Write(corridorFile, corridor.ToString());
+        Expect(Throws(() => EndfieldServerAssets.ValleyBppcInvestigation(json)),
+            "the BPPC corridor combat task must require completed Landbreaker combat");
+        taskCondition["_targetQuestState"]!["constValue"] = 3;
+        Write(corridorFile, corridor.ToString());
+        quests["e1m3_q#57"]!["prevQuestIdList"]![0] = "e1m3_q#14";
+        Write(missionFile, mission.ToString());
+        Expect(Throws(() => EndfieldServerAssets.ValleyBppcInvestigation(json)),
+            "a survivor checkpoint with a changed predecessor cannot use the old binding");
+        quests["e1m3_q#57"]!["prevQuestIdList"]![0] = "e1m3_q#12";
         quests["e1m3_q#12"]!["objectiveList"]![0]!["description"]!["key"] = movement;
         Write(missionFile, mission.ToString());
         Expect(Throws(() => EndfieldServerAssets.ValleyBppcInvestigation(json)),
