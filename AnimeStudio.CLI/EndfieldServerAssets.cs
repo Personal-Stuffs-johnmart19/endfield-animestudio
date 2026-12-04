@@ -67,6 +67,7 @@ namespace AnimeStudio.CLI
             ["ValleyPassRoad.json"] = "Valley Pass road encounters, shelter and Valley Camp outpost travel",
             ["ValleyCampBriefing.json"] = "Valley Camp briefing leader volumes, dialogue and seven fixed enemy placements",
             ["ValleySubPac.json"] = "Valley Sub-PAC beacon, reveal and bounded local tutorial deployment",
+            ["ValleyResourceDungeon.json"] = "Valley EXP dungeon story objectives, arena, stage gates and waves",
             ["ValleyBppcGate.json"] = "Valley mission, interactive placements and templates, world registry and item turn-in tables: BPPC gate",
             ["ValleyBppcArrival.json"] = "Valley mission, leader trigger, rooted dialogue and level script travel: BPPC arrival",
             ["ValleyBppcInvestigation.json"] = "Valley mission and level scripts: BPPC movement checkpoints and separate Landbreaker objective",
@@ -250,6 +251,7 @@ namespace AnimeStudio.CLI
                     "QuestGuideRoutes" => QuestGuideRoutes(Path.Combine(jsonDir, "MissionRuntimeAsset"), guideFolder),
                     "ValleyRelayTutorial" => ValleyRelayTutorial(jsonDir, tableDir, guideFolder),
                     "ValleySubPac" => ValleySubPac(tableDir, jsonDir, Path.Combine(platform, "story"), guideFolder),
+                    "ValleyResourceDungeon" => ValleyResourceDungeon(tableDir, jsonDir),
                     "ValleyCommFinale" => ValleyCommFinale(jsonDir, Path.Combine(platform, "story"), guideFolder, Console.WriteLine),
                     _ => Config(tableDir, schemaDir, jsonDir, Path.Combine(platform, "story"), name, text),
                 };

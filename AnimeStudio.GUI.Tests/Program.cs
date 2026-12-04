@@ -583,7 +583,7 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "FactoryItemTable";
                 Field<TextBox>(serverAssets, "_configs").Text =
-                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, MissionDefinitions, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection, ValleyBridgePower, ValleyPassEntry, ValleyPassRoad, ValleyCampBriefing, ValleySubPac";
+                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, MissionDefinitions, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath, ValleyBridgeWave, ValleyBridgeReturn, ValleyBridgeInspection, ValleyBridgePower, ValleyPassEntry, ValleyPassRoad, ValleyCampBriefing, ValleySubPac, ValleyResourceDungeon";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
@@ -751,6 +751,14 @@ internal static class Program
                     (string?)departure["teleport"]?["validationId"] == "TpForLs_200020009_dc75c105" &&
                     (int?)departure["teleport"]?["reason"] == 1002, "the mounted export preserves the post-settlement cutscene");
                 var subPac = ReadConfig("ValleySubPac")["route"];
+                var dungeon = ReadConfig("ValleyResourceDungeon")["route"];
+                var stages = dungeon?["stages"];
+                Expect((int?)dungeon?["arenaSceneId"] == 129 && (ulong?)dungeon["entrance"]?["id"] == 200001663 &&
+                    (int?)dungeon["startStatePropertyId"] == 7 && (int?)stages?[0]?["staminaCost"] == 40 &&
+                    (string?)stages?[1]?["requiresClear"] == "dung01_exp01" && (int?)stages?[1]?["staminaCost"] == 50 &&
+                    stages?[0]?["waves"]?.Select(w => (int)w["id"]!).SequenceEqual(new[] { 1, 7 }) == true &&
+                    stages?[1]?["waves"]?.Select(w => (int)w["id"]!).SequenceEqual(new[] { 29, 20, 16 }) == true,
+                    "the mounted export preserves both story EXP stages and the ordered authored waves");
                 var settlementHandoff = subPac?["settlementHandoff"];
                 var settlementReport = settlementHandoff?["report"];
                 var settlementApproach = settlementHandoff?["approach"];
