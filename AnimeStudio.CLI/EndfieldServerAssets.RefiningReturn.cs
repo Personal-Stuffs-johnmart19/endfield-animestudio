@@ -38,29 +38,34 @@ namespace AnimeStudio.CLI
                     ((string?)edge["_sourceNode"]?["$ref"], (string?)edge["_targetNode"]?["$ref"])).SequenceEqual(edges))
                 throw new InvalidDataException("The return to Andre dialogue no longer has its authored branches.");
 
-            var completed = nodes[0]["_dialogIfData"]?["condition"];
-            var submit = nodes[3]["_actionData"];
+            VerifyDeferredRefiningSubmission(nodes[0], nodes[3], RefiningSubmitQuest, RefiningReturnSubmitId);
+            if (!RefiningFinish(nodes[8], 0) || !RefiningFinish(nodes[9], RefiningReturnCancelFinish))
+                throw new InvalidDataException("The return to Andre dialogue no longer has separate success and cancel finishes.");
+            return 0;
+        }
+
+        private static void VerifyDeferredRefiningSubmission(JToken entry, JToken panel, string questId, string submitId)
+        {
+            var completed = entry["_dialogIfData"]?["condition"];
+            var submit = panel["_actionData"];
             if ((string?)completed?["$type"] != "Beyond.Gameplay.CheckQuestState" ||
-                (string?)completed["_questId"]?["constValue"] != RefiningSubmitQuest ||
+                (string?)completed["_questId"]?["constValue"] != questId ||
                 completed["_comparer"] is not JObject comparer ||
                 (comparer.Count != 0 && (comparer.Count != 1 || (int?)comparer["constValue"] != 0)) ||
                 (int?)completed["_targetQuestState"]?["constValue"] != 3 ||
                 (string?)submit?["$type"] != "Beyond.Gameplay.DialogOpenUIAction" || (int?)submit["actionEnum"] != 57 ||
                 ((int?)submit["panelType"] ?? 0) != 0 || (bool?)submit["_canSkip"] == true ||
                 (bool?)submit["continueAfterOpen"] == true || (bool?)submit["syncSubmitToServerImmediately"] == true ||
-                (string?)submit["param"] is not { Length: > 0 } parameters ||
-                !Finish(nodes[8], 0) || !Finish(nodes[9], RefiningReturnCancelFinish))
-                throw new InvalidDataException("The return to Andre dialogue no longer checks the hand-in and distinct success and cancel finishes.");
+                (string?)submit["param"] is not { Length: > 0 } parameters)
+                throw new InvalidDataException($"Andre's dialogue no longer checks the {questId} hand-in and defers the submission until dialogue finish.");
 
             var submission = JObject.Parse(parameters);
-            if (submission.Count != 2 || (string?)submission["submitId"] != RefiningReturnSubmitId ||
-                (string?)submission["questId"] != RefiningSubmitQuest)
-                throw new InvalidDataException("The return to Andre dialogue no longer links the Prototype Parts to the mission hand-in.");
-            return 0;
-
-            static bool Finish(JToken node, int finish) => ((int?)node["finishId"] ?? 0) == finish &&
-                ((int?)node["dialogFinishType"] ?? 0) == 0 && node["finishNum"] == null;
+            if (submission.Count != 2 || (string?)submission["submitId"] != submitId || (string?)submission["questId"] != questId)
+                throw new InvalidDataException($"Andre's dialogue no longer links {submitId} to the {questId} mission hand-in.");
         }
+
+        private static bool RefiningFinish(JToken node, int finish) => ((int?)node["finishId"] ?? 0) == finish &&
+            ((int?)node["dialogFinishType"] ?? 0) == 0 && node["finishNum"] == null;
 
         internal static (string Item, int Count) RefiningReturnParts(string tableDir, JObject crewGraph)
         {

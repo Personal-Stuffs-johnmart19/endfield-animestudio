@@ -21,6 +21,8 @@ internal static class EndfieldServerAssetsTests
             TestQuestArrivals(root);
             TestRefiningDialogue(root);
             TestRefiningReturn(root);
+            TestOrigocrustTurnIn();
+            TestDirectorMessage();
             TestRefiningHandoffCallback();
             TestRefiningTravel();
             TestValleyBppcGate(root);
@@ -704,6 +706,142 @@ internal static class EndfieldServerAssetsTests
         submit["submit_e1m3_fixtool"]!["paramData"]![0]!["paramList"]![1]!["valueIntList"]![0] = 2;
         Write(submitPath, submit.ToString());
         Expect(Throws(() => EndfieldServerAssets.RefiningReturnParts(tables, crew)), "the Prototype Parts bill must match the mounted quest item quantity");
+    }
+
+    private static void TestOrigocrustTurnIn()
+    {
+        string[] types = ["TreeIfNode", "TreeOpenUINode", "TreeTrunkNode", "TreeOptionNode", "TransitionNode", "TreeTrunkNode",
+            "TreeTrunkNode", "TreeTrunkNode", "TreeOptionNode", "TransitionNode", "TreeTrunkNode", "TreeTrunkNode", "TreeFinishNode",
+            "TreeExActorNode", "TreeExActorNode", "TreeExActorNode", "TreeExActorNode", "TreeExActorNode", "TreeExActorNode",
+            "TreeExActorNode", "TreeExActorNode", "TreeFinishNode"];
+        var nodes = new JArray(types.Select((type, index) => new JObject
+        {
+            ["$id"] = index.ToString(System.Globalization.CultureInfo.InvariantCulture), ["$type"] = "Beyond.Gameplay.Dialog" + type,
+        }));
+        nodes[0]["_dialogIfData"] = JObject.Parse("""
+            {"condition":{"$type":"Beyond.Gameplay.CheckQuestState","_questId":{"constValue":"e1m3_q#61"},"_comparer":{},"_targetQuestState":{"constValue":3}}}
+            """);
+        nodes[1]["_actionData"] = JObject.Parse("""
+            {"$type":"Beyond.Gameplay.DialogOpenUIAction","actionEnum":57,"param":"{\"submitId\":\"submit_e1m3_crystalshell2\",\"questId\":\"e1m3_q#61\"}"}
+            """);
+        nodes[3]["_normalOptions"] = JArray.Parse("""[{"_optionId":"option_dlg_e1m3_7_1_001","logicId":41},{"_optionId":"option_dlg_e1m3_7_1_002","logicId":42,"index":1}]""");
+        nodes[8]["_normalOptions"] = JArray.Parse("""[{"_optionId":"option_dlg_e1m3_7_2_001","logicId":43}]""");
+        nodes[21]["finishId"] = 1;
+        (int, int)[] edges = [(0,1),(0,2),(1,2),(1,21),(2,3),(2,18),(2,19),(2,20),(3,4),(3,4),(4,5),(5,6),
+            (6,7),(6,15),(6,16),(6,17),(7,8),(8,9),(9,10),(10,11),(11,12),(11,13),(11,14)];
+        var graph = new JObject
+        {
+            ["nodes"] = nodes,
+            ["connections"] = new JArray(edges.Select(edge => new JObject
+            {
+                ["_sourceNode"] = new JObject { ["$ref"] = edge.Item1.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+                ["_targetNode"] = new JObject { ["$ref"] = edge.Item2.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+            })),
+        };
+        var options = JObject.Parse("""{"option_dlg_e1m3_7_1_001":2372,"option_dlg_e1m3_7_1_002":2373,"option_dlg_e1m3_7_2_001":2374}""");
+        Expect(EndfieldServerAssets.OrigocrustDialogueFinish(graph, options) == 0, "Andre accepts either first choice followed by the authored second choice");
+        graph["connections"]![2]!["_targetNode"]!["$ref"] = "12";
+        Expect(Throws(() => EndfieldServerAssets.OrigocrustDialogueFinish(graph, options)), "a payment branch cannot bypass the two choices");
+    }
+
+    private static void TestDirectorMessage()
+    {
+        var script = JObject.Parse("""
+            {"scriptId":2100130048,"startType":1,"endType":1,"triggerVolumes":[[80001,{
+             "$type":"Beyond_Gameplay_LevelScriptTriggerVolumeDataForLeader","slotId":80001,"triggerCountLimit":1,
+             "waitSrvRes":false,"triggerOnPole":false,"enterCheckOnGround":false,"usePointCheck":false,"exitShapeStartIndex":-1,
+             "shapeList":[{"shapeType":1,"position":{"x":0,"y":0,"z":0},"rotation":{"x":0,"y":0,"z":0},"size":{"x":30,"y":10,"z":30}}]}]],
+             "taskMap":[["5b66b06c",{"needManualCheck":false,"conditionDict":[["d26777ef",{"isMainObjective":true,"condition":{
+              "$type":"Beyond_Gameplay_CheckTalkOptionFinish","uniqueId":"d26777ef","scopeMask":1,"useCurrentScope":false,"useGraphScope":true,
+              "_dialogId":{"paramSource":0,"constValue":"dlg_e1m3_7"},"_finishId":{"paramSource":0,"constValue":0}}}]]}]]}
+            """);
+        var brief = JObject.Parse("""
+            {"maxStage":2,"propertyIdToKeyMap":[[1,"lt:p:5b66b06c:d26777ef"],[1026,"lt:mp:5b66b06c:d26777ef"]],"properties":[
+              {"key":"lt:p:5b66b06c:d26777ef","value":{"type":3,"valueArray":[{"valueBit64":0}]}},
+              {"key":"lt:mp:5b66b06c:d26777ef","value":{"type":3,"valueArray":[{"valueBit64":1}]}}]}
+            """);
+        var headers = new JArray(Header(5, 6, "ScriptEvent_OnLeaderEnterTriggerVolume", true),
+            Header(20, 21, "LevelEvent_OnTeleportFinish", false), Header(35, 36, "LevelEvent_OnDialogExit", true));
+        headers[0]["_triggerSlotIdFilter"] = Const(80001);
+        headers[1]["actionId"] = Const("91c0967c");
+        headers[2]["_filteredDialogId"] = Const("dlg_e1m3_7");
+        headers[2]["_filteredFinishId"] = Const(0);
+        var actions = new JArray(Fade(36), Callback(37, "#9222d2d4"));
+        var targets = new JObject();
+        AddOutcome(6, "25eae239", "#41fe1c3f");
+        AddOutcome(21, "ca0c03d3", "#e2e0953a");
+        script["actionMap"] = new JObject { ["dataMap"] = new JObject { ["headerList"] = headers, ["actionList"] = actions } };
+        var route = EndfieldServerAssets.DirectorMessageBindings(script, brief, targets, "map01_lv001");
+        Expect((string?)route["touch"]?["terminalEvent"] == "#41fe1c3f" && (string?)route["arrival"]?["terminalEvent"] == "#e2e0953a" &&
+            (string?)route["arrival"]?["validationId"] == "TpForLs_2100130048_ca0c03d3", "Director Qin's two authored branches each retain their own callback and validation ID");
+        actions.Single(row => (int?)row["_ID"] == 32)["_waitForCallback"] = false;
+        Expect(Throws(() => EndfieldServerAssets.DirectorMessageBindings(script, brief, targets, "map01_lv001")),
+            "Director Qin's terminal action must wait for its callback");
+
+        void AddOutcome(int id, string action, string terminal)
+        {
+            var position = new JObject { ["x"] = 1, ["y"] = 2, ["z"] = 3 };
+            var rotation = new JObject { ["x"] = 0, ["y"] = 0, ["z"] = 0 };
+            var target = $"TpForLs_2100130048_{action}";
+            var travel = Node(id + 7, id + 8, "StartDialogAndTeleportAction");
+            travel["_uid"] = action;
+            travel["_dialogId"] = Const("dlg_e1m3_8");
+            travel["levelIdStr"] = new JObject { ["paramSource"] = 1000 };
+            travel["teleportUIType"] = Const(0);
+            travel["teleportId"] = Const(target);
+            travel["position"] = Const(position.DeepClone());
+            travel["rotationEuler"] = Const(rotation.DeepClone());
+            actions.Add(Fade(id));
+            actions.Add(Node(id + 1, id + 2, "StartLevelCustomPerformance"));
+            actions.Add(Node(id + 2, id + 3, "SetEnablePlayerMove", "_enable", false));
+            actions.Add(Node(id + 3, id + 4, "WaitForSeconds", "_seconds", 0.2f));
+            actions.Add(Node(id + 4, id + 5, "BlackScreenFadeOut"));
+            actions.Add(Node(id + 5, id + 6, "WaitForSeconds", "_seconds", 0.3f));
+            actions.Add(Node(id + 6, id + 7, "PlayRemoteComm", "_remoteCommId", "remotecomm_e1m3_2"));
+            actions.Add(travel);
+            actions.Add(Node(id + 8, id + 9, "SetEnablePlayerMove", "_enable", true));
+            actions.Add(Node(id + 9, id + 10, "ExitLevelCustomPerformance"));
+            actions.Add(Fade(id + 10));
+            actions.Add(Callback(id + 11, terminal));
+            targets[target] = new JObject
+            {
+                ["id"] = target, ["sceneId"] = "map01_lv001", ["teleportReason"] = 1002, ["uiTypeOut"] = 0,
+                ["subDataParentId"] = 2100130000, ["position"] = position, ["rotationEuler"] = rotation,
+            };
+        }
+
+        static JObject Const(JToken value) => new() { ["paramSource"] = 0, ["constValue"] = value };
+        static JObject Node(int id, int next, string name, string? key = null, JToken? value = null)
+        {
+            var node = new JObject { ["_ID"] = id, ["_nextID"] = next, ["$type"] = "Beyond_Gameplay_Actions_" + name,
+                ["scopeMask"] = 1, ["useCurrentScope"] = true, ["useGraphScope"] = true };
+            if (key != null && value != null) node[key] = Const(value);
+            return node;
+        }
+        static JObject Header(int id, int next, string name, bool filtered)
+        {
+            var node = Node(id, next, name, "_validate", true);
+            node["useCurrentScope"] = false;
+            node["_filterMode"] = filtered;
+            node["_triggerTarget"] = 0;
+            return node;
+        }
+        static JObject Fade(int id)
+        {
+            var node = Node(id, id + 1, "BlackScreenFadeIn", "_black", true);
+            node["_blockInput"] = Const(true);
+            node["_duration"] = Const(0);
+            return node;
+        }
+        static JObject Callback(int id, string name)
+        {
+            var node = Node(id, -1, "CallServer", "_eventName", name);
+            node["_uid"] = name[1..];
+            node["_waitForCallback"] = true;
+            node["_useCustomEvent"] = false;
+            node["_withEventArgs"] = false;
+            return node;
+        }
     }
 
     private static void TestRefiningHandoffCallback()

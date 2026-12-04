@@ -436,7 +436,9 @@ internal static class Program
             var writtenRefining = Path.Combine(server, "assets", "configs", "RefiningTutorial.json");
             var refiningConfig = File.Exists(writtenRefining) ? File.ReadAllText(writtenRefining) : "";
             Expect(refiningConfig.Contains("\"tutorial\": null", StringComparison.Ordinal) &&
-                !refiningConfig.Contains("\"returnRoute\"", StringComparison.Ordinal),
+                !refiningConfig.Contains("\"returnRoute\"", StringComparison.Ordinal) &&
+                !refiningConfig.Contains("\"origocrustTurnIn\"", StringComparison.Ordinal) &&
+                !refiningConfig.Contains("\"directorMessage\"", StringComparison.Ordinal),
                 "the server assets window exports empty Refining Unit bindings for a fixture without the Valley mission");
             var writtenPlacement = Path.Combine(server, "assets", "configs", "RefiningPlacement.json");
             var placementConfig = File.Exists(writtenPlacement) ? File.ReadAllText(writtenPlacement) : "";

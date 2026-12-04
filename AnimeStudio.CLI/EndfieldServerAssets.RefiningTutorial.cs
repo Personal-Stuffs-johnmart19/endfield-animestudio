@@ -78,7 +78,8 @@ namespace AnimeStudio.CLI
                 "normal world NPC placement");
             var variants = (JArray)proxy!["dialogueVariants"]!;
             var registryPath = Path.Combine(config, "DialogIdTable.json");
-            var numbers = DialogIds(registryPath)["dialogs"]!;
+            var registry = DialogIds(registryPath);
+            var numbers = registry["dialogs"]!;
             var brief = Pairs(Data(registryPath)["dialogBriefInfo"], registryPath).ToDictionary(row => row.Key, row => row.Value, StringComparer.Ordinal);
             var sources = File.ReadLines(Path.Combine(storyDir, EndfieldStoryGraphs.IndexFile)).Where(line => !string.IsNullOrWhiteSpace(line))
                 .Select(JObject.Parse).ToLookup(row => (string?)row["asset_name"], StringComparer.Ordinal);
@@ -109,7 +110,82 @@ namespace AnimeStudio.CLI
             if (quests.ContainsKey(RefiningReturnQuest) || quests.ContainsKey(RefiningSubmitQuest) ||
                 mainPath.Values<string>().Contains(RefiningReturnQuest, StringComparer.Ordinal))
                 result["returnRoute"] = ReturnRoute();
+            if (quests.ContainsKey(OrigocrustDialogueQuest) || quests.ContainsKey(OrigocrustSubmitQuest) ||
+                mainPath.Values<string>().Contains(OrigocrustDialogueQuest, StringComparer.Ordinal))
+                result["origocrustTurnIn"] = OrigocrustTurnIn();
+            if (quests.ContainsKey(DirectorMessageQuest) || mainPath.Values<string>().Contains(DirectorMessageQuest, StringComparer.Ordinal))
+                result["directorMessage"] = DirectorMessage();
             return result;
+
+            JObject DirectorMessage()
+            {
+                var index = mainPath.Values<string>().TakeWhile(id => id != OrigocrustDialogueQuest).Count();
+                Require(mainPath.Values<string>().Skip(index).Take(3).SequenceEqual(new[] { OrigocrustDialogueQuest, DirectorMessageQuest, "e1m3_q#34" }),
+                    "Director Qin message in the main quest sequence");
+                _ = Objective("e1m3_q#34", DirectorMessageQuest);
+                var condition = Objective(DirectorMessageQuest, OrigocrustDialogueQuest)["condition"]!;
+                Require(sceneId == 21 && (string?)condition["$type"] == ServerPlaceholder && (string?)condition["uniqueId"] == "b48f3d68" &&
+                    (int?)condition["_comparer"]?["constValue"] == 0 && (int?)condition["_progressToCompare"]?["constValue"] == 1,
+                    "Director Qin message objective");
+
+                var graph = ReadDialogueGraph(storyDir, sources[DirectorMessageDialogue].Single());
+                var finish = RefiningDialogueFinish(graph, DirectorMessageDialogue);
+                Require((int?)numbers[DirectorMessageDialogue] == 107 && (int?)graph["derivedData"]?["_dialogType"] == 2 && finish == 0 &&
+                    brief.TryGetValue(DirectorMessageDialogue, out var entry) && (int?)entry["dialogType"] == 2 &&
+                    entry["npcProxyIds"] is (null or { Type: JTokenType.Null } or JArray { Count: 0 }), "Director Qin message's local dialogue");
+                var remote = Data(Path.Combine(tableDir, "RemoteCommonTable.json"))[DirectorMessageRemote];
+                Require(remote?["remoteCommSingleDataList"] is JArray { Count: > 0 } lines &&
+                    lines[0]["actorList"] is JArray actors && actors.Values<string>().Contains("npc_1002_qinjc"), "Director Qin remote communication");
+                var script = LoadValleyStoryScript(jsonDir, levelId, sceneId, DirectorMessageScript, out var scriptBrief);
+                var validation = Data(Path.Combine(config, "LevelScriptTeleportValidationDataTable.json"))["teleportValidationDatas"];
+                var route = DirectorMessageBindings(script, scriptBrief, validation, levelId);
+                route["questId"] = DirectorMessageQuest;
+                route["conditionId"] = (string)condition["uniqueId"]!;
+                route["predecessor"] = OrigocrustDialogueQuest;
+                route["sceneId"] = sceneId;
+                route["dialogId"] = (int)numbers[DirectorMessageDialogue]!;
+                route["finishId"] = finish;
+                return route;
+            }
+
+            JObject OrigocrustTurnIn()
+            {
+                const string prerequisite = "e1m3_q#21";
+                var index = mainPath.Values<string>().TakeWhile(id => id != prerequisite).Count();
+                Require(mainPath.Values<string>().Skip(index).Take(2).SequenceEqual(new[] { prerequisite, OrigocrustDialogueQuest }),
+                    "Origocrust return in the main quest sequence");
+                var collected = Objective(prerequisite, MiningNextArrivalQuest)["condition"]!;
+                var dialogue = Objective(OrigocrustDialogueQuest, prerequisite);
+                var payment = Objective(OrigocrustSubmitQuest, prerequisite)["condition"]!;
+                Require((string?)collected["$type"] == "Beyond.Gameplay.PlayerHasItemInItemBag, Gameplay.Beyond" &&
+                    (string?)collected["uniqueId"] == "b35942f3" && (int?)collected["_compareOperator"]?["constValue"] == 3 &&
+                    (string?)collected["_itemId"]?["constValue"] == OrigocrustItem && (int?)collected["_targetItemCount"]?["constValue"] == 30,
+                    "Origocrust backpack prerequisite");
+                Require(sceneId == 21 && (int?)proxy["proxyNumId"] == 776 && TrackingProxy(dialogue) == proxyId &&
+                    (string?)dialogue["condition"]?["uniqueId"] == "6ea61fa8" &&
+                    (string?)dialogue["condition"]?["_dialogId"]?["constValue"] == OrigocrustDialogue &&
+                    (int?)dialogue["condition"]?["_finishId"]?["constValue"] == 0 && (int?)numbers[OrigocrustDialogue] == 98 &&
+                    brief.TryGetValue(OrigocrustDialogue, out var entry) && (int?)entry["dialogType"] == 2 &&
+                    entry["npcProxyIds"] is (null or { Type: JTokenType.Null } or JArray { Count: 0 }), "Origocrust NPC dialogue objective");
+                Require((string?)payment["$type"] == ServerPlaceholder && (string?)payment["uniqueId"] == "a62c698f" &&
+                    (int?)payment["_comparer"]?["constValue"] == 0 && (int?)payment["_progressToCompare"]?["constValue"] == 1,
+                    "Origocrust payment objective");
+
+                var options = registry["options"]!;
+                return new JObject
+                {
+                    ["arrivalQuestId"] = prerequisite,
+                    ["dialogue"] = Dialog(OrigocrustDialogueQuest, dialogue, 10, finishFromGraph: graph => OrigocrustDialogueFinish(graph, options)),
+                    ["cancelFinishId"] = 1,
+                    ["submission"] = new JObject
+                    {
+                        ["questId"] = OrigocrustSubmitQuest, ["conditionId"] = (string)payment["uniqueId"]!,
+                        ["submitId"] = OrigocrustSubmitId, ["itemId"] = OrigocrustItem, ["count"] = OrigocrustSubmitCount(tableDir),
+                    },
+                    ["firstOptions"] = new JArray((int)options[OrigocrustFirstOption]!, (int)options[OrigocrustAlternateOption]!),
+                    ["secondOption"] = (int)options[OrigocrustSecondOption]!,
+                };
+            }
 
             JObject ReturnRoute()
             {
