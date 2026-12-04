@@ -9,6 +9,10 @@ namespace AnimeStudio.CLI
 {
     internal static partial class EndfieldServerAssets
     {
+        private const string BridgeMission = "e1m4";
+        private const string BridgeLevel = "map01_lv001";
+        private const int BridgeScene = 21;
+        private const string BridgeWaveQuest = "e1m4_q#13";
         private const string BridgeApproachQuest = "e1m4_q#1";
         private const string BridgeEncounterQuest = "e1m4_q#3";
         private const string BridgeAftermathQuest = "e1m4_q#12";
@@ -29,11 +33,8 @@ namespace AnimeStudio.CLI
 
         internal static JObject ValleyBridgeEncounter(string jsonDir)
         {
-            const string missionId = "e1m4";
-            const string levelId = "map01_lv001";
-            const int sceneId = 21;
             var result = new JObject { ["route"] = JValue.CreateNull() };
-            var missionPath = Path.Combine(jsonDir, "MissionRuntimeAsset", missionId + ".json");
+            var missionPath = Path.Combine(jsonDir, "MissionRuntimeAsset", BridgeMission + ".json");
             if (!File.Exists(missionPath)) return result;
 
             var mission = Data(missionPath);
@@ -42,26 +43,18 @@ namespace AnimeStudio.CLI
             if (!quests.ContainsKey(BridgeApproachQuest) && !path.Contains(BridgeApproachQuest) &&
                 !quests.ContainsKey(BridgeEncounterQuest) && !path.Contains(BridgeEncounterQuest)) return result;
 
-            if ((string?)mission["missionId"] != missionId || (string?)mission["levelId"] != levelId || (int?)mission["scope"] != 0 ||
-                !path.Take(4).SequenceEqual(new[] { BridgeApproachQuest, BridgeEncounterQuest, BridgeAftermathQuest, "e1m4_q#13" }) ||
-                !ChainQuest(BridgeApproachQuest, null, 1) || !ChainQuest(BridgeEncounterQuest, BridgeApproachQuest, 1) ||
-                !ChainQuest(BridgeAftermathQuest, BridgeEncounterQuest, 0) || !ChainQuest("e1m4_q#13", BridgeAftermathQuest, 1) ||
+            if ((string?)mission["missionId"] != BridgeMission || (string?)mission["levelId"] != BridgeLevel || (int?)mission["scope"] != 0 ||
+                !path.Take(4).SequenceEqual(new[] { BridgeApproachQuest, BridgeEncounterQuest, BridgeAftermathQuest, BridgeWaveQuest }) ||
+                !BridgeChainQuest(quests.GetValueOrDefault(BridgeApproachQuest), BridgeApproachQuest, null, 1) ||
+                !BridgeChainQuest(quests.GetValueOrDefault(BridgeEncounterQuest), BridgeEncounterQuest, BridgeApproachQuest, 1) ||
+                !BridgeChainQuest(quests.GetValueOrDefault(BridgeAftermathQuest), BridgeAftermathQuest, BridgeEncounterQuest, 0) ||
+                !BridgeChainQuest(quests.GetValueOrDefault(BridgeWaveQuest), BridgeWaveQuest, BridgeAftermathQuest, 1) ||
                 !Objective(BridgeApproachQuest, BridgeApproachCondition, 1) || !Objective(BridgeEncounterQuest, BridgeEncounterCondition, BridgeEnemies.Length))
                 throw new InvalidDataException("The Valley bridge no longer starts with the authored MAIN approach, encounter and separate aftermath.");
 
-            var scene = Data(Path.Combine(jsonDir, "LevelConfig", levelId + ".json"));
-            var layer = Data(Path.Combine(jsonDir, "LevelData", levelId, levelId + "_lv_data_sub_e1m4.json"));
-            var brief = (layer["levelScriptBriefDataDict"] as JArray)?.SingleOrDefault(row =>
-                row is JArray { Count: 2 } && (ulong?)row[0] == BridgeEncounterScript)?[1];
-            if ((string?)scene["m_id"] != levelId || (int?)scene["m_scope"] != 1 || (int?)scene["m_idNum"] != sceneId ||
-                (bool?)scene["m_isDimensionLevel"] != false || (string?)layer["sceneId"] != levelId || (int?)layer["levelIdNum"] != sceneId ||
-                (ulong?)brief?["scriptId"] != BridgeEncounterScript || (int?)brief["levelScriptType"] != 1 ||
-                (int?)brief["maxStage"] != 4 || (long?)brief["dataPath"]?["hash"] != 4289482415141405078L)
-                throw new InvalidDataException("The Valley bridge script is no longer bound to the MAIN mission layer.");
-
-            var script = Data(Path.Combine(jsonDir, "LevelScriptData", levelId, FormattableString.Invariant($"{BridgeEncounterScript}.json")));
+            var script = LoadBridgeStoryScript(jsonDir, out var layer, out var brief);
             var active = Only(script["activeShapeList"]);
-            if ((ulong?)script["scriptId"] != BridgeEncounterScript || (int?)script["startType"] != 1 || (int?)active?["type"] != 2 ||
+            if ((int?)active?["type"] != 2 ||
                 (float?)active["radius"] is not float radius || !float.IsFinite(radius) || radius <= 0f)
                 throw new InvalidDataException("The Valley bridge script no longer has its authored manual start and activation sphere.");
 
@@ -77,17 +70,11 @@ namespace AnimeStudio.CLI
             encounter["enemies"] = BridgeEncounterActors(script, layer, registry);
             result["route"] = new JObject
             {
-                ["missionId"] = missionId, ["sceneId"] = sceneId, ["scriptId"] = BridgeEncounterScript,
+                ["missionId"] = BridgeMission, ["sceneId"] = BridgeScene, ["scriptId"] = BridgeEncounterScript,
                 ["activationCenter"] = new JArray(CommVector(active["offset"])), ["activationRadius"] = radius,
                 ["aftermathQuestId"] = BridgeAftermathQuest, ["approach"] = approach, ["encounter"] = encounter,
             };
             return result;
-
-            bool ChainQuest(string id, string? previous, int objectives) => quests.TryGetValue(id, out var quest) &&
-                (string?)quest["questId"] == id && (int?)quest["questType"] == 0 && (bool?)quest["overrideLevelId"] == false &&
-                (string?)quest["rewardId"] == "" && (int?)quest["objectiveConditionNum"] == objectives &&
-                quest["objectiveList"] is JArray entries && entries.Count == objectives &&
-                quest["prevQuestIdList"] is JArray requires && (previous == null ? requires.Count == 0 : (string?)Only(requires) == previous);
 
             bool Objective(string id, string conditionId, int value)
             {
@@ -97,7 +84,7 @@ namespace AnimeStudio.CLI
                 return MainCondition(condition, conditionId, ServerPlaceholder) && (int?)condition?["_comparer"]?["constValue"] == 3 &&
                     (int?)condition?["_progressToCompare"]?["constValue"] == value &&
                     (string?)tracking?["$type"] == "Beyond.Gameplay.PosTrackingInfo, Gameplay.Beyond" &&
-                    (string?)tracking?["sceneId"] == levelId && (bool?)tracking?["useFilterCondition"] == false;
+                    (string?)tracking?["sceneId"] == BridgeLevel && (bool?)tracking?["useFilterCondition"] == false;
             }
 
             JObject Trigger(string questId, string conditionId, int slot)
@@ -107,6 +94,31 @@ namespace AnimeStudio.CLI
                     ["center"] = new JArray(center), ["yaw"] = yaw, ["half"] = bounds["box"]!.DeepClone() };
             }
         }
+
+        private static JToken LoadBridgeStoryScript(string jsonDir, out JToken layer, out JToken brief)
+        {
+            var scene = Data(Path.Combine(jsonDir, "LevelConfig", BridgeLevel + ".json"));
+            layer = Data(Path.Combine(jsonDir, "LevelData", BridgeLevel, BridgeLevel + "_lv_data_sub_e1m4.json"));
+            var rowBrief = (layer["levelScriptBriefDataDict"] as JArray)?.SingleOrDefault(row =>
+                row is JArray { Count: 2 } && (ulong?)row[0] == BridgeEncounterScript)?[1];
+            if ((string?)scene["m_id"] != BridgeLevel || (int?)scene["m_scope"] != 1 || (int?)scene["m_idNum"] != BridgeScene ||
+                (bool?)scene["m_isDimensionLevel"] != false || (string?)layer["sceneId"] != BridgeLevel || (int?)layer["levelIdNum"] != BridgeScene ||
+                (ulong?)rowBrief?["scriptId"] != BridgeEncounterScript || (int?)rowBrief["levelScriptType"] != 1 ||
+                (int?)rowBrief["maxStage"] != 4 || (long?)rowBrief["dataPath"]?["hash"] != 4289482415141405078L)
+                throw new InvalidDataException("The Valley bridge script is no longer bound to the MAIN mission layer.");
+
+            brief = rowBrief;
+            var script = Data(Path.Combine(jsonDir, "LevelScriptData", BridgeLevel, FormattableString.Invariant($"{BridgeEncounterScript}.json")));
+            if ((ulong?)script["scriptId"] != BridgeEncounterScript || (int?)script["startType"] != 1)
+                throw new InvalidDataException("The Valley bridge is no longer bound to its authored manual script.");
+            return script;
+        }
+
+        private static bool BridgeChainQuest(JToken? quest, string id, string? previous, int objectives) =>
+            (string?)quest?["questId"] == id && (int?)quest["questType"] == 0 && (bool?)quest["overrideLevelId"] == false &&
+            (string?)quest["rewardId"] == "" && (int?)quest["objectiveConditionNum"] == objectives &&
+            quest["objectiveList"] is JArray entries && entries.Count == objectives &&
+            quest["prevQuestIdList"] is JArray requires && (previous == null ? requires.Count == 0 : (string?)Only(requires) == previous);
 
         private static void ValidateBridgeHeaders(JToken script)
         {

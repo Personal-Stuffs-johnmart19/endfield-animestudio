@@ -26,6 +26,7 @@ internal static class EndfieldServerAssetsTests
             TestValleyCommRepair(root);
             TestValleyCommFinale(root);
             TestValleyBridgeEncounter(root);
+            TestValleyBridgeAftermath(root);
             TestRefiningDialogue(root);
             TestRefiningReturn(root);
             TestOrigocrustTurnIn();
@@ -1070,6 +1071,36 @@ internal static class EndfieldServerAssetsTests
         group[1]["entityPtr"]!["logicId"] = 0;
         Expect(Throws(() => EndfieldServerAssets.BridgeEncounterActors(script, layer, registry)),
             "the bridge projection rejects a group member owned by another script");
+    }
+
+    private static void TestValleyBridgeAftermath(string root)
+    {
+        var json = Path.Combine(root, "bridge-aftermath-json");
+        var mission = Path.Combine(json, "MissionRuntimeAsset", "e1m4.json");
+        Write(mission, """{"questDic":{"e1m4_q#3":{}},"mainPathQuests":["e1m4_q#3"]}""");
+        Expect(EndfieldServerAssets.ValleyBridgeAftermath(json)["route"]?.Type == JTokenType.Null,
+            "a source with only the fixed bridge encounter leaves the aftermath disabled");
+        Write(mission, """{"questDic":{"e1m4_q#12":{}},"mainPathQuests":["e1m4_q#12"]}""");
+        Expect(Throws(() => EndfieldServerAssets.ValleyBridgeAftermath(json)),
+            "an incomplete authored quest chain cannot enable the bridge aftermath");
+
+        var properties = new JObject
+        {
+            ["propertyIdToKeyMap"] = new JArray(new JArray(1027, "TeleportPos"), new JArray(1028, "TeleportRot")),
+            ["properties"] = new JArray(Vector("TeleportPos", -534.5f, 121f, -169.25f), Vector("TeleportRot", 0f, 105.625f, 0f)),
+        };
+        var (position, rotation) = EndfieldServerAssets.BridgeAftermathPose(properties);
+        Expect(position.SequenceEqual(new[] { -534.5f, 121f, -169.25f }) && rotation.SequenceEqual(new[] { 0f, 105.625f, 0f }),
+            "the aftermath uses both authored f32 vectors from the level script brief");
+        properties["propertyIdToKeyMap"]![0]![0] = 1026;
+        Expect(Throws(() => EndfieldServerAssets.BridgeAftermathPose(properties)),
+            "the aftermath rejects a pose attached to a different property ID");
+
+        static JObject Vector(string key, params float[] coordinates) => new()
+        {
+            ["key"] = key, ["value"] = new JObject { ["type"] = 11, ["valueArray"] =
+                new JArray(coordinates.Select(value => new JObject { ["valueBit64"] = BitConverter.SingleToInt32Bits(value) })) },
+        };
     }
 
     private static void TestRefiningDialogue(string root)

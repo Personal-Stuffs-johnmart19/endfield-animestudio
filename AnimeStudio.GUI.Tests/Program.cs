@@ -421,7 +421,7 @@ internal static class Program
                 "NpcProxyDefinitions, MissionGuideBindings, LevelScriptVolumes, SnsDialogGraph, ChapterSkipRoutes, DialogContracts, " +
                 "EquipmentTurnInRoutes, QuestGuideRoutes, QuestArrivals, ValleyPacPlacement, ValleyRelayTutorial, RefiningTutorial, RefiningPlacement, " +
                 "RefiningProduction, ValleyBppcGate, ValleyBppcArrival, ValleyBppcInvestigation, ValleyBppcCombat, ValleyBppcCrew, ValleyMaymay, ValleySemyon, " +
-                "ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter";
+                "ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath";
             var guideAssets = Path.Combine(_shots, "converted guide assets");
             Directory.CreateDirectory(guideAssets);
             var guideField = Field<TextBox>(serverAssets, "_guideAssets");
@@ -490,6 +490,9 @@ internal static class Program
             var bridgePath = Path.Combine(server, "assets", "configs", "ValleyBridgeEncounter.json");
             Expect(File.Exists(bridgePath) && JObject.Parse(File.ReadAllText(bridgePath))["route"]?.Type == JTokenType.Null,
                 "the server assets window leaves the bridge route empty for a source without its mission");
+            var aftermathPath = Path.Combine(server, "assets", "configs", "ValleyBridgeAftermath.json");
+            Expect(File.Exists(aftermathPath) && JObject.Parse(File.ReadAllText(aftermathPath))["route"]?.Type == JTokenType.Null,
+                "the server assets window leaves the bridge aftermath empty without its quest");
             var writtenGuides = Path.Combine(server, "assets", "configs", "MissionGuideBindings.json");
             Expect(File.Exists(writtenGuides) && File.ReadAllText(writtenGuides).Contains("guide_fixture", StringComparison.Ordinal),
                 "the server assets window exports the mission guide recipe to the selected folder");
@@ -523,7 +526,7 @@ internal static class Program
                 Field<TextBox>(serverAssets, "_server").Text = mountedServer;
                 Field<TextBox>(serverAssets, "_tables").Text = "";
                 Field<TextBox>(serverAssets, "_configs").Text =
-                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter";
+                    "QuestGuideRoutes, RefiningProduction, QuestArrivals, ValleyMaymay, ValleySemyon, ValleyAndreHandoff, ValleyQinHandoff, ValleyCommRepair, ValleyCommFinale, ValleyBridgeEncounter, ValleyBridgeAftermath";
                 Field<CheckBox>(serverAssets, "_declared").Checked = false;
                 guideField.Text = Option(args, "--server-assets-guides") ?? "";
                 start.PerformClick();
@@ -606,6 +609,19 @@ internal static class Program
                     encounter["enemies"] is JArray enemies && enemies.Select(row => (int?)row["slotId"]).SequenceEqual(new int?[] { 30021, 30028, 30029 }) &&
                     enemies.Select(row => (int?)row["level"]).SequenceEqual(new int?[] { 14, 12, 12 }),
                     "the mounted server-assets GUI writes both leader boxes, the fixed battle and separate aftermath marker");
+
+                var aftermath = ReadConfig("ValleyBridgeAftermath")["route"];
+                var approach = bridge?["approach"];
+                Expect((long?)aftermath?["scriptId"] == 2100170005L && (int?)aftermath["triggerSlot"] == 80001 &&
+                    (int?)aftermath["stage"] == 2 && (string?)aftermath["questId"] == "e1m4_q#12" &&
+                    (string?)aftermath["predecessor"] == "e1m4_q#3" && (string?)aftermath["successor"] == "e1m4_q#13" &&
+                    JToken.DeepEquals(aftermath["center"], approach?["center"]) && JToken.DeepEquals(aftermath["half"], approach?["half"]) &&
+                    (float?)aftermath["yaw"] == (float?)approach?["yaw"] &&
+                    (string?)aftermath["cinematicEvent"] == "#f5fd5bf1" && (string?)aftermath["arrivalEvent"] == "#2da349ce" &&
+                    (string?)aftermath["arrivalAction"] == "c80b4b68" &&
+                    aftermath["landingPosition"]?.Values<float>().SequenceEqual(new[] { -534.38336f, 121.2018f, -169.23239f }) == true &&
+                    aftermath["landingRotation"]?.Values<float>().SequenceEqual(new[] { 0f, 105.67006f, 0f }) == true,
+                    "the mounted server-assets GUI writes the stage-two bridge callbacks, their shared leader box and authored landing");
 
                 JObject ReadConfig(string name)
                 {
