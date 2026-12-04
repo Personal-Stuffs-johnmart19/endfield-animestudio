@@ -764,6 +764,15 @@ internal static class Program
                     stages.Skip(2).Select(row => (string?)row["requiresClear"]).SequenceEqual(new[] { "dung01_exp02", "dung01_exp03", "dung01_exp04" }) &&
                     (int?)stages[4]?["waves"]?[0]?["groups"]?[1]?["mode"] == 2 && (int?)stages[4]?["waves"]?[0]?["groups"]?[1]?["priorKills"] == 2,
                     "the full EXP series uses the authored costs, world levels, previous clears and partial-kill group");
+                var hornbreaker = stages?[3]?["waves"]?.SelectMany(wave => wave["groups"]!).SelectMany(group => group["enemies"]!)
+                    .FirstOrDefault(enemy => (string?)enemy["templateId"] == "eny_0023_aghornb_dungeon");
+                Expect((string?)hornbreaker?["attributeTemplateId"] == "eny_0023_aghornb",
+                    "the fourth EXP stage preserves the dungeon enemy id and its separate attribute template");
+                var firstEnemy = stages?[0]?["waves"]?[0]?["groups"]?[0]?["enemies"]?[0];
+                var secondGroupEnemy = stages?[0]?["waves"]?[0]?["groups"]?[1]?["enemies"]?[0];
+                Expect(firstEnemy?["position"]?.Values<float>().SequenceEqual(new[] { 0f, 0f, 7f }) == true &&
+                    secondGroupEnemy?["position"]?.Values<float>().SequenceEqual(new[] { -4f, 0f, 0f }) == true,
+                    "the mounted export seeds separate authored spawn action poses");
                 var settlementHandoff = subPac?["settlementHandoff"];
                 var settlementReport = settlementHandoff?["report"];
                 var settlementApproach = settlementHandoff?["approach"];

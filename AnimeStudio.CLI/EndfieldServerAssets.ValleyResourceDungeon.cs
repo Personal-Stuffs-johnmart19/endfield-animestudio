@@ -86,6 +86,8 @@ namespace AnimeStudio.CLI
             var unlocks = Read(Path.Combine(tables, "GameMechanicConditionTable.json"));
             var constants = Read(Path.Combine(tables, "DungeonConst.json"));
             var rewards = Read(Path.Combine(tables, "RewardTable.json"));
+            var enemies = Read(Path.Combine(tables, "EnemyTable.json"));
+            var attributes = Read(Path.Combine(tables, "EnemyAttributeTemplateTable.json"));
             if ((string?)series?["id"] != ValleyResourceSeries ||
                 (string?)series["gameCategory"] != "dungeon_resource" ||
                 series["includeDungeonIds"] is not JArray { Count: 5 } listed || !listed.Take(2).Values<string>().SequenceEqual(gameIds) ||
@@ -187,7 +189,7 @@ namespace AnimeStudio.CLI
                     ["staminaCost"] = (int)dungeon["costStamina"]!, ["rewardId"] = reward,
                     ["requiresClear"] = requiresClear, ["minimumWorldLevel"] = minimumWorldLevel,
                     ["scriptId"] = scriptId, ["encounterId"] = encounterId, ["spawnerId"] = spawnerId,
-                    ["waves"] = ResourceDungeonWaves(config, CombatVector(spawner, "position"), CombatVector(spawner, "rotation")),
+                    ["waves"] = ResourceDungeonWaves(config, enemies, attributes),
                 };
             }
 
@@ -234,7 +236,7 @@ namespace AnimeStudio.CLI
             return body;
         }
 
-        private static JArray ResourceDungeonWaves(JToken config, float[] origin, float[] rotation)
+        private static JArray ResourceDungeonWaves(JToken config, JToken enemiesById, JToken attributes)
         {
             var settings = config["settings"];
             if ((bool?)settings?["autoComplete"] != true || (bool?)settings["forbidDrop"] != true ||
@@ -270,13 +272,27 @@ namespace AnimeStudio.CLI
                             (int?)action["actionId"] is not > 0 || count is < 1 or > 10 ||
                             (string?)enemy?["enemyId"] is not { Length: > 0 } template || (int?)enemy["enemyLevel"] is not > 0)
                             throw new InvalidDataException("The resource dungeon spawn action no longer resolves to an enabled enemy.");
+                        var enemyRow = enemiesById[template];
+                        var level = (int)enemy["enemyLevel"]!;
+                        if (enemyRow == null || (string?)enemyRow["enemyId"] != template || enemyRow["attrModifiers"] is not JArray { Count: 0 } ||
+                            (string?)enemyRow["attrTemplateId"] is not { Length: > 0 } attributeTemplate ||
+                            attributes[attributeTemplate]?["levelDependentAttributes"] is not JArray levels || levels.Count < level)
+                            throw new InvalidDataException($"The resource dungeon enemy {template} is missing unmodified attributes for level {level}.");
+                        // The native wave warm-up uses the entity's registered pose as its base
+                        // before applying client-side NavMesh placement and facing.
+                        var position = CombatVector(action, "position");
+                        var rotation = CombatVector(action, "rotation");
                         for (var spawn = 0; spawn < count; spawn++)
-                            enemies.Add(new JObject
+                        {
+                            var entry = new JObject
                             {
                                 ["actionId"] = (int)action["actionId"]!, ["spawnIndex"] = spawn, ["libraryKey"] = key,
-                                ["templateId"] = template, ["level"] = (int)enemy["enemyLevel"]!,
-                                ["position"] = new JArray(origin), ["rotation"] = new JArray(rotation),
-                            });
+                                ["templateId"] = template, ["level"] = level,
+                                ["position"] = new JArray(position), ["rotation"] = new JArray(rotation),
+                            };
+                            if (attributeTemplate != template) entry["attributeTemplateId"] = attributeTemplate;
+                            enemies.Add(entry);
+                        }
                     }
                     groupsOut.Add(new JObject
                     {
