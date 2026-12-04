@@ -48,7 +48,7 @@ namespace AnimeStudio.CLI
             ["LevelScriptVolumes.json"] = "LevelScriptData/**/*.json: trigger-volume slots and authored entry limits",
             ["ValleyPacPlacement.json"] = "Valley mission, script and factory data: Place PAC, the hub and its tier-one panel",
             ["ValleyRelayTutorial.json"] = "Valley mission, relay placement, wire rules and PAC power guides",
-            ["RefiningTutorial.json"] = "Valley mission, NPC variants, rooted dialogue graphs and level script: Andre's conversations and handoff",
+            ["RefiningTutorial.json"] = "Valley mission, NPC variants, rooted dialogue graphs, level scripts and guide landing validations",
             ["RefiningPlacement.json"] = "Valley mission, mission area and starter building tables: Refining Unit placement and power",
             ["RefiningProduction.json"] = "Refining Unit normal formula group, factory items and activity limits: solid production recipes",
             ["NpcProxyDefinitions.json"] = "GameplayConfig/NpcProxy{,ExData}Table.json: proxy numbers, placements and ordered dialogue variants",
@@ -75,7 +75,7 @@ namespace AnimeStudio.CLI
                                             script's level, type, stage count and property ids), LevelScriptVolumes
                                             (trigger-volume slots and entry limits), ValleyPacPlacement
                                             (story prompt, hub and tier-one panel), ValleyRelayTutorial (start of power transmission),
-                                            RefiningTutorial (Andre's dialogue, ore requirement and handoff), RefiningPlacement
+                                            RefiningTutorial (Andre's dialogue, ore requirement and travel callbacks), RefiningPlacement
                                             (Refining Unit and Electric Pylon placement), RefiningProduction (normal solid recipes),
                                             NpcProxyDefinitions
                                             (proxy IDs, optional placements and dialogue variants), MissionGuideBindings

@@ -22,6 +22,8 @@ namespace AnimeStudio.CLI
             const string productionId = "e1m3_q#9";
             const string handoffPredecessor = "e1m3_q#64";
             const string handoffId = "e1m3_q#16";
+            const string exitQuestId = "e1m3_q#72";
+            const string arrivalQuestId = "e1m3_q#67";
             const string oreItem = "item_originium_ore";
             var missionPath = Path.Combine(jsonDir, "MissionRuntimeAsset", missionId + ".json");
             if (!File.Exists(missionPath)) return new JObject { ["tutorial"] = JValue.CreateNull() };
@@ -30,10 +32,10 @@ namespace AnimeStudio.CLI
             Require((string?)mission["missionId"] == missionId && (string?)mission["levelId"] == levelId,
                 "Valley story mission identity");
             var mainPath = (JArray)mission["mainPathQuests"]!;
-            Require(mainPath.Values<string>().Take(11).SequenceEqual(new[]
+            Require(mainPath.Values<string>().Take(13).SequenceEqual(new[]
             {
                 "e1m3_q#40", "e1m3_q#51", introId, followUpId, "e1m3_q#6", "e1m3_q#7",
-                "e1m3_q#8", productionId, handoffPredecessor, handoffId, "e1m3_q#72",
+                "e1m3_q#8", productionId, handoffPredecessor, handoffId, exitQuestId, arrivalQuestId, "e1m3_q#10",
             }),
                 "Refining Unit main quest sequence");
             var quests = Pairs(mission["questDic"], missionPath).ToDictionary(row => row.Key, row => row.Value, StringComparer.Ordinal);
@@ -44,13 +46,14 @@ namespace AnimeStudio.CLI
             _ = Objective("e1m3_q#6", followUpId);
             _ = Objective(productionId, "e1m3_q#8");
             var handoff = Objective(handoffId, handoffPredecessor);
-            var travel = Objective("e1m3_q#72", handoffId);
-            var bridge = quests.GetValueOrDefault(handoffPredecessor);
-            Require((string?)bridge?["questId"] == handoffPredecessor && (bool?)bridge["overrideLevelId"] == false &&
-                (string?)bridge["rewardId"] == "" && (int?)bridge["objectiveConditionNum"] == 0 &&
-                bridge["objectiveList"] is JArray { Count: 0 } &&
-                bridge["prevQuestIdList"] is JArray { Count: 1 } bridgePredecessors && (string?)bridgePredecessors[0] == productionId &&
-                (string?)travel["condition"]?["$type"] == ServerPlaceholder, "production-to-dialogue handoff before travel");
+            var exit = Objective(exitQuestId, handoffId);
+            var exitCondition = exit["condition"]!;
+            Require((string?)exitCondition["$type"] == ServerPlaceholder &&
+                (int?)exitCondition["_comparer"]?["constValue"] == 3 && (int?)exitCondition["_progressToCompare"]?["constValue"] == 1,
+                "server-owned exit objective");
+            EmptyBridge(handoffPredecessor, productionId);
+            EmptyBridge(arrivalQuestId, exitQuestId);
+            _ = Objective("e1m3_q#10", arrivalQuestId);
             var oreCondition = ore["condition"]!;
             Require((string?)oreCondition["$type"] == "Beyond.Gameplay.PlayerHasItemInItemBag, Gameplay.Beyond" &&
                 (string?)oreCondition["_itemId"]?["constValue"] == oreItem &&
@@ -64,7 +67,8 @@ namespace AnimeStudio.CLI
             var config = Path.Combine(jsonDir, "GameplayConfig");
             var proxies = NpcProxyDefinitions(config)["proxies"]!;
             var proxyId = TrackingProxy(intro);
-            Require(proxyId == "andrew_map01_e1m3Factory" && TrackingProxy(followUp) == proxyId && TrackingProxy(handoff) == proxyId,
+            Require(proxyId == "andrew_map01_e1m3Factory" && TrackingProxy(followUp) == proxyId &&
+                TrackingProxy(handoff) == proxyId && TrackingProxy(exit) == proxyId,
                 "conversations are tracked to Andre's factory proxy");
             var proxy = proxies[proxyId];
             Require((string?)proxy?["npcId"] == "andrew_map01" && (string?)proxy["mapId"] == "map01" &&
@@ -78,14 +82,17 @@ namespace AnimeStudio.CLI
             var brief = Pairs(Data(registryPath)["dialogBriefInfo"], registryPath).ToDictionary(row => row.Key, row => row.Value, StringComparer.Ordinal);
             var sources = File.ReadLines(Path.Combine(storyDir, EndfieldStoryGraphs.IndexFile)).Where(line => !string.IsNullOrWhiteSpace(line))
                 .Select(JObject.Parse).ToLookup(row => (string?)row["asset_name"], StringComparer.Ordinal);
+            var sceneId = (int)level["m_idNum"]!;
             var handoffDialog = Dialog(handoffId, handoff, 6, RefiningHandoffTrigger);
-            var callback = LoadRefiningHandoffCallback(jsonDir, levelId, (int)level["m_idNum"]!, handoffId);
+            var callback = RefiningHandoffCallback(LoadRefiningScript(jsonDir, levelId, sceneId, RefiningHandoffScript), handoffId);
+            var travel = LoadRefiningTravel(jsonDir, levelId, sceneId, exitQuestId, exitCondition, arrivalQuestId,
+                (string)handoff["condition"]!["_dialogId"]!["constValue"]!);
 
             return new JObject
             {
                 ["tutorial"] = new JObject
                 {
-                    ["missionId"] = missionId, ["sceneId"] = (int)level["m_idNum"]!, ["proxyId"] = proxyId,
+                    ["missionId"] = missionId, ["sceneId"] = sceneId, ["proxyId"] = proxyId,
                     ["ore"] = new JObject
                     {
                         ["questId"] = oreId, ["conditionId"] = (string)oreCondition["uniqueId"]!,
@@ -96,6 +103,7 @@ namespace AnimeStudio.CLI
                     ["handoff"] = handoffDialog,
                     ["handoffPredecessor"] = handoffPredecessor,
                     ["handoffCallback"] = callback,
+                    ["travel"] = travel,
                 },
             };
 
@@ -111,6 +119,16 @@ namespace AnimeStudio.CLI
                     (bool?)condition["useCurrentScope"] != false)
                     throw new InvalidDataException($"Refining Unit {id} changed its objective or predecessors.");
                 return objectives[0];
+            }
+
+            void EmptyBridge(string id, string predecessor)
+            {
+                var bridge = quests.GetValueOrDefault(id);
+                Require((string?)bridge?["questId"] == id && (bool?)bridge["overrideLevelId"] == false &&
+                    (string?)bridge["rewardId"] == "" && (int?)bridge["objectiveConditionNum"] == 0 &&
+                    bridge["objectiveList"] is JArray { Count: 0 } &&
+                    bridge["prevQuestIdList"] is JArray { Count: 1 } previous && (string?)previous[0] == predecessor,
+                    $"zero-objective {id} bridge after {predecessor}");
             }
 
             static string TrackingProxy(JToken objective)
@@ -155,16 +173,15 @@ namespace AnimeStudio.CLI
             }
         }
 
-        private static JObject LoadRefiningHandoffCallback(string json, string level, int scene, string questId)
+        private static JToken LoadRefiningScript(string json, string level, int scene, ulong scriptId)
         {
             var layer = Data(Path.Combine(json, "LevelData", level, level + "_lv_data_sub_e1m3.json"));
             var brief = (layer["levelScriptBriefDataDict"] as JArray)?.SingleOrDefault(pair =>
-                pair is JArray { Count: 2 } && (ulong?)pair[0] == RefiningHandoffScript)?[1];
+                pair is JArray { Count: 2 } && (ulong?)pair[0] == scriptId)?[1];
             if ((string?)layer["sceneId"] != level || (int?)layer["levelIdNum"] != scene ||
-                (ulong?)brief?["scriptId"] != RefiningHandoffScript || (int?)brief["levelScriptType"] != 1)
-                throw new InvalidDataException("The Refining Unit handoff script is not bound to the Valley mission layer.");
-            var script = Data(Path.Combine(json, "LevelScriptData", level, FormattableString.Invariant($"{RefiningHandoffScript}.json")));
-            return RefiningHandoffCallback(script, questId);
+                (ulong?)brief?["scriptId"] != scriptId || (int?)brief["levelScriptType"] != 1)
+                throw new InvalidDataException($"Refining Unit script {scriptId} is not bound to the Valley mission layer.");
+            return Data(Path.Combine(json, "LevelScriptData", level, FormattableString.Invariant($"{scriptId}.json")));
         }
 
         internal static JObject RefiningHandoffCallback(JToken script, string questId)

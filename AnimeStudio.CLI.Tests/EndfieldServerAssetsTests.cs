@@ -21,6 +21,7 @@ internal static class EndfieldServerAssetsTests
             TestQuestArrivals(root);
             TestRefiningDialogue(root);
             TestRefiningHandoffCallback();
+            TestRefiningTravel();
             TestRefiningPlacement(root);
             TestRefiningProduction(root);
             TestRefiningGuide(root);
@@ -515,7 +516,10 @@ internal static class EndfieldServerAssetsTests
         Expect(EndfieldServerAssets.QuestArrivals(json)["routes"] is JObject { Count: 0 }, "a version without e1m3 exports no arrivals");
         var mission = JObject.Parse("""{"missionId":"e1m3","levelId":"map01_lv001","questDic":{}}""");
         var bounds = JObject.Parse("""{"m_areas":{"21":{}}}""");
-        foreach (var (quest, previous, area, kind) in new[] { (51, 40, "e1m3_001", 1), (2, 3, "e1m3_007", 2) })
+        foreach (var (quest, previous, area, kind) in new[]
+        {
+            (51, 40, "e1m3_001", 1), (2, 3, "e1m3_007", 2), (10, 67, "e1m3_004", 1),
+        })
         {
             var id = $"e1m3_q#{quest}";
             var definition = JObject.Parse("""
@@ -546,6 +550,15 @@ internal static class EndfieldServerAssetsTests
         var routes = EndfieldServerAssets.QuestArrivals(json)["routes"]!;
         Expect(routes["e1m3_q#51"]!["bounds"]!["box"]!.Values<float>().SequenceEqual(new[] { 1f, 2f, 3f }) &&
             (float?)routes["e1m3_q#2"]!["bounds"]!["sphere"] == 8, "the arrival export distinguishes box half extents from sphere radius");
+        Expect((string?)routes["e1m3_q#10"]!["conditionId"] == "test_10" &&
+            routes["e1m3_q#10"]!["bounds"]!["box"]!.Values<float>().SequenceEqual(new[] { 1f, 2f, 3f }),
+            "the movement checkpoint after the Refining Unit travel uses its authored box");
+        var next = mission["questDic"]!["e1m3_q#10"]!;
+        next["prevQuestIdList"]![0] = "e1m3_q#72";
+        Write(Path.Combine(json, "MissionRuntimeAsset", "e1m3.json"), mission.ToString());
+        Expect(Throws(() => EndfieldServerAssets.QuestArrivals(json)), "movement must follow the arrival bridge");
+        next["prevQuestIdList"]![0] = "e1m3_q#67";
+        Write(Path.Combine(json, "MissionRuntimeAsset", "e1m3.json"), mission.ToString());
         bounds["m_areas"]!["21"]!["e1m3_001"]!["shape"]!["eulerAngles"]!["y"] = 35;
         Write(table, bounds.ToString());
         Expect(Throws(() => EndfieldServerAssets.QuestArrivals(json)), "a rotated arrival box requires a different binding");
@@ -613,6 +626,65 @@ internal static class EndfieldServerAssetsTests
         guard["constValue"] = 2;
         actionMap["actionList"]![0]!["_withEventArgs"] = true;
         Expect(Throws(() => EndfieldServerAssets.RefiningHandoffCallback(script, quest)), "a callback with event arguments fails preflight");
+    }
+
+    private static void TestRefiningTravel()
+    {
+        var script = JObject.Parse("""
+            {"scriptId":2100130030,"startType":1,"actionMap":{"dataMap":{
+              "headerList":[
+                {"$type":"LevelEvent_OnDialogExit","_ID":42,"_nextID":43,"_filterMode":true,
+                 "_validate":true,"_filteredDialogId":"dlg_e1m3_4","_filteredFinishId":-1},
+                {"$type":"LevelEvent_OnTeleportFinish","_ID":22,"_nextID":23,"_filterMode":false,
+                 "_validate":true,"actionId":"90e65373"}],
+              "actionList":[
+                {"$type":"BlackScreenFadeIn","_ID":43,"_nextID":44,"_black":true,"_blockInput":true},
+                {"$type":"CallServer","_ID":44,"_nextID":-1,"_uid":"e6e4d087","_eventName":"#e6e4d087",
+                 "_useCustomEvent":false,"_withEventArgs":false,"_waitForCallback":true},
+                {"$type":"BlackScreenFadeIn","_ID":23,"_nextID":24,"_black":true,"_blockInput":true},
+                {"$type":"StartLevelCustomPerformance","_ID":24,"_nextID":26},
+                {"$type":"Split","_ID":26,"_nextID":-1,"_idList":[27,32]},
+                {"$type":"ToggleClearScreenButRadio","_ID":27,"_nextID":-1},
+                {"$type":"CallServer","_ID":32,"_nextID":-1,"_uid":"50706585","_eventName":"#50706585",
+                 "_useCustomEvent":false,"_withEventArgs":false,"_waitForCallback":true}]}}}
+            """);
+        var map = script["actionMap"]!["dataMap"]!;
+        var headers = (JArray)map["headerList"]!;
+        var actions = (JArray)map["actionList"]!;
+        foreach (var node in headers.Concat(actions))
+        {
+            var type = (string)node["$type"]!;
+            node["$type"] = "Beyond_Gameplay_Actions_" + type;
+            node["scopeMask"] = 1;
+            node["useGraphScope"] = true;
+            node["useCurrentScope"] = type is not ("Split" or "LevelEvent_OnDialogExit" or "LevelEvent_OnTeleportFinish");
+            foreach (var field in new[] { "_validate", "_filteredDialogId", "_filteredFinishId", "actionId", "_black", "_blockInput", "_eventName" })
+                if (node[field] is JToken value)
+                    node[field] = new JObject { ["paramSource"] = 0, ["constValue"] = value.DeepClone() };
+        }
+        var poses = new JObject();
+        const string prefix = "TpForGd_guide_group_open_shared_building_";
+        foreach (var suffix in new[] { "17dfc373", "1f7fe839", "933d08ec" })
+        {
+            var id = prefix + suffix;
+            poses[id] = JObject.Parse("""
+                {"sceneId":"map01_lv001","teleportReason":1003,"subDataParentId":0,
+                 "position":{"x":1,"y":2,"z":3},"rotationEuler":{"x":0,"y":0,"z":0}}
+                """);
+            poses[id]!["id"] = id;
+        }
+        var travel = Export();
+        Expect((ulong?)travel["scriptId"] == 2100130030 && (string?)travel["exitEvent"] == "#e6e4d087" &&
+            (string?)travel["arrivalEvent"] == "#50706585" && (string?)travel["arrivalAction"] == "90e65373" &&
+            (string?)travel["landingValidationId"] == prefix + "17dfc373", "the Refining Unit travel export joins script and guide evidence");
+        actions[4]["_idList"] = new JArray(27);
+        Expect(Throws(() => Export()), "a detached arrival callback cannot authorize travel");
+        actions[4]["_idList"] = new JArray(27, 32);
+        poses[prefix + "933d08ec"]!["position"]!["x"] = 4;
+        Expect(Throws(() => Export()), "all three candidate guide poses must coincide");
+
+        JObject Export() => EndfieldServerAssets.RefiningTravel(script, "dlg_e1m3_4", "map01_lv001", poses,
+            "e1m3_q#72", "19141eac", "e1m3_q#67");
     }
 
     private static void TestRefiningPlacement(string root)
