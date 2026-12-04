@@ -45,6 +45,7 @@ namespace AnimeStudio.CLI
                 }
             }
 
+            var mapIds = new Dictionary<string, int>(StringComparer.Ordinal);
             var bodies = new SortedDictionary<(int Scene, ulong Id), JObject>();
             var levelDir = Path.Combine(json, "LevelData");
             foreach (string path in Directory.EnumerateFiles(levelDir, "*.json", SearchOption.AllDirectories))
@@ -58,6 +59,19 @@ namespace AnimeStudio.CLI
 
                 int sceneId = Field<int>(data, "levelIdNum", JTokenType.Integer, path);
                 string scene = Field<string>(data, "sceneId", JTokenType.String, path);
+                if (!mapIds.TryGetValue(scene, out int mapId))
+                {
+                    var levelPath = Path.Combine(json, "LevelConfig", scene + ".json");
+                    var level = Data(levelPath);
+                    var map = Field<string>(level, "m_mapIdStr", JTokenType.String, levelPath);
+                    var mapPath = Path.Combine(json, "MapConfig", map + ".json");
+                    var mapConfig = Data(mapPath);
+                    mapId = Field<int>(mapConfig, "mapId", JTokenType.Integer, mapPath);
+                    if (mapId <= 0 || Field<int>(level, "m_idNum", JTokenType.Integer, levelPath) != sceneId ||
+                        Field<string>(mapConfig, "mapIdStr", JTokenType.String, mapPath) != map)
+                        throw new InvalidDataException($"{path}: invalid scene-to-map binding.");
+                    mapIds.Add(scene, mapId);
+                }
                 foreach (var row in rows)
                 {
                     ulong id = Field<ulong>(row, "id", JTokenType.Integer, path);
@@ -78,6 +92,7 @@ namespace AnimeStudio.CLI
                     {
                         ["id"] = id,
                         ["sceneId"] = sceneId,
+                        ["mapId"] = mapId,
                         ["levelId"] = scene,
                         ["layerId"] = layerId,
                         ["chapterId"] = chapter,

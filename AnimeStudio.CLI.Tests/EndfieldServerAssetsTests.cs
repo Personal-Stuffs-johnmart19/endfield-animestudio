@@ -471,6 +471,12 @@ internal static class EndfieldServerAssetsTests
         Directory.CreateDirectory(tables);
         Directory.CreateDirectory(chapters);
         Directory.CreateDirectory(levels);
+        Directory.CreateDirectory(Path.Combine(source, "LevelConfig"));
+        Directory.CreateDirectory(Path.Combine(source, "MapConfig"));
+        File.WriteAllText(Path.Combine(source, "LevelConfig", "synthetic_level.json"),
+            """{"m_idNum":7,"m_mapIdStr":"synthetic_map"}""");
+        File.WriteAllText(Path.Combine(source, "MapConfig", "synthetic_map.json"),
+            """{"mapId":85,"mapIdStr":"synthetic_map"}""");
         File.WriteAllText(Path.Combine(tables, "LiquidTable.json"), """{"water":{"id":"water"},"acid":{"id":"acid"}}""");
         File.WriteAllText(Path.Combine(chapters, "FactoryChapterSimpleData_domain_test.json"),
             """{"$root":"test","data":{"subScenes":[[700010000,{"levelId":"synthetic_level"}]]}}""");
@@ -502,6 +508,7 @@ internal static class EndfieldServerAssetsTests
             (int?)exported[0]["amountCurrent"] != 25 || (bool?)exported[0]["isInfinite"] != false ||
             (bool?)exported[1]["isInfinite"] != true || (string?)exported[1]["liquidId"] != "acid" ||
             (ulong?)exported[1]["layerId"] != 700010000 || (string?)exported[1]["chapterId"] != "domain_test" ||
+            (int?)exported[1]["mapId"] != 85 ||
             (float?)exported[1]["obbRotation"]?[3] != 1 || (bool?)exported[2]["isPrototype"] != true)
             throw new Exception("The liquid body export lost authored ownership, capacity or geometry.");
 

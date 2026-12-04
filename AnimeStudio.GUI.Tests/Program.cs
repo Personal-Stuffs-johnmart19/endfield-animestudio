@@ -594,7 +594,8 @@ internal static class Program
                 var finitePool = pools.Single(row => (ulong?)row["id"] == 32000020001);
                 var infinitePool = pools.Single(row => (ulong?)row["id"] == 22800680001);
                 Expect((bool?)finitePool["isInfinite"] == false && (int?)finitePool["amountCurrent"] == 250 &&
-                    (int?)finitePool["amountMax"] == 500 && (bool?)infinitePool["isInfinite"] == true &&
+                    (int?)finitePool["amountMax"] == 500 && (int?)finitePool["mapId"] == 318 &&
+                    (bool?)infinitePool["isInfinite"] == true && (int?)infinitePool["mapId"] == 85 &&
                     (string?)infinitePool["liquidId"] == "item_liquid_acid" && (string?)infinitePool["chapterId"] == "domain_2",
                     "the mounted GUI preserves a finite tutorial reservoir and an infinite Wuling acid source");
                 var factoryItems = JArray.Parse(File.ReadAllText(Path.Combine(mountedServer, "assets", "tables", "FactoryItemTable.json")));
