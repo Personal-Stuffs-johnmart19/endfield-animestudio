@@ -82,8 +82,9 @@ namespace AnimeStudio.CLI
             var panelBox = new SubPacBox(SubPacGrid(bounds["start"]), SubPacGrid(bounds["size"]));
             if (panelBox.Size.Any(size => size <= 0)) throw new InvalidDataException("The Sub-PAC construction panel is empty.");
 
-            VerifyConnection("e1m6_q#5d2", "564558bc", SubPacHubInstance, SubPacRefineryInstance);
-            VerifyConnection("e1m6_q#5d3", "7c66186f", SubPacRefineryInstance, SubPacHubInstance);
+            var connections = new JArray(
+                Connection("e1m6_q#5d2", "e1m6_q#5d1", "564558bc", SubPacHubInstance, SubPacRefineryInstance),
+                Connection("e1m6_q#5d3", "e1m6_q#5d2", "7c66186f", SubPacRefineryInstance, SubPacHubInstance));
             var guideOut = ReadSubPacGuide(layer["guideHints"], "belt_hint_e1m6_1", "guide_group_belt1_e1m6", SubPacHubInstance, SubPacRefineryInstance);
             var guideBack = ReadSubPacGuide(layer["guideHints"], "belt_hint_e1m6_2", "guide_group_belt2_e1m6", SubPacRefineryInstance, SubPacHubInstance);
 
@@ -137,20 +138,27 @@ namespace AnimeStudio.CLI
                 ["panel"] = new JObject { ["index"] = 0, ["level"] = 1, ["start"] = new JArray(panelBox.Start), ["size"] = new JArray(panelBox.Size) },
                 ["objective"] = new JObject { ["questId"] = SubPacDeploymentQuest, ["conditionId"] = SubPacDeploymentCondition,
                     ["center"] = new JArray(objectiveCenter), ["half"] = new JArray(objectiveHalf) },
-                ["layoutPolicy"] = "localTutorial", ["hub"] = hub, ["refinery"] = refinery,
+                ["layoutPolicy"] = "localTutorial", ["hub"] = hub, ["refinery"] = refinery, ["connections"] = connections,
             };
 
             JToken Table(string table) => Read(Path.Combine(tableDir, table + ".json"));
             static bool Has(JToken? list, string id) => list is JArray items && items.Values<string>().Contains(id);
 
-            void VerifyConnection(string id, string conditionId, string source, string target)
+            JObject Connection(string id, string predecessor, string conditionId, string source, string target)
             {
-                var value = Only(quests.GetValueOrDefault(id)?["objectiveList"])?["condition"];
-                if (!MainCondition(value, conditionId, "Beyond.Gameplay.CheckBuildingConnectedSpecify, Gameplay.Beyond") ||
+                var objectiveQuest = quests.GetValueOrDefault(id);
+                var value = Only(objectiveQuest?["objectiveList"])?["condition"];
+                if (!BridgeChainQuest(objectiveQuest, id, predecessor, 1) ||
+                    !MainCondition(value, conditionId, "Beyond.Gameplay.CheckBuildingConnectedSpecify, Gameplay.Beyond") ||
                     (string?)value?["levelId"]?["constValue"] != ValleyPassDestination || (int?)value?["_conveyorType"]?["constValue"] != 0 ||
                     (bool?)value?["_connected"]?["constValue"] != true || (string?)value?["_instKeyA"]?["constValue"] != source ||
                     (string?)value?["_instKeyB"]?["constValue"] != target)
                     throw new InvalidDataException($"{id} no longer identifies the authored directed solid conveyor connection.");
+                return new JObject
+                {
+                    ["questId"] = id, ["predecessor"] = predecessor, ["conditionId"] = conditionId,
+                    ["sourceInstKey"] = source, ["targetInstKey"] = target,
+                };
             }
 
             JObject Building(string template, string instance, int type, string nodeType, long cost, int inputs, int outputs,
