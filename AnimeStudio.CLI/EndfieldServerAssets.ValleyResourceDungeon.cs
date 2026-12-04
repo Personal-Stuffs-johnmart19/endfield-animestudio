@@ -56,6 +56,16 @@ namespace AnimeStudio.CLI
                 (string?)ResourceAtom(component, "system_inst_key")["valueString"] != ValleyResourceSeries)
                 throw new InvalidDataException("The resource dungeon entrance no longer points to the authored series.");
 
+            var unlockCondition = entrance["progressLockCondition"];
+            if ((string?)unlockCondition?["$type"] != "Beyond_Gameplay_SimpleConditionCheckMissionState" ||
+                (int?)unlockCondition["compareOperator"] != 0 || (int?)unlockCondition["compareTarget"] != 3 ||
+                (string?)unlockCondition["missionId"] is not { Length: > 0 } entranceMission)
+                throw new InvalidDataException("The resource dungeon entrance changed its mission lock.");
+            var interactiveData = Path.Combine(json, "Interactive", "InteractiveData");
+            var entranceTemplate = Data(Path.Combine(interactiveData, "data_int_system_dungeon_entry.json"));
+            var startTemplate = Data(Path.Combine(interactiveData, "data_int_dungeon_spot.json"));
+            var entranceRadius = InteractionSphere(entrance, entranceTemplate);
+
             var arena = Data(Path.Combine(json, "LevelConfig", ValleyResourceArena + ".json"));
             var arenaSceneId = (int?)arena["m_idNum"];
             if ((string?)arena["m_id"] != ValleyResourceArena || (string?)arena["m_mapIdStr"] != ValleyResourceArena ||
@@ -65,7 +75,7 @@ namespace AnimeStudio.CLI
             var start = ResourceActor(battle, ResourceStartActor, "int_dungeon_spot", 0);
             var exitActor = ResourceActor(battle, ResourceExitActor, "int_dungeon_exit_resource", 1);
             var startTemplatePath = Path.Combine(json, "Interactive", "InteractiveData", "data_int_dungeon_spot.json");
-            var startTemplate = Data(startTemplatePath);
+            var startRadius = InteractionSphere(start, startTemplate);
             var state = Pairs(startTemplate["propertyKeyToIdMap"], startTemplatePath).SingleOrDefault(row => row.Key == "state").Value;
             if ((int?)battle["levelIdNum"] != arenaSceneId || (string?)startTemplate["id"] != "int_dungeon_spot" ||
                 (int?)state != 7 || !BitProperty(startTemplate["saveProperties"], "state", 3, 0))
@@ -107,6 +117,8 @@ namespace AnimeStudio.CLI
                     ["arenaKey"] = ValleyResourceArena, ["departureQuest"] = departure,
                     ["enter"] = Quest(enter, enterCondition), ["pass"] = Quest(pass, passCondition), ["exit"] = Quest(exit, exitCondition),
                     ["entrance"] = Actor(entrance), ["start"] = Actor(start), ["exitActor"] = Actor(exitActor),
+                    ["entranceMission"] = entranceMission,
+                    ["entranceRadius"] = entranceRadius, ["startRadius"] = startRadius,
                     ["spawnPosition"] = new JArray(CommVector(arena["m_playerInitPos"])),
                     ["spawnRotation"] = new JArray(CommVector(arena["m_playerInitRot"])),
                     ["startStatePropertyId"] = (int)state!,
@@ -218,6 +230,24 @@ namespace AnimeStudio.CLI
             if ((string?)actor?["entityDataIdKey"] != template || (int?)actor["createState"] != createState)
                 throw new InvalidDataException($"The resource dungeon actor {id} has changed its template or creation state.");
             return actor;
+        }
+
+        private static float InteractionSphere(JToken actor, JToken template)
+        {
+            var observer = (template["componentList"] as JArray)?.SingleOrDefault(row =>
+                (string?)row["$type"] == "Beyond_Gameplay_Core_TriggerObserverComponentData");
+            var properties = observer?["propertyList"];
+            var overrides = (actor["componentProperties"] as JArray)?.SingleOrDefault(row => (int?)row[0] == 0)?[1];
+            JToken Property(string key) => (overrides as JArray)?.Any(row => (string?)row["key"] == key) == true
+                ? ResourceAtom(overrides, key) : ResourceAtom(properties, key);
+            var radius = BitConverter.Int32BitsToSingle((int)Property("radius")["valueBit64"]!);
+            var center = (properties as JArray)?.SingleOrDefault(row => (string?)row["key"] == "center")?["value"]?["valueArray"];
+            if ((int?)Property("shape")["valueBit64"] != 2 || !float.IsFinite(radius) || radius <= 0 ||
+                (int?)Property("interactive_direction_check")["valueBit64"] != 0 ||
+                (overrides as JArray)?.Any(row => (string?)row["key"] == "center") == true ||
+                center is not JArray { Count: 3 } || center.Any(axis => (long?)axis["valueBit64"] != 0))
+                throw new InvalidDataException("The resource dungeon interactive changed its centered trigger sphere.");
+            return radius;
         }
 
         private static JToken ResourceAtom(JToken? properties, string key) =>

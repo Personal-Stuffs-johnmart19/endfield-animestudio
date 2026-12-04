@@ -764,6 +764,8 @@ internal static class Program
                     stages.Skip(2).Select(row => (string?)row["requiresClear"]).SequenceEqual(new[] { "dung01_exp02", "dung01_exp03", "dung01_exp04" }) &&
                     (int?)stages[4]?["waves"]?[0]?["groups"]?[1]?["mode"] == 2 && (int?)stages[4]?["waves"]?[0]?["groups"]?[1]?["priorKills"] == 2,
                     "the full EXP series uses the authored costs, world levels, previous clears and partial-kill group");
+                Expect((string?)dungeon?["entranceMission"] == "e1m4" && (float?)dungeon["entranceRadius"] == 2f &&
+                    (float?)dungeon["startRadius"] == 2f, "the EXP entrance and start preserve their centered trigger spheres and mission lock");
                 var hornbreaker = stages?[3]?["waves"]?.SelectMany(wave => wave["groups"]!).SelectMany(group => group["enemies"]!)
                     .FirstOrDefault(enemy => (string?)enemy["templateId"] == "eny_0023_aghornb_dungeon");
                 Expect((string?)hornbreaker?["attributeTemplateId"] == "eny_0023_aghornb",
