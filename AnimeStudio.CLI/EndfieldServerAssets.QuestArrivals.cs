@@ -19,6 +19,7 @@ namespace AnimeStudio.CLI
             AddValleyPassShelterSuccessorArrival(json, routes);
             AddSubPacReturnArrival(json, routes);
             AddSubPacDefenseArrival(json, routes);
+            AddSettlementApproachArrival(json, routes);
             return new JObject { ["routes"] = routes };
         }
 

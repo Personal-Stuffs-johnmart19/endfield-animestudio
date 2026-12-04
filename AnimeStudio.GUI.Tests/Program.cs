@@ -744,6 +744,15 @@ internal static class Program
                     tutorialTravel["rotation"]?.Values<float>().SequenceEqual(new[] { 0f, 270f, 0f }) == true,
                     "the mounted server-assets GUI exports the ordered Sub-PAC tutorial dialogue, trigger and exact travel");
                 var subPac = ReadConfig("ValleySubPac")["route"];
+                var settlementHandoff = subPac?["settlementHandoff"];
+                var settlementReport = settlementHandoff?["report"];
+                var settlementApproach = settlementHandoff?["approach"];
+                var settlementArrival = arrivals?["e1m6_q#10"];
+                Expect((int?)settlementReport?["dialogId"] == 1833 && (int?)settlementReport["finishId"] == 0 &&
+                    (int?)settlementReport["proxyNumId"] == 754 && (int?)settlementReport["slot"] == 1 &&
+                    (int?)settlementApproach?["proxyNumId"] == 767 && (string?)settlementArrival?["conditionId"] == "9f0e3994" &&
+                    (float?)settlementArrival["bounds"]?["sphere"] == 15f,
+                    "the mounted export preserves Soth's rooted settlement finish and Dannier's arrival area");
                 var subPacBeacon = subPac?["beacon"];
                 var subPacCinematic = subPac?["cinematic"];
                 Expect((string?)subPac?["missionId"] == "e1m6" && (int?)subPac["sceneId"] == 2 &&
