@@ -196,6 +196,32 @@ internal static class EndfieldServerAssetsTests
             Expect(((JObject)jingyuRewards["rewardIds"]!).Count == 6, "excluded actors retain their existing reward bindings");
             File.Delete(jingyuPath);
             File.Delete(scriptPath);
+            var valleyPath = Path.Combine(levelData, "map01_lv003", "map01_lv003_lv_data_sub_01.json");
+            var valleyActor = (JObject)jingyuActors[0]!.DeepClone();
+            valleyActor["levelLogicId"] = 300001877;
+            valleyActor["progressLockCondition"] = JObject.Parse("""
+                {"$type":"Beyond_Gameplay_SimpleConditionCheckMissionState","compareOperator":0,"compareTarget":3,"missionId":"e1m9"}
+                """);
+            var scriptedActor = (JObject)valleyActor.DeepClone();
+            scriptedActor["levelLogicId"] = 300140001;
+            var earlierState = (JObject)valleyActor.DeepClone();
+            earlierState["levelLogicId"] = 300001879;
+            earlierState["progressLockCondition"]!["compareTarget"] = 2;
+            Write(valleyPath, new JObject
+            {
+                ["$root"] = "Beyond_Gameplay_LevelData",
+                ["data"] = new JObject
+                {
+                    ["interactives"] = new JArray(valleyActor, scriptedActor, earlierState),
+                    ["levelScripts"] = JArray.Parse("""[{"refWorldEntityIdList":[300140001]}]""")
+                }
+            }.ToString());
+            var valleyRewards = EndfieldServerAssets.InteractiveRewards(levelData);
+            var missionLocks = (JObject)valleyRewards["missionLocks"]!;
+            Expect(missionLocks.Count == 1 && (string)missionLocks["300001877"]! == "e1m9",
+                "only the direct scene 3 chest with an exact mission completion predicate is gated");
+            Expect(((JObject)valleyRewards["rewardIds"]!).Count == 4, "scripted and other states keep their reward bindings");
+            File.Delete(valleyPath);
             var missions = (JObject)EndfieldServerAssets.MissionDefinitions(Path.Combine(platform, "files", "JsonData", "Data", "Json", "MissionRuntimeAsset"))["missions"]!;
             var mission = (JObject)missions["x1m1"]!;
             Expect(missions.Count == 1 && (int)mission["acceptMode"]! == 3 && (string)mission["acceptLevelId"]! == "map02" && (string)mission["rewardId"]! == "reward_mission_x1m1",
