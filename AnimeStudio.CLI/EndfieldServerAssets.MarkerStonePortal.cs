@@ -74,7 +74,76 @@ namespace AnimeStudio.CLI
                 ["validationId"] = validationId, ["reason"] = reason, ["source"] = scene, ["target"] = targetScene,
                 ["targetKey"] = target, ["actor"] = actorId, ["template"] = templateId, ["uiType"] = (int?)validation?["uiTypeOut"],
                 ["center"] = Vector(actor["position"]), ["yaw"] = sourceRotation[1], ["half"] = new JArray(half),
+                ["entry"] = OutdoorEntry(),
             };
+
+            JObject OutdoorEntry()
+            {
+                const string outdoor = "map02_lv004", exteriorTemplate = "int_loading_portal";
+                const ulong exteriorActor = 23400000006;
+                const string entryId = "TpForMap_ent_23400000006", mission = "e8m1", quest = "e8m1_q#2";
+                var outdoorLevel = Data(Path.Combine(json, "LevelData", outdoor, $"{outdoor}_lv_data.json"));
+                var interiorLevel = Data(Path.Combine(json, "LevelData", source, $"{source}_lv_data.json"));
+                var entrance = (outdoorLevel["interactives"] as JArray)?.SingleOrDefault(row => (ulong?)row["levelLogicId"] == exteriorActor);
+                var condition = entrance?["progressLockCondition"];
+                if ((string?)outdoorLevel["sceneId"] != outdoor || (int?)outdoorLevel["levelIdNum"] != 234 ||
+                    (string?)interiorLevel["sceneId"] != source || (int?)interiorLevel["levelIdNum"] != scene ||
+                    (string?)entrance?["entityDataIdKey"] != exteriorTemplate || (bool?)entrance?["isLocked"] != false ||
+                    (int?)entrance?["entityType"] != 32 || (int?)entrance?["createState"] != 0 ||
+                    (ulong?)entrance?["belongLevelScriptId"] != 0 || (bool?)entrance?["isClientOnly"] != false ||
+                    (string?)condition?["$type"] != "Beyond_Gameplay_SimpleConditionCheckQuestState" ||
+                    (string?)condition?["questId"] != quest || (int?)condition?["compareOperator"] != 0 ||
+                    (int?)condition?["compareTarget"] != 3)
+                    throw Invalid("outdoor quest-locked portal");
+
+                var story = Data(Path.Combine(json, "MissionRuntimeAsset", mission + ".json"));
+                var objectives = story["questDic"]?[quest]?["objectiveList"] as JArray;
+                var objective = objectives is JArray { Count: 1 } ? objectives[0]?["condition"] : null;
+                if (!(story["mainPathQuests"] as JArray ?? new JArray()).Values<string>().Contains(quest) ||
+                    (string?)objective?["$type"] != "Beyond.Gameplay.CheckTalkOptionFinish, Gameplay.Beyond" ||
+                    (string?)objective?["uniqueId"] != "5448017e" ||
+                    (string?)objective?["_dialogId"]?["constValue"] != "dlg_e8m1_4" ||
+                    (int?)objective?["_finishId"]?["constValue"] != -1)
+                    throw Invalid("outdoor admission dialogue objective");
+
+                var exterior = Data(Path.Combine(json, "Interactive", "InteractiveData", $"data_{exteriorTemplate}.json"));
+                var exteriorComponents = exterior["componentList"] as JArray ?? throw Invalid("outdoor portal components");
+                var exteriorObserver = exteriorComponents.SingleOrDefault(node =>
+                    (string?)node["$type"] == "Beyond_Gameplay_Core_TriggerObserverComponentData")?["propertyList"];
+                var loading = exteriorComponents.SingleOrDefault(node =>
+                    (string?)node["$type"] == "Beyond_Gameplay_LoadingPortalComponentData")?["propertyList"];
+                var entranceOverrides = entrance!["componentProperties"] as JArray ?? throw Invalid("outdoor placement overrides");
+                var entranceObserver = entranceOverrides.Single(pair => pair is JArray { Count: 2 } && (int?)pair[0] == 0)[1];
+                var click = entranceOverrides.Single(pair => pair is JArray { Count: 2 } && (int?)pair[0] == 50)[1];
+                var entrancePortal = entranceOverrides.Single(pair => pair is JArray { Count: 2 } && (int?)pair[0] == 174)[1];
+                var radiusBits = (int?)Scalar(entranceObserver, "radius", 5)?["valueBit64"] ?? throw Invalid("outdoor trigger radius");
+                var radius = BitConverter.Int32BitsToSingle(radiusBits);
+                if (loading == null || !(radius > 0) || !float.IsFinite(radius) ||
+                    (int?)Scalar(entranceObserver, "shape", 3)?["valueBit64"] != 2 ||
+                    (int?)Scalar(exteriorObserver, "interactive_direction_check", 1)?["valueBit64"] != 0 ||
+                    (int?)Scalar(exteriorObserver, "player_direction_check", 1)?["valueBit64"] != 0 ||
+                    ReadVector(exteriorObserver, "center").Any(value => value != 0) ||
+                    (int?)Scalar(click, "use_level_event_click", 2)?["valueBit64"] != 1 ||
+                    (string?)Scalar(click, "level_event_id_click", 8)?["valueString"] != "start_teleport")
+                    throw Invalid("outdoor interaction sphere");
+
+                var entryValidation = Pairs(Data(validationTable)["teleportValidationDatas"], validationTable)
+                    .SingleOrDefault(row => row.Key == entryId).Value;
+                if ((string?)entryValidation?["id"] != entryId || (string?)entryValidation?["sceneId"] != source ||
+                    (int?)entryValidation?["teleportReason"] != reason || (float?)entryValidation?["deviation"] != 0 ||
+                    (int?)entryValidation?["uiTypeOut"] != 7 ||
+                    (string?)Scalar(entrancePortal, "tp_level_id", 7)?["valueString"] != source ||
+                    !Vector(entryValidation?["position"]).Values<float>().SequenceEqual(ReadVector(entrancePortal, "tp_position")) ||
+                    !Vector(entryValidation?["rotationEuler"]).Values<float>().SequenceEqual(ReadVector(loading, "tp_rotation")))
+                    throw Invalid("outdoor seamless landing");
+
+                return new JObject
+                {
+                    ["validationId"] = entryId, ["source"] = 234, ["target"] = scene, ["targetKey"] = source, ["actor"] = exteriorActor,
+                    ["template"] = exteriorTemplate, ["center"] = Vector(entrance["position"]), ["radius"] = radius,
+                    ["mission"] = mission, ["quest"] = quest,
+                };
+            }
 
             static InvalidDataException Invalid(string evidence) => new($"Marker Stone portal has changed its {evidence}.");
 
