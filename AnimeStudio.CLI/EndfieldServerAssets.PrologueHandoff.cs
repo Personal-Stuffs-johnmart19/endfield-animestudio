@@ -17,7 +17,9 @@ namespace AnimeStudio.CLI
             var mission = Data(Path.Combine(json, "MissionRuntimeAsset", missionId + ".json"));
             var exit = mission["questDic"]?[exitQuest];
             var goal = Single(exit?["objectiveList"])?["condition"];
-            var clear = Single(mission["questDic"]?[clearQuest]?["objectiveList"])?["condition"];
+            const string priorQuest = "e0m0_q#11";
+            var clearStep = mission["questDic"]?[clearQuest];
+            var clear = Single(clearStep?["objectiveList"])?["condition"];
             var next = Data(Path.Combine(json, "MissionRuntimeAsset", nextMission + "_meta.json"));
             var entry = Data(Path.Combine(json, "MissionRuntimeAsset", nextMission + ".json"))["questDic"]?[entryQuest];
             var entryGoal = Single(entry?["objectiveList"])?["condition"];
@@ -26,13 +28,52 @@ namespace AnimeStudio.CLI
                 (string?)Single(exit?["prevQuestIdList"]) != clearQuest || (int?)exit?["objectiveConditionNum"] != 1 ||
                 (string?)exit?["rewardId"] != "" || (string?)goal?["uniqueId"] != "020d8b8a" ||
                 (string?)goal?["$type"] != serverGoal || (int?)goal?["_progressToCompare"]?["constValue"] != 1 ||
+                (string?)Single(clearStep?["prevQuestIdList"]) != priorQuest || (int?)clearStep?["objectiveConditionNum"] != 1 ||
+                (string?)clearStep?["rewardId"] != "" ||
                 (string?)clear?["$type"] != serverGoal || (string?)clear?["uniqueId"] != "eb7fee81" ||
+                (int?)clear?["_progressToCompare"]?["constValue"] != 1 ||
                 (int?)next["acceptMode"]?["mode"] != 2 || (string?)next["acceptMode"]?["levelId"] != destination ||
                 entry?["prevQuestIdList"] is not JArray { Count: 0 } || (string?)entryGoal?["$type"] != serverGoal ||
                 (string?)entryGoal?["uniqueId"] != "f3d1ff5a" || (int?)entryGoal?["_progressToCompare"]?["constValue"] != 1)
                 throw Invalid("quest or mission admission");
 
             var boss = Script(source, bossScript);
+            const ulong bossActor = 8700050000, entrySlot = 80001;
+            const string bossTemplate = "eny_0080_reaper";
+            var arena = Data(Path.Combine(json, "LevelData", source, source + "_lv_data_sub_03.json"));
+            var enemy = (arena["enemies"] as JArray)?.SingleOrDefault(row => (ulong?)row["levelLogicId"] == bossActor);
+            var spawn = Node(boss, "actionList", 181, "SpawnPreloadedEntity", 182)["entityId"]?["constValue"];
+            var bossEntry = (boss["triggerVolumes"] as JArray)?.SingleOrDefault(pair =>
+                pair is JArray { Count: 2 } && (ulong?)pair[0] == entrySlot)?[1];
+            var entryBox = Single(bossEntry?["shapeList"]);
+            if ((int?)arena["levelIdNum"] != 87 || (string?)arena["sceneId"] != source || (int?)boss["startType"] != 1 ||
+                (string?)enemy?["entityDataIdKey"] != bossTemplate || (int?)enemy?["level"] != 50 ||
+                (ulong?)enemy?["belongLevelScriptId"] != 0 || (int?)enemy?["createState"] != 3 ||
+                (ulong?)spawn?["logicId"] != bossActor || (ulong?)spawn?["slotId"] != 0 || (bool?)spawn?["useSlotId"] != false ||
+                (ulong?)BppcScriptConstant(Node(boss, "headerList", 180, "ScriptEvent_OnLeaderEnterTriggerVolume", 181), "_triggerSlotIdFilter") != entrySlot ||
+                (int?)Node(boss, "headerList", 180, "ScriptEvent_OnLeaderEnterTriggerVolume", 181)["_triggerActiveDuring"] != 0 ||
+                (int?)Node(boss, "headerList", 61, "LevelEvent_OnBattleSignal", 62)["_triggerActiveDuring"] != 0 ||
+                (string?)BppcScriptConstant(Node(boss, "actionList", 191, "PlayCutsceneAction", 192), "_cutsceneId") != "cutscene_e0m0_3" ||
+                (ulong?)bossEntry?["slotId"] != entrySlot || (int?)bossEntry?["triggerCountLimit"] != 1 ||
+                (bool?)bossEntry?["waitSrvRes"] != false || (bool?)bossEntry?["triggerOnPole"] != false ||
+                (int?)entryBox?["shapeType"] != 1)
+                throw Invalid("Ereignis entry");
+            var entrySize = Vector(entryBox?["size"]).Values<float>().Select(value => value * 0.5f).ToArray();
+            if (entrySize.Any(value => !float.IsFinite(value) || value <= 0)) throw Invalid("Ereignis entry box");
+            const string terminalBuff = "buff_eny_0080_reaper_finishowner";
+            var endingSkill = Data(Path.Combine(json, "SkillData", bossTemplate + "_skill_end.json"));
+            var endingBuff = Data(Path.Combine(json, "BuffData", terminalBuff + ".json"));
+            var finalSignal = (endingSkill as JContainer)?.Descendants().OfType<JObject>().SingleOrDefault(node =>
+                (string?)node["$type"] == "Beyond_Gameplay_Core_SendBattleSignalToLevel_Data" &&
+                (string?)node["signalId"]?["value"] == "ReaperEnd");
+            if ((bool?)finalSignal?["isEnable"] != true || (int?)finalSignal?["serverActionIndex"] != 32 ||
+                !(endingBuff as JContainer ?? throw Invalid("Ereignis finish-owner buff")).Descendants().OfType<JObject>().Any(node =>
+                    (string?)node["$type"] == "Beyond_Gameplay_Core_FinishOwnerAction_Data" && (bool?)node["isEnable"] == true) ||
+                (float?)BppcScriptConstant(Node(boss, "actionList", 64, "WaitForSeconds", 65), "_seconds") != 0.5f ||
+                (string?)BppcScriptConstant(Node(boss, "actionList", 65, "AddBuffToTargetFromGodEntity", -1), "_buffId") != terminalBuff ||
+                (ulong?)BppcScriptConstant(Node(boss, "actionList", 65, "AddBuffToTargetFromGodEntity", -1), "_target")?["logicId"] != bossActor)
+                throw Invalid("Ereignis ending skill or finish-owner branch");
+
             var terminal = Node(boss, "actionList", 69, "CallServer", -1);
             var split = Node(boss, "actionList", 63, "Split", -1);
             if ((string?)BppcScriptConstant(Node(boss, "headerList", 61, "LevelEvent_OnBattleSignal", 62), "_signalId") != "ReaperEnd" ||
@@ -76,6 +117,12 @@ namespace AnimeStudio.CLI
             {
                 ["originScene"] = 87, ["scriptId"] = bossScript, ["eventName"] = (string?)BppcScriptConstant(terminal, "_eventName"),
                 ["missionId"] = missionId, ["clearQuest"] = clearQuest, ["exitQuest"] = exitQuest, ["exitCondition"] = (string?)goal["uniqueId"],
+                ["encounter"] = new JObject
+                {
+                    ["priorQuest"] = priorQuest, ["clearCondition"] = (string?)clear!["uniqueId"], ["actor"] = bossActor,
+                    ["template"] = bossTemplate, ["level"] = (int)enemy!["level"]!, ["entrySlot"] = entrySlot,
+                    ["center"] = Vector(entryBox?["position"]), ["rotation"] = Vector(entryBox?["rotation"]), ["half"] = new JArray(entrySize),
+                },
                 ["destinationScene"] = (int)level["levelIdNum"]!, ["destinationKey"] = destination,
                 ["position"] = new JArray(position), ["rotation"] = new JArray(rotation), ["arrivalScript"] = arrivalScript, ["arrivalSlot"] = 80001,
                 ["nextMission"] = nextMission, ["entryQuest"] = entryQuest,
