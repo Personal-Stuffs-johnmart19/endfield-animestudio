@@ -66,6 +66,9 @@ namespace AnimeStudio.CLI
                                     (float?)panel["coreRegionHeight"] is not float height || !float.IsFinite(height) ||
                                     panel["levelData"] is not JArray { Count: > 0 } levels || (int?)panel["levelCnt"] != levels.Count)
                                     throw new InvalidDataException($"{path}: invalid plot panel in {regionId}.");
+                                int? maxCount = (int?)panel["maxCnt"];
+                                if (crop && maxCount is not > 0)
+                                    throw new InvalidDataException($"{path}: missing crop plot capacity for {regionId}/{index}.");
                                 var hub = crop ? null : (hubRows[levelId!]?["list"] as JArray)?.SingleOrDefault(
                                     h => (string?)h["id"] == levelId && (int?)h["index"] == index)?["requireHubBuildingId"]?.Value<string>();
                                 if (!crop && (string.IsNullOrEmpty(hub) || (string?)buildings[hub]?["id"] != hub))
@@ -81,20 +84,22 @@ namespace AnimeStudio.CLI
                                         ["size"] = Grid(b["size"], true, path),
                                     })));
                                 }
-                                if (!plots.TryAdd((scene, index), new JObject
-                                    {
-                                        ["sceneId"] = scene,
-                                        ["mapId"] = mapId,
-                                        ["levelId"] = levelId,
-                                        ["chapterId"] = chapter,
-                                        ["layerId"] = layerId,
-                                        ["regionId"] = regionId,
-                                        ["index"] = index,
-                                        ["kind"] = crop ? "crop" : main ? "main" : "sub",
-                                        ["requiredHub"] = hub,
-                                        ["height"] = height,
-                                        ["tiers"] = tiers,
-                                    }))
+                                var exported = new JObject
+                                {
+                                    ["sceneId"] = scene,
+                                    ["mapId"] = mapId,
+                                    ["levelId"] = levelId,
+                                    ["chapterId"] = chapter,
+                                    ["layerId"] = layerId,
+                                    ["regionId"] = regionId,
+                                    ["index"] = index,
+                                    ["kind"] = crop ? "crop" : main ? "main" : "sub",
+                                    ["requiredHub"] = hub,
+                                    ["height"] = height,
+                                    ["tiers"] = tiers,
+                                };
+                                if (crop) exported["maxCount"] = maxCount;
+                                if (!plots.TryAdd((scene, index), exported))
                                     throw new InvalidDataException($"{path}: duplicate plot in {levelId}/{index}.");
                             }
                         }

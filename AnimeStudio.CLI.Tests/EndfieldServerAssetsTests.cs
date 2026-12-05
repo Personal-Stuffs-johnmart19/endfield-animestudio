@@ -488,9 +488,20 @@ internal static class EndfieldServerAssetsTests
                     {"level":1,"levelBounds":[{"start":{"x":-6,"y":3,"z":11},"size":{"x":5,"y":7,"z":9}}]},
                     {"level":2,"levelBounds":[{"start":{"x":-8,"y":3,"z":8},"size":{"x":11,"y":7,"z":15}}]}
                 ]}
-            ],"cropPanels":[]}]}]]}}
+            ],"cropPanels":[
+                {"index":1,"isMain":false,"coreRegionHeight":3.25,"maxCnt":20,"levelCnt":1,"levelData":[
+                    {"level":1,"levelBounds":[{"start":{"x":-6,"y":3,"z":11},"size":{"x":5,"y":7,"z":9}}]}
+                ]}
+            ]}]}]]}}
             """);
-        var plot = EndfieldServerAssets.FactoryPlots(tables, source)["plots"]!.Single();
+        var plots = EndfieldServerAssets.FactoryPlots(tables, source)["plots"]!.ToArray();
+        var plot = plots[0];
+        Expect((string?)plots[1]["kind"] == "crop" && (int?)plots[1]["maxCount"] == 20,
+            "crop plots retain the authored growth plot limit");
+        var chapterData = File.ReadAllText(chapterFile);
+        File.WriteAllText(chapterFile, chapterData.Replace("maxCnt\":20", "maxCnt\":0", StringComparison.Ordinal));
+        Expect(Throws(() => EndfieldServerAssets.FactoryPlots(tables, source)), "crop plots reject missing or empty capacity");
+        File.WriteAllText(chapterFile, chapterData);
         Expect((int?)plot["sceneId"] == 7 && (int?)plot["mapId"] == 85 && (string?)plot["chapterId"] == "domain_test",
             "plots retain distinct level, factory map and chapter identities");
         Expect((string?)plot["kind"] == "main" && (string?)plot["requiredHub"] == "test_hub" &&
