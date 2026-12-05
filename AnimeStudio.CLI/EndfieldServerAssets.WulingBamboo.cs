@@ -80,6 +80,7 @@ namespace AnimeStudio.CLI
                 ["lightMarkerLesson"] = WulingLightMarkerLesson(json, mission),
                 ["statueMarker"] = statue,
                 ["markerPuzzle"] = WulingMarkerPuzzle(json, mission, statue),
+                ["bambooRotation"] = WulingBambooRotation(json, mission),
                 ["dialogue"] = new JObject
                 {
                     ["questId"] = talkQuest, ["conditionId"] = talkCondition, ["dialogId"] = wire,
