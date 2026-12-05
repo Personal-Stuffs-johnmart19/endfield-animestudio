@@ -68,6 +68,7 @@ namespace AnimeStudio.CLI
                 ["activeCenter"] = new JArray(CommVector(area["offset"])), ["activeRadius"] = (float)area["radius"]!,
                 ["openEvent"] = (string)Value(first, "_eventName")!, ["spawnEvent"] = (string)Value(second, "_eventName")!,
                 ["delayMs"] = (int)(seconds!.Value * 1000),
+                ["arrival"] = WulingBambooDuelArrival(json, mission, script, scriptId),
                 ["enemy"] = new JObject
                 {
                     ["slotId"] = enemySlot, ["templateId"] = (string)enemy["entityDataIdKey"]!,
