@@ -119,13 +119,6 @@ namespace AnimeStudio.CLI
                 throw new InvalidDataException($"{levelDir}: no authored liquid bodies found. Extract LevelData and FactoryChapterSimpleData first.");
             return new JObject { ["bodies"] = new JArray(bodies.Values) };
 
-            static T Field<T>(JToken row, string name, JTokenType type, string source)
-            {
-                if (row is not JObject data || data[name] is not { } token || token.Type != type)
-                    throw new InvalidDataException($"{source}: expected {type} field {name}.");
-                return token.Value<T>()!;
-            }
-
             static JArray Vector(JToken? token, string source, bool quaternion = false)
             {
                 if (token is not JObject value)

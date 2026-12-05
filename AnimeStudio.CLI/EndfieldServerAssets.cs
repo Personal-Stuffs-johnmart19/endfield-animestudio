@@ -75,6 +75,7 @@ namespace AnimeStudio.CLI
             ["PrologueTravel.json"] = "Cold Start debris volumes, movement tutorials, and the first Travel Pole",
             ["FarmingLessons.json"] = "MissionRuntimeAsset, MissionAreaTable and factory regions: farming objectives proven by placed soil and backpack stock",
             ["FactoryPlots.json"] = "Authored open-world factory regions, hub requirements and bounds by tier",
+            ["FactoryGasMines.json"] = "Authored gas mining points and their factory coordinates",
             ["FactoryLiquidBodies.json"] = "Authored liquid bodies, factory chapter layers, capacities and bounds",
             ["ValleyBppcGate.json"] = "Valley mission, interactive placements and templates, world registry and item turn-in tables: BPPC gate",
             ["ValleyBppcArrival.json"] = "Valley mission, leader trigger, rooted dialogue and level script travel: BPPC arrival",
@@ -267,6 +268,7 @@ namespace AnimeStudio.CLI
                     "PrologueTravel" => PrologueTravel(jsonDir),
                     "FarmingLessons" => FarmingLessons(tableDir, jsonDir, Path.Combine(platform, "story")),
                     "FactoryPlots" => FactoryPlots(tableDir, jsonDir),
+                    "FactoryGasMines" => FactoryGasMines(tableDir, jsonDir),
                     "FactoryLiquidBodies" => FactoryLiquidBodies(tableDir, jsonDir),
                     "ValleyCommFinale" => ValleyCommFinale(jsonDir, Path.Combine(platform, "story"), guideFolder, Console.WriteLine),
                     _ => Config(tableDir, schemaDir, jsonDir, Path.Combine(platform, "story"), name, text),
@@ -375,6 +377,13 @@ namespace AnimeStudio.CLI
             : Enumerable.Empty<string>();
 
         private static string Bare(string name) => name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? name[..^5] : name;
+
+        private static T Field<T>(JToken row, string name, JTokenType type, string source)
+        {
+            if (row is not JObject data || data[name] is not { } token || token.Type != type)
+                throw new InvalidDataException($"{source}: expected {type} field {name}.");
+            return token.Value<T>()!;
+        }
 
         internal static string Serialize(JToken value, int indent)
         {

@@ -134,6 +134,7 @@ namespace AnimeStudio.CLI
                 const string flowRateId = "tech_jinlong_4_conditioner_maxflow";
                 var sprinkler = ResearchMachine(sprinklerId, liquid, tankId, "squirter_1", false);
                 var gasTank = ResearchMachine(gasTankId, copper, sprinklerId, "gas_storager_1", true);
+                var gasPump = ResearchMachine("tech_jinlong_4_gas_pump_1", copper, "tech_jinlong_1_pump_1", "gas_pump_1", true);
                 var flowRate = Node(flowRateId, wuling, acid, false, true);
                 var flowRateRow = nodes[flowRateId]!;
                 var rateRewards = ((JArray)flowRateRow["unlockReward"]!).ToDictionary(
@@ -149,7 +150,7 @@ namespace AnimeStudio.CLI
                 wulingPlan["fluids"] = new JObject
                 {
                     ["pump"] = pump, ["dumper"] = dumper, ["tank"] = tank, ["conditioner"] = valve,
-                    ["sprinkler"] = sprinkler, ["gasTank"] = gasTank,
+                    ["sprinkler"] = sprinkler, ["gasTank"] = gasTank, ["gasPump"] = gasPump,
                     ["copper"] = Layer(copper, wuling, liquid), ["acid"] = Layer(acid, wuling, copper),
                     ["flowRate"] = new JObject { ["id"] = flowRate["id"], ["pointCost"] = (int)flowRateRow["costPointCount"]! },
                     ["junctions"] = new JObject { ["id"] = junction["id"], ["pointCost"] = (int)unlock["costPointCount"]! },
