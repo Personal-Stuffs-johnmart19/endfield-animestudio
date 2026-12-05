@@ -34,6 +34,7 @@ namespace AnimeStudio.CLI
             ["TeleportValidationDataTable.json"] = "GameplayConfig/*TeleportValidationDataTable.json, merged",
             ["WorldEntityRegistry.json"] = "GameplayConfig/WorldEntityRegistry.json",
             ["MiasmaCheckpoints.json"] = "North Wuling safe-zone return poses and mission gate from the authored placements",
+            ["WulingWaterBridge.json"] = "Wuling water switch, its authored bridge target and the linked map state",
             ["EnemyPlacements.json"] = "LevelData/**/*.json and WorldEntityRegistry: placed enemy levels and initial create states",
             ["ValleyNidwyrmDrops.json"] = "Fixed physical Nidwyrm material drops, native interactive variant and regional rewards",
             ["ValleyEnemyStockBills.json"] = "Direct non-respawning Valley enemies and their fixed Stock Bill brackets",
@@ -489,6 +490,8 @@ namespace AnimeStudio.CLI
                     return Data(Path.Combine(jsonDir, "GameplayConfig", "WorldEntityRegistry.json"));
                 case "MiasmaCheckpoints":
                     return MiasmaCheckpoints(jsonDir);
+                case "WulingWaterBridge":
+                    return WulingWaterBridge(jsonDir);
                 case "EnemyPlacements":
                     return EnemyPlacements(jsonDir);
                 case "ValleyNidwyrmDrops":
