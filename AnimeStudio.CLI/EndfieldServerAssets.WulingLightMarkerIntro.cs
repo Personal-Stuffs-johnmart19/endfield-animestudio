@@ -60,6 +60,7 @@ namespace AnimeStudio.CLI
                 ["questId"] = quest, ["conditionId"] = condition, ["scriptId"] = scriptId,
                 ["activeCenter"] = new JArray(CommVector(active["offset"])), ["activeRadius"] = radius,
                 ["approach"] = approach, ["presentation"] = presentation,
+                ["trail"] = WulingLightMarkerTrail(json, mission, script),
             };
 
             JObject Trigger(int slot, int stage, int head, int gate, int stageGetter, int callbackId, string callback)
