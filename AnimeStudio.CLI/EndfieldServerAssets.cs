@@ -36,6 +36,7 @@ namespace AnimeStudio.CLI
             ["ValleyPressurePlate.json"] = "Valley IV crate plate and manual switch with their telescopic targets and mission gates",
             ["ValleyForklift.json"] = "Valley IV forklift actor and authored quest gate",
             ["MiasmaCheckpoints.json"] = "North Wuling safe-zone return poses and mission gate from the authored placements",
+            ["WulingMiasmaRock.json"] = "North Wuling bomb-only Miasma rock and authored throw bounds",
             ["WulingWaterBridge.json"] = "Wuling water switch, its authored bridge target and the linked map state",
             ["EnemyPlacements.json"] = "LevelData/**/*.json and WorldEntityRegistry: placed enemy levels and initial create states",
             ["ValleyNidwyrmDrops.json"] = "Fixed physical Nidwyrm material drops, native interactive variant and regional rewards",
@@ -508,6 +509,8 @@ namespace AnimeStudio.CLI
                     return ValleyForklift(jsonDir);
                 case "MiasmaCheckpoints":
                     return MiasmaCheckpoints(jsonDir);
+                case "WulingMiasmaRock":
+                    return WulingMiasmaRock(jsonDir);
                 case "WulingWaterBridge":
                     return WulingWaterBridge(jsonDir);
                 case "EnemyPlacements":
