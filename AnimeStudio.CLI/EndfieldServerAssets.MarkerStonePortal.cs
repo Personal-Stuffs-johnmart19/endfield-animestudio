@@ -75,7 +75,49 @@ namespace AnimeStudio.CLI
                 ["targetKey"] = target, ["actor"] = actorId, ["template"] = templateId, ["uiType"] = (int?)validation?["uiTypeOut"],
                 ["center"] = Vector(actor["position"]), ["yaw"] = sourceRotation[1], ["half"] = new JArray(half),
                 ["entry"] = OutdoorEntry(),
+                ["camps"] = InteriorCamps(),
             };
+
+            JObject InteriorCamps()
+            {
+                const string missionId = "e8m3", questId = "e8m3_q#1d5";
+                ulong[] expected = { 26200000061, 26200000062, 26200000130, 26200000193, 26200000204 };
+                var placements = (targetLevel["interactives"] as JArray ?? throw Invalid("interior camps"))
+                    .Where(row => (string?)row["entityDataIdKey"] is "int_campfire_v2" or "int_campfire_v2_smaller")
+                    .Where(row => (string?)row["progressLockCondition"]?["questId"] == questId)
+                    .ToArray();
+                var actors = placements.Select(row => (ulong)row["levelLogicId"]!).OrderBy(id => id).ToArray();
+                if (!actors.SequenceEqual(expected)) throw Invalid("the five interior camp placements");
+
+                var mission = Data(Path.Combine(json, "MissionRuntimeAsset", missionId + ".json"));
+                var objectives = mission["questDic"]?[questId]?["objectiveList"] as JArray;
+                var objective = objectives is JArray { Count: 1 } ? objectives[0]?["condition"] : null;
+                if (!(mission["mainPathQuests"] as JArray ?? new JArray()).Values<string>().Contains(questId) ||
+                    (string?)objective?["$type"] != "Beyond.Gameplay.GameConditionServerPlaceHolder, Gameplay.Beyond" ||
+                    (string?)objective?["uniqueId"] != "683a7d83")
+                    throw Invalid("interior camp quest definition");
+
+                var markSource = Data(Path.Combine(json, "GameplayConfig", "LevelMapMark.json")) as JContainer
+                    ?? throw Invalid("interior camp map marks");
+                var marks = markSource.Descendants().OfType<JObject>().Where(row => row.ContainsKey("teleportValidationId")).ToArray();
+                var validations = Pairs(Data(validationTable)["teleportValidationDatas"], validationTable)
+                    .ToDictionary(row => row.Key, row => row.Value, StringComparer.Ordinal);
+                foreach (var camp in placements)
+                {
+                    var actor = (ulong)camp["levelLogicId"]!;
+                    var key = $"TpForMap_ent_{actor}";
+                    var gate = camp["progressLockCondition"];
+                    if ((string?)gate?["$type"] != "Beyond_Gameplay_SimpleConditionCheckQuestState" ||
+                        (int?)gate?["compareOperator"] != 0 || (int?)gate?["compareTarget"] != 3 ||
+                        (int?)camp["entityType"] != 32 || (bool?)camp["isLocked"] != false ||
+                        !validations.TryGetValue(key, out var point) || (string?)point["id"] != key ||
+                        (string?)point["sceneId"] != target || (int?)point["teleportReason"] != 2 ||
+                        marks.Count(mark => (string?)mark["teleportValidationId"] == key && (ulong?)mark["logicIdGlobal"] == actor) != 1)
+                        throw Invalid($"quest-locked map camp {actor}");
+                }
+
+                return new JObject { ["mission"] = missionId, ["quest"] = questId, ["actors"] = new JArray(actors) };
+            }
 
             JObject OutdoorEntry()
             {
