@@ -1,0 +1,176 @@
+#nullable enable
+using System;
+using System.IO;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+
+namespace AnimeStudio.CLI
+{
+    internal static partial class EndfieldServerAssets
+    {
+        internal static JObject TriaggelosReplay(string tables, string json)
+        {
+            const string id = "dung01_bossrush02_01";
+            const string series = "dung01_group_bossrush02";
+            const string origin = "map01_lv006";
+            const string arena = "dung01_bdg002";
+            const string mission = "e2m7";
+            const string rankMission = "e2m8";
+            const string quest = "e2m8_q#3";
+            const string template = "eny_0045_agtrinit";
+            const string condition = id + "_cond_1";
+            const ulong portalId = 3500031333;
+            const ulong scriptId = 20900000008;
+            const ulong parentId = 20900000000;
+            const ulong wallId = 20900000001;
+
+            var stage = Read(Path.Combine(tables, "DungeonTable.json"))[id];
+            if (stage == null || stage.Type == JTokenType.Null) return new JObject { ["route"] = null };
+            var mechanic = Read(Path.Combine(tables, "GameMechanicTable.json"))[id];
+            var requirement = Read(Path.Combine(tables, "GameMechanicConditionTable.json"))[condition];
+            var instances = Read(Path.Combine(json, "GameplayConfig", "SubGameInstanceDataTable.json"))["dataTable"];
+            var instance = instances?[id];
+            if ((string?)stage["dungeonCategory"] != "dungeon_bossrush" || (string?)stage["dungeonSeriesId"] != series ||
+                (string?)stage["levelId"] != origin || (string?)stage["sceneId"] != arena || (int?)stage["costStamina"] != 0 ||
+                (string?)Only(stage["enemyIds"]) != template || (int?)Only(stage["enemyLevels"]) != 60 ||
+                (string?)Only(mechanic?["conditionIds"]) != condition || (string?)requirement?["gameMechanicsId"] != id ||
+                (int?)requirement?["conditionType"] != 18 || (int?)requirement?["progressToCompare"] != 1 ||
+                (string?)Only(requirement?["parameter"]?.First?["valueStringList"]) != quest ||
+                (ulong?)instance?["subDataParentId"] != parentId || (ulong?)instance?["bindScriptId"] != scriptId ||
+                (bool?)instance?["hasTimeLimit"] != false || (bool?)instance?["hasTimer"] != true)
+                throw new InvalidDataException("Triaggelos rank I changed its placement, quest admission or replay graph.");
+
+            var rankStory = Data(Path.Combine(json, "MissionRuntimeAsset", rankMission + ".json"));
+            if ((string?)rankStory["missionId"] != rankMission ||
+                rankStory["mainPathQuests"] is not JArray path || !path.Values<string>().Contains(quest, StringComparer.Ordinal))
+                throw new InvalidDataException("Triaggelos rank I requires a quest on the mandatory story path.");
+
+            var portalRegion = Data(Path.Combine(json, "LevelData", origin, origin + "_lv_data_sub03.json"));
+            var portal = ResourceActor(portalRegion, portalId, "int_system_dungeon_entry", 1);
+            var portalLock = portal["progressLockCondition"];
+            var portalProperties = (portal["componentProperties"] as JArray)?.SingleOrDefault(pair => (int?)pair[0] == 243)?[1];
+            if ((int?)portalRegion["levelIdNum"] != 35 ||
+                (string?)ResourceAtom(portalProperties, "system_inst_key")["valueString"] != series ||
+                (string?)portalLock?["$type"] != "Beyond_Gameplay_SimpleConditionCheckMissionState" ||
+                (string?)portalLock?["missionId"] != mission || (int?)portalLock?["compareOperator"] != 0 ||
+                (int?)portalLock?["compareTarget"] != 3)
+                throw new InvalidDataException("Triaggelos's replay portal changed its visibility gate.");
+            var portalTemplate = Data(Path.Combine(json, "Interactive", "InteractiveData", "data_int_system_dungeon_entry.json"));
+
+            var level = Data(Path.Combine(json, "LevelConfig", arena + ".json"));
+            var region = Data(Path.Combine(json, "LevelData", arena, arena + "_lv_data.json"));
+            var wall = (region["airWalls"] as JArray)?.SingleOrDefault(row => (ulong?)row["groupId"] == wallId);
+            var boundary = Only(wall?["polyLineWalls"]);
+            var points = boundary?["posList"] as JArray;
+            if ((int?)level["m_idNum"] != 209 || (int?)region["levelIdNum"] != 209 ||
+                (bool?)wall?["defaultOn"] != false || (bool?)boundary?["enableNavObstacle"] != true ||
+                points == null || points.Count < 4 || !JToken.DeepEquals(points.First, points.Last) ||
+                (float?)boundary?["heightRange"]?["x"] >= (float?)boundary?["heightRange"]?["y"])
+                throw new InvalidDataException("Triaggelos's closed encounter air wall changed.");
+
+            var scriptDir = Path.Combine(json, "LevelScriptData", arena);
+            var script = Data(Path.Combine(scriptDir, scriptId + ".json"));
+            var enemyPair = Only(script["enemies"]);
+            var enemy = enemyPair?[1];
+            var mainTask = (string?)Only(instance?["mainTasks"])?["taskId"];
+            var task = Pairs(script["taskMap"], scriptDir).SingleOrDefault(row => row.Key == mainTask).Value;
+            var conditionPair = Only(task?["conditionDict"]);
+            var killCondition = conditionPair?[1]?["condition"];
+            var target = Only(killCondition?["_enemyIds"]?["constValue"]);
+            if ((ulong?)script["scriptId"] != scriptId || (int?)enemyPair?[0] != 30001 ||
+                (ulong?)enemy?["belongLevelScriptId"] != scriptId || (ulong?)enemy?["levelLogicId"] != 0 ||
+                (int?)enemy?["entityType"] != 16 || (int?)enemy?["createState"] != 1 || (int?)enemy?["level"] != 60 ||
+                (string?)enemy?["entityDataIdKey"] != template || mainTask != "fb2b3d0d" ||
+                (string?)conditionPair?[0] != "57b012f3" ||
+                (string?)killCondition?["$type"] != "Beyond_Gameplay_CheckMonsterKilled" ||
+                (bool?)target?["useSlotId"] != true || (int?)target?["slotId"] != 30001 ||
+                (int?)killCondition?["_targetValue"]?["constValue"] != 1)
+                throw new InvalidDataException("Triaggelos changed its disabled script-slot actor or terminal objective.");
+
+            var shared = new ulong[] { 20900000014, 20900000015 };
+            foreach (var sharedId in shared)
+            {
+                var graph = Data(Path.Combine(scriptDir, sharedId + ".json"));
+                if ((ulong?)graph["scriptId"] != sharedId || (int?)graph["startType"] != 2)
+                    throw new InvalidDataException("Triaggelos changed its shared arena graph.");
+            }
+            var rankVolume = TriaggelosVolume(script, 80001);
+            var introVolume = TriaggelosVolume(script, 80002);
+            var actions = script["actionMap"]?["dataMap"];
+            var nodes = ((JArray?)actions?["actionList"] ?? new JArray()).ToDictionary(row => (int)row["_ID"]!);
+            var headers = (JArray?)actions?["headerList"] ?? new JArray();
+            JToken? Node(int? id) => id is int key && nodes.TryGetValue(key, out var node) ? node : null;
+            JToken? Next(JToken? row) => Node((int?)row?["_nextID"]);
+            var intro = headers.SingleOrDefault(row => (string?)row["$type"] ==
+                "Beyond_Gameplay_Actions_ScriptEvent_OnLeaderEnterTriggerVolume" &&
+                (int?)row["_triggerSlotIdFilter"]?["constValue"] == 80002);
+            var introMovie = Next(intro);
+            var introCall = Next(Next(introMovie));
+            var arrived = headers.SingleOrDefault(row => (string?)row["$type"] ==
+                "Beyond_Gameplay_Actions_LevelEvent_OnTeleportFinish" && (string?)row["actionId"]?["constValue"] == "61ff74ef");
+            var branches = Next(Next(Next(arrived)))?["_idList"] as JArray;
+            var camera = branches?.Values<int>().Select(x => Node(x)).SingleOrDefault(row =>
+                (string?)row?["_eventKey"]?["constValue"] == "AgtrinitCamera");
+            var enableWall = Next(Next(camera));
+            var fightCall = branches?.Values<int>().Select(x => Node(x)).SingleOrDefault(row =>
+                (string?)row?["_eventName"]?["constValue"] == "#39091340");
+            bool Callback(JToken? row, string callback) =>
+                (string?)row?["$type"] == "Beyond_Gameplay_Actions_CallServer" &&
+                (string?)row?["_eventName"]?["constValue"] == callback &&
+                (bool?)row?["_waitForCallback"] == true && (bool?)row?["_withEventArgs"] == false;
+            if ((string?)introMovie?["_cutsceneId"]?["constValue"] != "cutscene_e2m8_1" ||
+                (bool?)introMovie?["_shouldWaitForFinish"]?["constValue"] != true ||
+                !Callback(introCall, "#0eaffbc2") || !Callback(fightCall, "#39091340") ||
+                (string?)enableWall?["$type"] != "Beyond_Gameplay_Actions_AirWallEnable" ||
+                (ulong?)enableWall?["_airWallPtr"]?["constValue"]?["logicId"] != wallId ||
+                (bool?)enableWall?["_enable"]?["constValue"] != true)
+                throw new InvalidDataException("Triaggelos changed its authored intro finish, boss callback or wall activation.");
+
+            return new JObject
+            {
+                ["route"] = new JObject
+                {
+                    ["id"] = id, ["series"] = series, ["origin"] = 35, ["arena"] = 209, ["arenaKey"] = arena,
+                    ["portalMission"] = mission, ["rankMission"] = rankMission, ["rankQuest"] = quest, ["rankCondition"] = condition, ["portal"] = portalId,
+                    ["portalCenter"] = new JArray(CommVector(portal["position"])),
+                    ["portalRadius"] = InteractionSphere(portal, portalTemplate),
+                    ["spawn"] = new JArray(CommVector(level["m_playerInitPos"])),
+                    ["rotation"] = new JArray(CommVector(level["m_playerInitRot"])),
+                    ["rankScript"] = scriptId, ["sharedScripts"] = new JArray(shared),
+                    ["rankVolume"] = rankVolume, ["introVolume"] = introVolume,
+                    ["introEvent"] = "#0eaffbc2", ["finishAction"] = "61ff74ef", ["fightEvent"] = "#39091340",
+                    ["clearTask"] = mainTask, ["clearCondition"] = (string?)conditionPair?[0],
+                    ["wallId"] = wallId,
+                    ["wall"] = new JObject
+                    {
+                        ["height"] = new JArray((float)boundary!["heightRange"]!["x"]!, (float)boundary["heightRange"]!["y"]!),
+                        ["points"] = new JArray(points.Select(x => new JArray((float)x["x"]!, (float)x["y"]!))),
+                    },
+                    ["enemy"] = new JObject
+                    {
+                        ["slotId"] = 30001, ["templateId"] = template, ["entityType"] = 16, ["createState"] = 1, ["level"] = 60,
+                        ["position"] = new JArray(CommVector(enemy!["position"])),
+                        ["rotation"] = new JArray(CommVector(enemy["rotation"])),
+                    },
+                },
+            };
+        }
+
+        private static JObject TriaggelosVolume(JToken script, int slot)
+        {
+            var volume = (script["triggerVolumes"] as JArray)?.SingleOrDefault(row => (int?)row[0] == slot)?[1];
+            var shapes = volume?["shapeList"] as JArray;
+            if ((int?)volume?["slotId"] != slot || (int?)volume?["triggerCountLimit"] != 0 ||
+                (int?)volume?["exitShapeStartIndex"] != 1 || (bool?)volume?["waitSrvRes"] != false ||
+                shapes == null || shapes.Count != 2 || shapes.Any(row => (int?)row["shapeType"] != 2) ||
+                !JToken.DeepEquals(shapes[0]["position"], shapes[1]["position"]) ||
+                (float?)shapes[0]["radius"] is not > 0 || (float?)shapes[1]["radius"] <= (float?)shapes[0]["radius"])
+                throw new InvalidDataException($"Triaggelos volume {slot} changed its authored enter or exit sphere.");
+            return new JObject
+            {
+                ["slot"] = slot, ["center"] = new JArray(CommVector(shapes[0]["position"])),
+                ["enterRadius"] = (float)shapes[0]["radius"]!, ["exitRadius"] = (float)shapes[1]["radius"]!,
+            };
+        }
+    }
+}
