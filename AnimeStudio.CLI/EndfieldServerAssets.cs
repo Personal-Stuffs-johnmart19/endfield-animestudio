@@ -37,6 +37,7 @@ namespace AnimeStudio.CLI
             ["ExplorationTrialTwo.json"] = "Second Exploration Level trial mission, dungeon, entrance, scripts and authored spawner groups",
             ["ExplorationTrialThree.json"] = "Third Exploration Level trial mission, dungeon, entrance, scripts and authored spawner groups",
             ["ExplorationTrialFour.json"] = "Fourth Exploration Level trial, independent portal requirement and authored spawner groups",
+            ["AuthorityLevelRewards.json"] = "Permanent Authority Level Rewards calendar, stages, thresholds and fixed rewards",
             ["InteractiveTemplates.json"] = "Interactive/InteractiveData/*.json: each template's (and variant's) saved properties",
             ["InteractiveRewards.json"] = "LevelData/**/*.json: each placed interactive's reward_id property (chests, collectibles)",
             ["DoodadHarvest.json"] = "Valley placements, interactive variants, doodad groups and rewards: standalone ore clusters",
@@ -471,6 +472,8 @@ namespace AnimeStudio.CLI
                     return ExplorationTrial(tableDir, jsonDir, 6);
                 case "ExplorationTrialFour":
                     return ExplorationTrial(tableDir, jsonDir, 7);
+                case "AuthorityLevelRewards":
+                    return AuthorityLevelRewards(tableDir);
                 case "InteractiveTemplates":
                     return InteractiveTemplates(Path.Combine(jsonDir, "Interactive", "InteractiveData"));
                 case "InteractiveRewards":
