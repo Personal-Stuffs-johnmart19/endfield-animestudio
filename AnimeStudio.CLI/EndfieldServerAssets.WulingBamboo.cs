@@ -67,6 +67,7 @@ namespace AnimeStudio.CLI
             var choices = options.Select(row => (int?)registry["options"]?[(string)row["_optionId"]!] ??
                 throw new InvalidDataException("A Bamboo Grove dialogue choice has no wire ID."));
             var statue = WulingStatueMarker(json, mission);
+            var rotation = WulingBambooRotation(json, mission);
             return new JObject
             {
                 ["approach"] = new JObject
@@ -80,7 +81,8 @@ namespace AnimeStudio.CLI
                 ["lightMarkerLesson"] = WulingLightMarkerLesson(json, mission),
                 ["statueMarker"] = statue,
                 ["markerPuzzle"] = WulingMarkerPuzzle(json, mission, statue),
-                ["bambooRotation"] = WulingBambooRotation(json, mission),
+                ["bambooRotation"] = rotation,
+                ["bambooDuel"] = WulingBambooDuel(json, mission, rotation),
                 ["dialogue"] = new JObject
                 {
                     ["questId"] = talkQuest, ["conditionId"] = talkCondition, ["dialogId"] = wire,
