@@ -128,6 +128,32 @@ namespace AnimeStudio.CLI
                 (ulong?)waitForEnemy?["_target"]?["constValue"]?["logicId"] != MarblePalesent)
                 throw new InvalidDataException("Marble's rank-I Palecore defeat, phase callback or Palesent finish action changed.");
 
+            var taskId = (string?)Only(instance?["mainTasks"])?["taskId"] ?? "";
+            var task = Pairs(rankScript["taskMap"], scriptDir).SingleOrDefault(row => row.Key == taskId).Value;
+            var conditionRow = Only(task?["conditionDict"]);
+            var clearCondition = (string?)conditionRow?[0];
+            var conditionBody = conditionRow?[1]?["condition"];
+            var rankTwo = (string?)series?["includeDungeonIds"]?[1];
+            var nextMechanic = Read(Path.Combine(tables, "GameMechanicTable.json"))[rankTwo ?? ""];
+            var nextConditionId = (string?)Only(nextMechanic?["conditionIds"]);
+            var nextCondition = Read(Path.Combine(tables, "GameMechanicConditionTable.json"))[nextConditionId ?? ""];
+            var reward = (string?)stage["firstPassRewardId"];
+            var rewardRow = Read(Path.Combine(tables, "RewardTable.json"))[reward ?? ""];
+            if (taskId != "34844a36" || clearCondition != "faea2361" || (bool?)task?["needManualCheck"] != false ||
+                (bool?)conditionRow?[1]?["isMainObjective"] != true ||
+                (string?)conditionBody?["$type"] != "Beyond_Gameplay_CheckMonsterKilled" ||
+                (ulong?)Only(conditionBody?["_enemyIds"]?["constValue"])?["logicId"] != MarblePalesent ||
+                (int?)conditionBody?["_targetValue"]?["constValue"] != 1 ||
+                rankTwo != "dung01_bossrush03_02" || (int?)nextCondition?["conditionType"] != 5031 ||
+                (string?)nextCondition?["gameMechanicsId"] != rankTwo ||
+                (string?)Only(Only(nextCondition?["parameter"])?["valueStringList"]) != MarbleRankOne ||
+                (int?)nextCondition?["progressToCompare"] != 1 ||
+                !string.IsNullOrEmpty((string?)stage["rewardId"]) || !string.IsNullOrEmpty((string?)stage["hunterModeRewardId"]) ||
+                reward != (string?)mechanic?["firstPassRewardId"] || rewardRow?["itemBundles"] is not JArray { Count: 6 } bundles ||
+                bundles.Any(item => (int?)item["count"] is not > 0) ||
+                rewardRow["probItemBundles"] is not JArray { Count: 0 })
+                throw new InvalidDataException("Marble's terminal Palesent objective, first-pass bundle or next-rank condition changed.");
+
             return new JObject
             {
                 ["route"] = new JObject
@@ -144,6 +170,8 @@ namespace AnimeStudio.CLI
                     ["palecore"] = MarblePalecore, ["palecoreLevel"] = (int)enemy!["level"]!,
                     ["palesent"] = MarblePalesent, ["palesentLevel"] = (int)phaseEnemy!["level"]!,
                     ["phaseEvent"] = MarblePhaseEvent, ["phaseAction"] = MarblePhaseAction,
+                    ["clearTask"] = taskId, ["clearCondition"] = clearCondition,
+                    ["firstReward"] = reward, ["nextRank"] = rankTwo, ["nextCondition"] = nextConditionId,
                 }
             };
         }
