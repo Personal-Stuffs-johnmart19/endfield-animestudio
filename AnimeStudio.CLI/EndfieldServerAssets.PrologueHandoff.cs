@@ -183,6 +183,62 @@ namespace AnimeStudio.CLI
                 return (id, (int?)ends[0]["finishId"] ?? 0);
             }
 
+            JObject Naming()
+            {
+                const string namingLevel = "base01_lv002", dialogue = "dlg_e0m2_1";
+                const ulong namingScript = 16000010000, slot = 80001;
+                var scene = Data(Path.Combine(json, "LevelConfig", namingLevel + ".json"));
+                var layer = Data(Path.Combine(json, "LevelData", namingLevel, namingLevel + "_lv_data_sub_mission_e0m2.json"));
+                var brief = (layer["levelScriptBriefDataDict"] as JArray)?.SingleOrDefault(pair =>
+                    pair is JArray { Count: 2 } && (ulong?)pair[0] == namingScript)?[1];
+                var script = Script(namingLevel, namingScript);
+                var trigger = (script["triggerVolumes"] as JArray)?.SingleOrDefault(pair =>
+                    pair is JArray { Count: 2 } && (ulong?)pair[0] == slot)?[1];
+                var shapes = trigger?["shapeList"] as JArray;
+                var box = shapes?.First;
+                var header = Node(script, "headerList", 36, "ScriptEvent_OnLeaderEnterTriggerVolume", 37);
+                var prompt = Node(script, "actionList", 15, "SetPlayerName", 16);
+                var talk = Node(script, "actionList", 25, "StartDialogAction", 5);
+                var fade = Node(script, "actionList", 6, "BlackScreenFadeIn", 7);
+                var finish = Node(script, "actionList", 7, "CallServer", -1);
+                var nameCheck = Node(script, "getterList", 13, "GetConditionResult", -1)["_condition"];
+                if ((int?)scene["m_idNum"] != 160 || (string?)scene["m_id"] != namingLevel ||
+                    (int?)scene["m_scope"] != 1 || (bool?)scene["m_isDimensionLevel"] != false ||
+                    (int?)layer["levelIdNum"] != 160 || (string?)layer["sceneId"] != namingLevel ||
+                    (int?)brief?["levelScriptType"] != 1 || (int?)script["startType"] != 1 ||
+                    (ulong?)BppcScriptConstant(header, "_triggerSlotIdFilter") != slot || (int?)header["_triggerActiveDuring"] != 0 ||
+                    (ulong?)trigger?["slotId"] != slot || (int?)trigger?["exitShapeStartIndex"] != 1 || shapes?.Count != 2 ||
+                    (bool?)trigger?["waitSrvRes"] != false || (bool?)trigger?["triggerOnPole"] != false ||
+                    (int?)box?["shapeType"] != 1 || (string?)prompt["_uid"] != "aacf0547" ||
+                    (string?)nameCheck?["$type"] != "Beyond_Gameplay_CheckServerGlobalVar" ||
+                    (int?)BppcScriptConstant(nameCheck!, "_key") != 100007 ||
+                    (int?)BppcScriptConstant(nameCheck!, "_targetValue") != 1 ||
+                    (int?)BppcScriptConstant(nameCheck!, "_comparer") != 0 ||
+                    (string?)BppcScriptConstant(talk, "_dialogId") != dialogue ||
+                    (bool?)BppcScriptConstant(talk, "_shouldWaitForFinish") != true ||
+                    (bool?)BppcScriptConstant(fade, "_black") != true ||
+                    (bool?)BppcScriptConstant(fade, "_blockInput") != true ||
+                    (string?)BppcScriptConstant(finish, "_eventName") != "#78765432" ||
+                    (bool?)finish["_waitForCallback"] != true || (bool?)finish["_withEventArgs"] != false ||
+                    (bool?)finish["_useCustomEvent"] != false)
+                    throw Invalid("naming presentation");
+
+                var center = Vector(box?["position"]);
+                var rotation = Vector(box?["rotation"]);
+                var half = Vector(box?["size"]).Values<float>().Select(value => value * 0.5f).ToArray();
+                var start = Vector(scene["m_playerInitPos"]).Values<float>().ToArray();
+                if (rotation.Values<float>().Any(value => value != 0) ||
+                    center.Values<float>().Select((value, axis) => Math.Abs(value - start[axis]) < half[axis]).Any(inside => !inside))
+                    throw Invalid("naming landing volume");
+                var (dialogId, dialogueFinish) = CinematicDialogue(dialogue);
+                return new JObject
+                {
+                    ["scene"] = (int)scene["m_idNum"]!, ["sceneKey"] = namingLevel, ["script"] = namingScript, ["slot"] = slot,
+                    ["center"] = center, ["rotation"] = rotation, ["half"] = new JArray(half),
+                    ["dialog"] = dialogId, ["finish"] = dialogueFinish, ["eventName"] = (string?)BppcScriptConstant(finish, "_eventName"),
+                };
+            }
+
             JObject Departure()
             {
                 const ulong slot = 80001, area = 9800000001;
@@ -281,6 +337,7 @@ namespace AnimeStudio.CLI
                 ["destinationScene"] = (int)level["levelIdNum"]!, ["destinationKey"] = destination,
                 ["position"] = new JArray(position), ["rotation"] = new JArray(rotation), ["arrivalScript"] = arrivalScript, ["arrivalSlot"] = 80001,
                 ["nextMission"] = nextMission, ["entryQuest"] = entryQuest,
+                ["naming"] = Naming(),
                 ["dijiang"] = new JObject
                 {
                     ["dialog"] = dialogNumber, ["finish"] = arrivalFinish, ["entryCondition"] = (string?)entryGoal!["uniqueId"],
