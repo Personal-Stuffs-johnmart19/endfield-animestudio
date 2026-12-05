@@ -127,9 +127,31 @@ namespace AnimeStudio.CLI
                 CheckJunction("log_pipe_splitter", routers, 1, 3, 6);
                 CheckJunction("log_pipe_converger", routers, 3, 1, 6);
                 CheckJunction("log_pipe_connector", connectors, 4, 4, 4);
+                const string copper = "tech_group_jinlong_copper";
+                const string acid = "tech_group_jinlong_acid";
+                const string sprinklerId = "tech_jinlong_2_squirter_1";
+                const string gasTankId = "tech_jinlong_4_gas_storager_1";
+                const string flowRateId = "tech_jinlong_4_conditioner_maxflow";
+                var sprinkler = ResearchMachine(sprinklerId, liquid, tankId, "squirter_1", false);
+                var gasTank = ResearchMachine(gasTankId, copper, sprinklerId, "gas_storager_1", true);
+                var flowRate = Node(flowRateId, wuling, acid, false, true);
+                var flowRateRow = nodes[flowRateId]!;
+                var rateRewards = ((JArray)flowRateRow["unlockReward"]!).ToDictionary(
+                    reward => (string)reward["itemId"]!, reward => (int)reward["count"]!);
+                Check(Strings(flowRateRow["preNode"]!).SequenceEqual(new[] { gasTankId }) &&
+                    !flowRateRow["costItems"]!.Any() && (int?)flowRateRow["costPointCount"] > 0 &&
+                    (int?)flowRateRow["action"]?["actionType"] == 2004 &&
+                    (string?)Only(Only(flowRateRow["action"]?["parameters"])?["valueStringList"]) == "FacPipeValveSpeedLimit" &&
+                    rateRewards.Count == 2 &&
+                    rateRewards.TryGetValue("item_factech_conditioner_maxflow", out int flowRateReward) && flowRateReward == 0 &&
+                    rateRewards.TryGetValue("item_factech_pipe_conditioner_maxflow", out int pipeReward) && pipeReward == 0,
+                    "Wuling Flow Rate Adjustment prerequisites and system unlock");
                 wulingPlan["fluids"] = new JObject
                 {
                     ["pump"] = pump, ["dumper"] = dumper, ["tank"] = tank, ["conditioner"] = valve,
+                    ["sprinkler"] = sprinkler, ["gasTank"] = gasTank,
+                    ["copper"] = Layer(copper, wuling, liquid), ["acid"] = Layer(acid, wuling, copper),
+                    ["flowRate"] = new JObject { ["id"] = flowRate["id"], ["pointCost"] = (int)flowRateRow["costPointCount"]! },
                     ["junctions"] = new JObject { ["id"] = junction["id"], ["pointCost"] = (int)unlock["costPointCount"]! },
                 };
 
@@ -147,9 +169,28 @@ namespace AnimeStudio.CLI
                         $"Wuling junction {template}");
                 }
 
-                JObject FluidRecipe(string recipeId, string nodeId, bool defaultNode)
+                JObject ResearchMachine(string nodeId, string layer, string previous, string recipeId, bool hidden)
                 {
-                    _ = Node(nodeId, wuling, liquid, defaultNode);
+                    var result = FluidRecipe(recipeId, nodeId, false, layer, hidden);
+                    var node = nodes[nodeId]!;
+                    var rewards = (JArray)node["unlockReward"]!;
+                    var positive = rewards.Where(reward => (int?)reward["count"] > 0).Single();
+                    var blueprint = rewards.Single(reward => (string?)reward["itemId"] == "item_bp_" + recipeId);
+                    var kit = (string)result["kit"]!;
+                    Check(Strings(node["preNode"]!).SequenceEqual(new[] { previous }) &&
+                        (int?)node["costPointCount"] > 0 && rewards.Count == 2 &&
+                        (string?)positive["itemId"] == kit && (int?)blueprint["count"] == 0 &&
+                        (string?)Table("FactoryBuildingItemTable")[kit]?["buildingId"] == recipeId,
+                        $"Wuling {recipeId} prerequisites and kit grant");
+                    result["id"] = nodeId;
+                    result["pointCost"] = (int)node["costPointCount"]!;
+                    result["kitCount"] = (int)positive["count"]!;
+                    return result;
+                }
+
+                JObject FluidRecipe(string recipeId, string nodeId, bool defaultNode, string layer = liquid, bool hidden = false)
+                {
+                    _ = Node(nodeId, wuling, layer, defaultNode, hidden);
                     var node = nodes[nodeId]!;
                     var recipe = craft[recipeId]!;
                     string item = "item_port_" + recipeId;
@@ -206,13 +247,13 @@ namespace AnimeStudio.CLI
                     (bool?)layer["isTBD"] == false && (int?)cost["costItemCount"] > 0, $"layer cost for {id}");
                 return new JObject { ["id"] = id, ["key"] = (string)cost["costItemId"]!, ["cost"] = (int)cost["costItemCount"]! };
             }
-            JObject Node(string id, string group, string layer, bool automatic)
+            JObject Node(string id, string group, string layer, bool automatic, bool hidden = false)
             {
                 var node = nodes[id]!;
                 var category = (string)node["category"]!;
                 Check((string?)node["techId"] == id && (string?)node["groupId"] == group &&
                     (string?)node["layer"] == layer && (bool?)node["alreadyUnlock"] == automatic &&
-                    (bool?)node["defaultHidden"] == false && !node["conditions"]!.Any() &&
+                    (bool?)node["defaultHidden"] == hidden && !node["conditions"]!.Any() &&
                     Strings(groups[group]!["techIds"]!).Contains(id) && Strings(layers[layer]!["techIds"]!).Contains(id) &&
                     Strings(categories[category]!["techIds"]!).Contains(id), $"node ownership for {id}");
                 return new JObject { ["id"] = id, ["category"] = category };
