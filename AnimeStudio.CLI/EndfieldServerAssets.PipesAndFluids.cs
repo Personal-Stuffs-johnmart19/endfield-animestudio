@@ -125,9 +125,10 @@ namespace AnimeStudio.CLI
                 foreach (var id in ids) floating.Add((ulong)id["valueBit64"]!, water);
             }
 
-            var mainGoal = Goal(mainId);
-            var extraGoal = Goal(extraId);
-            var required = mainGoal.Concat(extraGoal).ToDictionary(row => (string)row["item"]!, row => (int)row["count"]!);
+            var mainGoal = Goal(mainId, firstReward);
+            var extraGoal = Goal(extraId, extraReward);
+            var required = mainGoal["required"]!.Concat(extraGoal["required"]!)
+                .ToDictionary(row => (string)row["item"]!, row => (int)row["count"]!);
             var drops = world["interactives"]?.Where(actor =>
                     ((string?)actor["entityDataIdKey"])?.StartsWith("int_drop_", StringComparison.Ordinal) == true)
                 .Select(actor =>
@@ -174,8 +175,8 @@ namespace AnimeStudio.CLI
                         ["drainAtMost"] = drain["_targetVolume"]!["constValue"],
                         ["placementHints"] = new JArray(placementHints),
                     },
-                    ["main"] = new JObject { ["taskId"] = mainId, ["rewardId"] = firstReward, ["required"] = mainGoal },
-                    ["extra"] = new JObject { ["taskId"] = extraId, ["rewardId"] = extraReward, ["required"] = extraGoal },
+                    ["main"] = mainGoal,
+                    ["extra"] = extraGoal,
                     ["drops"] = new JArray(drops),
                 },
             };
@@ -187,27 +188,43 @@ namespace AnimeStudio.CLI
                 return new JArray((int)position["x"]!, (int)position["y"]!, (int)position["z"]!);
             }
 
-            JArray Goal(string id)
+            JObject Goal(string id, string rewardId)
             {
-                if (!objectives.TryGetValue(id, out var task) || (bool?)task["needManualCheck"] != true)
+                if (!objectives.TryGetValue(id, out var task) || (bool?)task["needManualCheck"] != true ||
+                    (bool?)task["canBeTracked"] != true)
                     throw new InvalidDataException($"The Blackbox task {id} no longer requires manual completion.");
-                var nodes = Pairs(task["conditionDict"], scriptPath).Select(pair => pair.Value).ToArray();
-                var root = nodes.SingleOrDefault(node => (bool?)node["isMainObjective"] == true)?["condition"];
+                var nodes = Pairs(task["conditionDict"], scriptPath).ToArray();
+                var rootRow = nodes.SingleOrDefault(node => (bool?)node.Value["isMainObjective"] == true);
+                var root = rootRow.Value?["condition"];
                 if ((string?)root?["$type"] != "Beyond_Gameplay_CombineCondition" ||
+                    (string?)root["uniqueId"] != rootRow.Key ||
+                    (int?)rootRow.Value?["objectiveEnum"] != 0 ||
                     (string?)root["conditionEvalString"] != "{0}and{1}" ||
                     root["subConditions"] is not JArray { Count: 0 } || nodes.Length != 3)
                     throw new InvalidDataException($"The Blackbox task {id} changed its conjunction or leaf graph.");
-                return new JArray(nodes.Where(node => (bool?)node["isMainObjective"] == false).Select(node =>
+                var requirements = nodes.Where(node => (bool?)node.Value["isMainObjective"] == false).Select(node =>
                 {
-                    var leaf = node["condition"];
+                    var leaf = node.Value["condition"];
                     if ((string?)leaf?["$type"] != "Beyond_Gameplay_HasItemCount" ||
+                        (string?)leaf["uniqueId"] != node.Key ||
                         (bool?)leaf["useCurrentScope"] != true ||
                         (int?)leaf["_compareOperator"]?["constValue"] != 3 ||
                         (int?)leaf["_progressToCompare"]?["constValue"] is not > 0 ||
                         (string?)leaf["_itemId"]?["constValue"] is not { Length: > 0 } item)
                         throw new InvalidDataException($"The Blackbox task {id} changed a scoped material requirement.");
-                    return new JObject { ["item"] = item, ["count"] = leaf["_progressToCompare"]!["constValue"] };
-                }));
+                    return new JObject
+                    {
+                        ["item"] = item, ["count"] = leaf["_progressToCompare"]!["constValue"],
+                        ["conditionId"] = node.Key,
+                    };
+                }).ToArray();
+                if (requirements.Length != 2)
+                    throw new InvalidDataException($"The Blackbox task {id} has an ambiguous main objective.");
+                return new JObject
+                {
+                    ["taskId"] = id, ["rewardId"] = rewardId, ["objectiveConditionId"] = rootRow.Key,
+                    ["required"] = new JArray(requirements),
+                };
             }
         }
     }
