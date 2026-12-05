@@ -86,6 +86,7 @@ namespace AnimeStudio.CLI
                 higher.End[1] <= higher.Position[1] || upperCenter[1] <= lower.Position[1] || InUpper(higher.Position) || InUpper(higher.End))
                 throw Changed("placement of the upper walk beyond the rope's dismount");
 
+            var terminals = ValleyBaseTerminals(json, level, story, layer);
             return new JObject
             {
                 ["sceneId"] = scene, ["questId"] = questId, ["conditionId"] = conditionId,
@@ -95,7 +96,8 @@ namespace AnimeStudio.CLI
                     ["questId"] = upperQuest, ["conditionId"] = upperCondition, ["center"] = new JArray(upperCenter),
                     ["half"] = new JArray(upperHalf), ["yaw"] = upperYaw,
                 },
-                ["terminal"] = ValleyBaseTerminal(json, level, story, layer),
+                ["terminal"] = terminals.First,
+                ["secondTerminal"] = terminals.Second,
                 ["base"] = new JObject
                 {
                     ["questId"] = baseQuest, ["conditionId"] = baseCondition, ["center"] = new JArray(baseCenter),
