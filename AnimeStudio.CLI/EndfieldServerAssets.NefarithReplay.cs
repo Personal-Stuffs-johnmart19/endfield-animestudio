@@ -106,7 +106,7 @@ namespace AnimeStudio.CLI
                 !targets.Select(row => (ulong?)row["logicId"]).SequenceEqual(new ulong?[] { humanId, dragonId }))
                 throw new InvalidDataException("Nefarith changed the two authored phases or terminal actor ownership.");
 
-            ValidateNefarithGraph(sharedGraph, boundGraph, entranceEvent, startEvent, guideOne, guideTwo, filmFinished);
+            ValidateNefarithGraph(sharedGraph, boundGraph, id, "BOSSRUSH_lv60", entranceEvent, startEvent, guideOne, guideTwo, filmFinished);
             var lowerEntry = NefarithVolume(sharedGraph, 80004);
             var exit = ResourceActor(region, 41100000002, "int_dungeon_exit_bossrush", 1);
             ValidateNefarithLowerFloor(json, level, lowerEntry, exit);
@@ -123,20 +123,80 @@ namespace AnimeStudio.CLI
                     ["entryVolume"] = NefarithVolume(sharedGraph, 80001), ["lowerEntryVolume"] = lowerEntry, ["exit"] = 41100000002,
                     ["entranceEvent"] = entranceEvent, ["startEvent"] = startEvent, ["guideOne"] = guideOne, ["guideTwo"] = guideTwo,
                     ["filmFinished"] = filmFinished, ["stepOneProperty"] = 5, ["guideOneProperty"] = 7, ["guideTwoProperty"] = 8,
-                    ["human"] = NefarithActor(region, humanId, humanTemplate), ["dragon"] = NefarithActor(region, dragonId, dragonTemplate),
+                    ["human"] = NefarithActor(region, humanId, humanTemplate, 70), ["dragon"] = NefarithActor(region, dragonId, dragonTemplate, 70),
                     ["clearTask"] = clearTask, ["clearCondition"] = clearCondition, ["firstReward"] = firstReward,
                     ["nextRank"] = nextRank, ["nextCondition"] = nextCondition,
+                    ["rankTwo"] = NefarithRankTwo(tables, json, origin, arena, series, sharedGraph, region, guideOne, guideTwo, filmFinished),
                 },
             };
         }
 
-        private static JObject NefarithActor(JToken region, ulong id, string template)
+        private static JObject NefarithRankTwo(string tables, string json, string origin, string arena, string series,
+            JToken sharedGraph, JToken region, string guideOne, string guideTwo, string filmFinished)
+        {
+            const string id = "dung02_bossrush02_02";
+            const string nextRank = "dung02_bossrush02_03";
+            const string nextCondition = nextRank + "_cond_1";
+            const string firstReward = "reward_dung02_bossrush02_02_firstpass";
+            const string humanTemplate = "eny_0078_nefarp1";
+            const string dragonTemplate = "eny_0079_nefarp2";
+            const string entranceEvent = "#c2c032af";
+            const string startEvent = "#3a69ba65";
+            const ulong rankScript = 41100000006;
+            const ulong human = 41100000007;
+            const ulong dragon = 41100000008;
+            const string clearTask = "dfb08def";
+            const string clearCondition = "4ebcd56b";
+
+            var stage = Read(Path.Combine(tables, "DungeonTable.json"))[id];
+            var mechanics = Read(Path.Combine(tables, "GameMechanicTable.json"));
+            var conditions = Read(Path.Combine(tables, "GameMechanicConditionTable.json"));
+            var reward = Read(Path.Combine(tables, "RewardTable.json"))[firstReward];
+            var next = conditions[nextCondition];
+            var instance = Read(Path.Combine(json, "GameplayConfig", "SubGameInstanceDataTable.json"))["dataTable"]?[id];
+            if ((string?)stage?["dungeonCategory"] != "dungeon_bossrush" || (string?)stage?["dungeonSeriesId"] != series ||
+                (string?)stage?["levelId"] != origin || (string?)stage?["sceneId"] != arena ||
+                (string?)Only(stage?["enemyIds"]) != humanTemplate || (int?)Only(stage?["enemyLevels"]) != 80 ||
+                (int?)stage?["costStamina"] != 0 || (int?)stage?["hunterModeCostStamina"] != 0 ||
+                !string.IsNullOrEmpty((string?)stage?["rewardId"]) || !string.IsNullOrEmpty((string?)stage?["hunterModeRewardId"]) ||
+                (string?)stage?["firstPassRewardId"] != firstReward || (string?)mechanics[id]?["firstPassRewardId"] != firstReward ||
+                reward?["itemBundles"] is not JArray { Count: 6 } || reward["probItemBundles"] is not JArray { Count: 0 } ||
+                (string?)Only(mechanics[nextRank]?["conditionIds"]) != nextCondition ||
+                (int?)next?["conditionType"] != 5031 || (int?)next?["compareOperator"] != 3 ||
+                (int?)next?["progressToCompare"] != 1 || (string?)Only(Only(next?["parameter"])?["valueStringList"]) != id ||
+                (ulong?)instance?["subDataParentId"] != 41100000000 || (ulong?)instance?["bindScriptId"] != rankScript ||
+                (string?)Only(instance?["mainTasks"])?["taskId"] != clearTask || (bool?)instance?["hasTimer"] != true ||
+                (bool?)instance?["hasTimeLimit"] != false || (bool?)instance?["allowReadProgressOnReenter"] != false)
+                throw new InvalidDataException("Nefarith rank II changed its dungeon, next prerequisite or first reward.");
+
+            var bound = Data(Path.Combine(json, "LevelScriptData", arena, rankScript + ".json"));
+            var objective = Pairs(bound["taskMap"], arena).SingleOrDefault(row => row.Key == clearTask).Value;
+            var condition = Pairs(objective?["conditionDict"], arena).SingleOrDefault(row => row.Key == clearCondition).Value?["condition"];
+            if ((ulong?)bound["scriptId"] != rankScript ||
+                (string?)condition?["$type"] != "Beyond_Gameplay_CheckMonsterKilled" || (bool?)condition?["needKillAll"] != true ||
+                condition?["_enemyIds"]?["constValue"] is not JArray { Count: 2 } targets ||
+                targets.Any(row => (bool?)row["useSlotId"] != false) ||
+                !targets.Select(row => (ulong?)row["logicId"]).SequenceEqual(new ulong?[] { human, dragon }))
+                throw new InvalidDataException("Nefarith rank II changed the two terminal actors.");
+
+            ValidateNefarithGraph(sharedGraph, bound, id, "BOSSRUSH_lv80", entranceEvent, startEvent, guideOne, guideTwo, filmFinished);
+            return new JObject
+            {
+                ["id"] = id, ["rankScript"] = rankScript, ["entranceEvent"] = entranceEvent, ["startEvent"] = startEvent,
+                ["human"] = NefarithActor(region, human, humanTemplate, 80),
+                ["dragon"] = NefarithActor(region, dragon, dragonTemplate, 80),
+                ["clearTask"] = clearTask, ["clearCondition"] = clearCondition, ["firstReward"] = firstReward,
+                ["nextRank"] = nextRank, ["nextCondition"] = nextCondition,
+            };
+        }
+
+        private static JObject NefarithActor(JToken region, ulong id, string template, int level)
         {
             var row = (region["enemies"] as JArray)?.SingleOrDefault(actor => (ulong?)actor["levelLogicId"] == id);
             if ((string?)row?["entityDataIdKey"] != template || (int?)row?["entityType"] != 16 ||
-                (int?)row?["createState"] != 1 || (ulong?)row?["belongLevelScriptId"] != 0 || (int?)row?["level"] != 70)
+                (int?)row?["createState"] != 1 || (ulong?)row?["belongLevelScriptId"] != 0 || (int?)row?["level"] != level)
                 throw new InvalidDataException($"Nefarith changed the disabled world actor {id}.");
-            return new JObject { ["id"] = id, ["template"] = template, ["level"] = 70 };
+            return new JObject { ["id"] = id, ["template"] = template, ["level"] = level };
         }
 
         private static JObject NefarithVolume(JToken graph, int slot)
@@ -178,8 +238,8 @@ namespace AnimeStudio.CLI
                 throw new InvalidDataException("Nefarith lower entrance and exit no longer share the authored story floor and navigation surface.");
         }
 
-        private static void ValidateNefarithGraph(JToken sharedGraph, JToken boundGraph, string entrance, string start,
-            string guideOne, string guideTwo, string filmFinished)
+        private static void ValidateNefarithGraph(JToken sharedGraph, JToken boundGraph, string rank, string startTrigger,
+            string entrance, string start, string guideOne, string guideTwo, string filmFinished)
         {
             var shared = sharedGraph["actionMap"]?["dataMap"];
             var bound = boundGraph["actionMap"]?["dataMap"];
@@ -198,13 +258,16 @@ namespace AnimeStudio.CLI
             var lower = Header("ScriptEvent_OnLeaderEnterTriggerVolume", "_triggerSlotIdFilter", "80004");
             var rankBranch = Next(Next(Next(entry)));
             var cases = (JArray?)rankBranch?["_caseIDList"];
+            var match = ((JArray?)rankBranch?["_caseValueList"])?.Values<string>().ToList().IndexOf(rank) ?? -1;
             var film = Next(Next(Next(Header("ScriptEvent_OnPropertyChanged", "_propertyKey", "step1finish"))));
             var red = Next(Next(film));
             var boundActions = (JArray?)bound?["actionList"] ?? new JArray();
             var open = (JArray?)bound?["headerList"];
-            if (cases == null || !Callback(Next(Node((int?)cases.First)), entrance) || lower == null ||
-                !boundActions.Any(row => Callback(row, start)) ||
-                open == null || !open.Any(row => (string?)row["_eventKey"]?["constValue"] == "BOSSRUSH_lv60") ||
+            if (cases == null || match < 0 || match >= cases.Count || !Callback(Next(Node((int?)cases[match])), entrance) ||
+                lower == null || !boundActions.Any(row => Callback(row, start)) ||
+                open == null || !open.Any(row => (string?)row["_eventKey"]?["constValue"] == startTrigger) ||
+                !nodes.Values.Any(row => (string?)row["_eventKey"]?["constValue"] == startTrigger &&
+                    (ulong?)row["_receiver"]?["constValue"]?["scriptId"] == (ulong?)boundGraph["scriptId"]) ||
                 !Callback(Next(Header("LevelEvent_OnGuideGroupComplete", "_guideIdFilter", "guide_group_nefar_jump_3")), guideOne) ||
                 !Callback(Next(Header("LevelEvent_OnGuideGroupComplete", "_guideIdFilter", "guide_group_nefar_jump_4")), guideTwo) ||
                 (string?)film?["_moviePath"]?["constValue"] != "cs_video_e9m3_2" ||
