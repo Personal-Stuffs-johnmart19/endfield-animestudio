@@ -86,7 +86,44 @@ namespace AnimeStudio.CLI
                 tank["id"] = tankId;
                 tank["pointCost"] = (int)tankRow["costPointCount"]!;
                 tank["kitCount"] = (int)tankKit["count"]!;
-                wulingPlan["fluids"] = new JObject { ["pump"] = pump, ["dumper"] = dumper, ["tank"] = tank };
+                const string junctionId = "tech_jinlong_1_splitter_connector_converger_1";
+                const string conditionerId = "tech_jinlong_1_conditioner_1";
+                var junction = Node(junctionId, wuling, liquid, false);
+                var unlock = nodes[junctionId]!;
+                var rewardRows = (JArray)unlock["unlockReward"]!;
+                var logistics = Table("FactoryItem2LogisticIdTable");
+                var itemTable = Table("ItemTable");
+                Check(liquidDefaults.Contains(conditionerId) &&
+                    Strings(unlock["preNode"]!).SequenceEqual(new[] { conditionerId }) &&
+                    !unlock["costItems"]!.Any() && (int?)unlock["costPointCount"] > 0 &&
+                    (int?)unlock["action"]?["actionType"] == 2004 &&
+                    (string?)Only(Only(unlock["action"]?["parameters"])?["valueStringList"]) == "FacPipeSplitter" &&
+                    rewardRows.Count == 3 && rewardRows.All(row => (int?)row["count"] == 0),
+                    "Wuling pipe junction research");
+                var routers = Table("FactoryLiquidRouterTable");
+                var connectors = Table("FactoryLiquidConnectorTable");
+                CheckJunction("log_pipe_splitter", routers, 1, 3, 6);
+                CheckJunction("log_pipe_converger", routers, 3, 1, 6);
+                CheckJunction("log_pipe_connector", connectors, 4, 4, 4);
+                wulingPlan["fluids"] = new JObject
+                {
+                    ["pump"] = pump, ["dumper"] = dumper, ["tank"] = tank,
+                    ["junctions"] = new JObject { ["id"] = junction["id"], ["pointCost"] = (int)unlock["costPointCount"]! },
+                };
+
+                void CheckJunction(string template, JToken definitions, int inputs, int outputs, int type)
+                {
+                    string item = "item_" + template;
+                    var def = definitions[template]!;
+                    Check(rewardRows.Count(row => (string?)row["itemId"] == item) == 1 &&
+                        (string?)machines[item]?["techId"] == junctionId &&
+                        (string?)logistics[item]?["logisticId"] == template && (int?)logistics[item]?["type"] == type &&
+                        (int?)itemTable[item]?["maxBackpackStackCount"] == -1 && craft[template] == null &&
+                        (string?)def["id"] == template && (string?)def["liquidUnitData"]?["itemId"] == item &&
+                        (int?)def["liquidUnitData"]?["msPerRound"] > 0 && (int?)def["liquidUnitData"]?["volume"] > 0 &&
+                        ((JArray)def["inputPorts"]!).Count == inputs && ((JArray)def["outputPorts"]!).Count == outputs,
+                        $"Wuling junction {template}");
+                }
 
                 JObject FluidRecipe(string recipeId, string nodeId, bool defaultNode)
                 {
