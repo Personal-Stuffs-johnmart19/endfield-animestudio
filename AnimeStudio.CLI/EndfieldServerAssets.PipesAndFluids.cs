@@ -1,0 +1,152 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+
+namespace AnimeStudio.CLI
+{
+    internal static partial class EndfieldServerAssets
+    {
+        private const string PipeLessonScene = "blackbox_pipe_1";
+        private const string PipeLessonId = "dung_" + PipeLessonScene;
+
+        internal static JObject PipesAndFluids(string tables, string json)
+        {
+            var folder = Path.Combine(json, "LevelData", PipeLessonScene);
+            var factoryPath = Path.Combine(folder, PipeLessonScene + "_lv_data_sub_factory.json");
+            if (!File.Exists(factoryPath)) return new JObject { ["lesson"] = null };
+
+            var factory = Data(factoryPath);
+            var world = Data(Path.Combine(folder, PipeLessonScene + "_lv_data.json"));
+            var level = Data(Path.Combine(json, "LevelConfig", PipeLessonScene + ".json"));
+            var blackbox = factory["blackbox"];
+            var inventory = blackbox?["inventory"];
+            var basic = blackbox?["basic"];
+            var dungeon = Read(Path.Combine(tables, "DungeonTable.json"))[PipeLessonId];
+            var mechanics = Read(Path.Combine(tables, "GameMechanicTable.json"))[PipeLessonId];
+            var seriesId = "entrance_" + PipeLessonId;
+            var series = Read(Path.Combine(tables, "DungeonSeriesTable.json"))[seriesId];
+            var conditionId = (string?)Only(mechanics?["conditionIds"]);
+            if (conditionId is null ||
+                (string?)dungeon?["sceneId"] != PipeLessonScene ||
+                (string?)mechanics?["gameCategory"] != "dungeon_factory" ||
+                (string?)dungeon?["dungeonCategory"] != "dungeon_factory" ||
+                (int?)dungeon?["costStamina"] != 0 ||
+                (int?)mechanics?["costStamina"] != 0 ||
+                (string?)Only(series?["includeDungeonIds"]) != PipeLessonId ||
+                (string?)dungeon?["firstPassRewardId"] != (string?)mechanics?["firstPassRewardId"] ||
+                (string?)dungeon?["extraRewardId"] != (string?)mechanics?["extraRewardId"] ||
+                (string?)dungeon?["firstPassRewardId"] is not { Length: > 0 } firstReward ||
+                (string?)dungeon?["extraRewardId"] is not { Length: > 0 } extraReward)
+                throw new InvalidDataException("The Pipes and Fluids dungeon identity or reward route changed.");
+
+            var condition = Read(Path.Combine(tables, "GameMechanicConditionTable.json"))[conditionId];
+            var parameters = condition?["parameter"] as JArray;
+            var mission = (string?)Only(parameters?.FirstOrDefault()?["valueStringList"]);
+            if ((int?)condition?["conditionType"] != 19 || (int?)condition?["compareOperator"] != 3 ||
+                (int?)condition?["progressToCompare"] != 1 || mission is not { Length: > 0 } ||
+                (string?)condition?["gameMechanicsId"] != PipeLessonId)
+                throw new InvalidDataException("The Pipes and Fluids mission-based unlock changed.");
+
+            var sceneId = (int?)level["m_idNum"];
+            if ((int?)level["m_scope"] != 2 || (string?)level["m_id"] != PipeLessonScene ||
+                (int?)world["levelIdNum"] != sceneId || (int?)factory["levelIdNum"] != sceneId ||
+                sceneId is not > 0)
+                throw new InvalidDataException("The Pipes and Fluids Blackbox scope changed.");
+            var main = Only(blackbox?["mainTask"]);
+            var extra = Only(blackbox?["extraTask"]);
+            var scriptId = (long?)main?["levelScriptId"];
+            if (scriptId is not > 0 || (long?)extra?["levelScriptId"] != scriptId ||
+                (string?)main?["taskId"] is not { Length: > 0 } mainId ||
+                (string?)extra?["taskId"] is not { Length: > 0 } extraId)
+                throw new InvalidDataException("The Pipes and Fluids task owners changed.");
+            var scriptPath = Path.Combine(json, "LevelScriptData", PipeLessonScene, scriptId.Value + ".json");
+            var script = Data(scriptPath);
+            var objectives = Pairs(script["taskMap"], scriptPath).ToDictionary(row => row.Key, row => row.Value);
+            if ((long?)script["scriptId"] != scriptId || inventory?["bagContent"] is not JArray stock ||
+                (int?)inventory["bagSlotCount"] is not > 0 ||
+                (bool?)inventory["depotManualInOutLocked"] != true ||
+                inventory["depotContent"] is not JArray { Count: 0 } ||
+                (bool?)basic?["enterFactoryModeOnSceneLoaded"] != true ||
+                (bool?)basic?["lockLogisticPipe"] != false ||
+                (bool?)basic?["lockLogisticPipeConnector"] != true ||
+                (bool?)basic?["lockLogisticPipeConverger"] != true ||
+                (bool?)basic?["lockLogisticPipeSplitter"] != true ||
+                blackbox?["completeCondition"] is not JObject clearCondition ||
+                clearCondition.Values().Any(value => (bool?)value != false))
+                throw new InvalidDataException("The Pipes and Fluids authored stock or factory rules changed.");
+
+            var interactiveRoot = Path.Combine(json, "Interactive");
+            var interactiveIndex = Path.Combine(interactiveRoot, "InteractiveTable.json");
+            var interactiveTable = Data(interactiveIndex);
+            var variants = Pairs(interactiveTable["interactiveDataDict"], interactiveIndex).ToDictionary(row => row.Key, row => row.Value);
+            var dropTemplate = Data(Path.Combine(interactiveRoot, "InteractiveData", "data_int_drop_common.json"));
+            var mainGoal = Goal(mainId);
+            var extraGoal = Goal(extraId);
+            var required = mainGoal.Concat(extraGoal).ToDictionary(row => (string)row["item"]!, row => (int)row["count"]!);
+            var drops = world["interactives"]?.Where(actor =>
+                    ((string?)actor["entityDataIdKey"])?.StartsWith("int_drop_", StringComparison.Ordinal) == true)
+                .Select(actor =>
+                {
+                    var count = (int?)ResourceAtom(actor["properties"], "count")["valueBit64"];
+                    var item = (string?)ResourceAtom(actor["properties"], "item_id")["valueString"];
+                    var variant = variants.GetValueOrDefault((string)actor["entityDataIdKey"]!);
+                    if ((string?)variant?["templateId"] != "int_drop_common" ||
+                        (bool?)actor["isClientOnly"] != false || (int?)actor["entityType"] != 32 ||
+                        (int?)actor["createState"] != 0 || (ulong?)actor["levelLogicId"] is not > 0 ||
+                        item is null || !required.ContainsKey(item) || count is not > 0)
+                        throw new InvalidDataException("A Pipes and Fluids material drop changed ownership or count.");
+                    return new JObject
+                    {
+                        ["id"] = actor["levelLogicId"], ["item"] = item, ["count"] = count,
+                        ["position"] = new JArray(CommVector(actor["position"])),
+                        ["radius"] = InteractionSphere(actor, dropTemplate),
+                    };
+                }).OrderBy(drop => (ulong)drop["id"]!).ToArray() ?? [];
+            if (drops.Select(drop => (ulong)drop["id"]!).Distinct().Count() != drops.Length ||
+                required.Any(pair => drops.Where(drop => (string?)drop["item"] == pair.Key)
+                    .Sum(drop => (int)drop["count"]!) != pair.Value))
+                throw new InvalidDataException("The Pipes and Fluids material drops cannot satisfy the task rows.");
+
+            return new JObject
+            {
+                ["lesson"] = new JObject
+                {
+                    ["id"] = PipeLessonId, ["seriesId"] = seriesId, ["unlockConditionId"] = conditionId, ["unlockMission"] = mission,
+                    ["chapter"] = PipeLessonScene, ["sceneId"] = sceneId, ["scriptId"] = scriptId,
+                    ["spawnPosition"] = new JArray(CommVector(level["m_playerInitPos"])),
+                    ["spawnRotation"] = new JArray(CommVector(level["m_playerInitRot"])),
+                    ["bagSlots"] = inventory["bagSlotCount"], ["stock"] = stock.DeepClone(),
+                    ["main"] = new JObject { ["taskId"] = mainId, ["rewardId"] = firstReward, ["required"] = mainGoal },
+                    ["extra"] = new JObject { ["taskId"] = extraId, ["rewardId"] = extraReward, ["required"] = extraGoal },
+                    ["drops"] = new JArray(drops),
+                },
+            };
+
+            JArray Goal(string id)
+            {
+                if (!objectives.TryGetValue(id, out var task) || (bool?)task["needManualCheck"] != true)
+                    throw new InvalidDataException($"The Blackbox task {id} no longer requires manual completion.");
+                var nodes = Pairs(task["conditionDict"], scriptPath).Select(pair => pair.Value).ToArray();
+                var root = nodes.SingleOrDefault(node => (bool?)node["isMainObjective"] == true)?["condition"];
+                if ((string?)root?["$type"] != "Beyond_Gameplay_CombineCondition" ||
+                    (string?)root["conditionEvalString"] != "{0}and{1}" ||
+                    root["subConditions"] is not JArray { Count: 0 } || nodes.Length != 3)
+                    throw new InvalidDataException($"The Blackbox task {id} changed its conjunction or leaf graph.");
+                return new JArray(nodes.Where(node => (bool?)node["isMainObjective"] == false).Select(node =>
+                {
+                    var leaf = node["condition"];
+                    if ((string?)leaf?["$type"] != "Beyond_Gameplay_HasItemCount" ||
+                        (bool?)leaf["useCurrentScope"] != true ||
+                        (int?)leaf["_compareOperator"]?["constValue"] != 3 ||
+                        (int?)leaf["_progressToCompare"]?["constValue"] is not > 0 ||
+                        (string?)leaf["_itemId"]?["constValue"] is not { Length: > 0 } item)
+                        throw new InvalidDataException($"The Blackbox task {id} changed a scoped material requirement.");
+                    return new JObject { ["item"] = item, ["count"] = leaf["_progressToCompare"]!["constValue"] };
+                }));
+            }
+        }
+    }
+}
