@@ -80,6 +80,7 @@ namespace AnimeStudio.CLI
                     ["questId"] = upperQuest, ["conditionId"] = upperCondition, ["center"] = new JArray(upperCenter),
                     ["half"] = new JArray(upperHalf), ["yaw"] = upperYaw,
                 },
+                ["terminal"] = ValleyBaseTerminal(json, level, story, layer),
                 ["base"] = new JObject
                 {
                     ["questId"] = baseQuest, ["conditionId"] = baseCondition, ["center"] = new JArray(baseCenter),
