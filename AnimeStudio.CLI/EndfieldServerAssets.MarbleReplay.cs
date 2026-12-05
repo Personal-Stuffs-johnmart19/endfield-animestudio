@@ -17,6 +17,9 @@ namespace AnimeStudio.CLI
         private const ulong MarbleRankScript = 17500000002;
         private const ulong MarbleSharedScript = 17500000001;
         private const ulong MarblePalecore = 17500000001;
+        private const ulong MarblePalesent = 17500000005;
+        private const string MarblePhaseEvent = "#a854c42f";
+        private const string MarblePhaseAction = "2052ede0";
         private const string MarbleOpeningEvent = "#7b1bb40b";
 
         internal static JObject MarbleReplay(string tables, string json)
@@ -64,6 +67,11 @@ namespace AnimeStudio.CLI
                 (int?)enemy?["createState"] != 1)
                 throw new InvalidDataException("Marble's rank-I Palecore changed its actor, level or initial state.");
 
+            var phaseEnemy = (region["enemies"] as JArray)?.SingleOrDefault(row => (ulong?)row["levelLogicId"] == MarblePalesent);
+            if ((string?)phaseEnemy?["entityDataIdKey"] != "eny_0052_palesent" || (int?)phaseEnemy?["level"] != 60 ||
+                (int?)phaseEnemy?["createState"] != 1)
+                throw new InvalidDataException("Marble's rank-I Palesent changed its actor, level or initial state.");
+
             var scriptDir = Path.Combine(json, "LevelScriptData", MarbleArena);
             var rankScript = Data(Path.Combine(scriptDir, MarbleRankScript + ".json"));
             var sharedScript = Data(Path.Combine(scriptDir, MarbleSharedScript + ".json"));
@@ -92,6 +100,34 @@ namespace AnimeStudio.CLI
                 (bool?)open?["_waitForCallback"] != true || (bool?)open?["_withEventArgs"] != false)
                 throw new InvalidDataException("Marble's rank-I trigger, air wall and opening callback changed.");
 
+            var sharedMap = sharedScript["actionMap"]?["dataMap"];
+            var sharedNodes = ((JArray?)sharedMap?["actionList"] ?? new JArray()).ToDictionary(row => (int)row["_ID"]!);
+            var headers = (JArray?)sharedMap?["headerList"] ?? new JArray();
+            var death = headers.SingleOrDefault(row => (string?)row["$type"] == "Beyond_Gameplay_Actions_LevelEvent_OnSpecificEntityDie" &&
+                (ulong?)row["_filterEntity"]?["constValue"]?["logicId"] == MarblePalecore);
+            JToken? SharedNode(int? id) => id is int row && sharedNodes.TryGetValue(row, out var node) ? node : null;
+            var phaseSplit = SharedNode((int?)death?["_nextID"]);
+            var phaseNode = SharedNode((int?)Only(phaseSplit?["_idList"]));
+            var playsTransition = false;
+            for (var step = 0; step < 8 && phaseNode != null; step++)
+            {
+                if ((string?)phaseNode["$type"] == "Beyond_Gameplay_Actions_PlayCutsceneAction" &&
+                    (string?)phaseNode["_cutsceneId"]?["constValue"] == "cutscene_e3m5_2" &&
+                    (bool?)phaseNode["_shouldWaitForFinish"]?["constValue"] == true) playsTransition = true;
+                if ((string?)phaseNode["$type"] == "Beyond_Gameplay_Actions_CallServer") break;
+                phaseNode = SharedNode((int?)phaseNode["_nextID"]);
+            }
+            var finish = headers.SingleOrDefault(row => (string?)row["$type"] == "Beyond_Gameplay_Actions_LevelEvent_OnTeleportFinish" &&
+                (string?)row["actionId"]?["constValue"] == MarblePhaseAction);
+            var show = SharedNode((int?)finish?["_nextID"]);
+            var waitForEnemy = SharedNode((int?)SharedNode((int?)show?["_nextID"])?["_nextID"]);
+            if ((string?)phaseSplit?["$type"] != "Beyond_Gameplay_Actions_Split" || !playsTransition ||
+                (string?)phaseNode?["_eventName"]?["constValue"] != MarblePhaseEvent ||
+                (bool?)phaseNode?["_waitForCallback"] != true || (bool?)phaseNode?["_withEventArgs"] != false ||
+                (string?)waitForEnemy?["$type"] != "Beyond_Gameplay_Actions_WaitForEntityStart" ||
+                (ulong?)waitForEnemy?["_target"]?["constValue"]?["logicId"] != MarblePalesent)
+                throw new InvalidDataException("Marble's rank-I Palecore defeat, phase callback or Palesent finish action changed.");
+
             return new JObject
             {
                 ["route"] = new JObject
@@ -106,6 +142,8 @@ namespace AnimeStudio.CLI
                     ["volume"] = (int)volume!["slotId"]!, ["volumeCenter"] = new JArray(CommVector(shape!["position"])),
                     ["volumeRadius"] = (float)shape["radius"]!, ["opening"] = MarbleOpeningEvent,
                     ["palecore"] = MarblePalecore, ["palecoreLevel"] = (int)enemy!["level"]!,
+                    ["palesent"] = MarblePalesent, ["palesentLevel"] = (int)phaseEnemy!["level"]!,
+                    ["phaseEvent"] = MarblePhaseEvent, ["phaseAction"] = MarblePhaseAction,
                 }
             };
         }
