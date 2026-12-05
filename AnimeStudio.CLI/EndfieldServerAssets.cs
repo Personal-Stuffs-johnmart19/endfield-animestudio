@@ -263,7 +263,7 @@ namespace AnimeStudio.CLI
                     "WulingPacPlacement" => WulingPacPlacement(tableDir, jsonDir),
                     "WulingSubPacPlacement" => WulingSubPacPlacement(tableDir, jsonDir),
                     "FactoryPowerTechnology" => FactoryPowerTechnology(tableDir, jsonDir),
-                    "FarmingLessons" => FarmingLessons(tableDir, jsonDir),
+                    "FarmingLessons" => FarmingLessons(tableDir, jsonDir, Path.Combine(platform, "story")),
                     "FactoryPlots" => FactoryPlots(tableDir, jsonDir),
                     "FactoryLiquidBodies" => FactoryLiquidBodies(tableDir, jsonDir),
                     "ValleyCommFinale" => ValleyCommFinale(jsonDir, Path.Combine(platform, "story"), guideFolder, Console.WriteLine),

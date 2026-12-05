@@ -8,7 +8,7 @@ namespace AnimeStudio.CLI
 {
     internal static partial class EndfieldServerAssets
     {
-        internal static JObject FarmingLessons(string tables, string json)
+        internal static JObject FarmingLessons(string tables, string json, string story)
         {
             const string valley = "f1m10";
             const string wuling = "f1m10d1";
@@ -36,8 +36,32 @@ namespace AnimeStudio.CLI
             arrival.Add("center", new JArray(Coordinate("x"), Coordinate("y"), Coordinate("z")));
             arrival.Add("bounds", new JObject { ["sphere"] = radius });
 
+            var gameplay = Path.Combine(json, "GameplayConfig");
+            var proxies = NpcProxyDefinitions(gameplay)["proxies"]!;
+            var registry = DialogIds(Path.Combine(gameplay, "DialogIdTable.json"))["dialogs"]!;
+            var graphs = File.ReadLines(Path.Combine(story, EndfieldStoryGraphs.IndexFile))
+                .Where(line => !string.IsNullOrWhiteSpace(line)).Select(JObject.Parse)
+                .ToLookup(row => (string?)row["asset_name"], StringComparer.Ordinal);
+            var amberRice = Dialogue(5, 6, "tianmin_map02_v1d0d0_beforeMission", 2);
+            var seller = Dialogue(4, 5, "weiermolin_map02_default", 2);
+            var report = Dialogue(8, 7, "tianmin_map02_default", 2);
+            const string rice = "item_plant_sp_4";
+            const string seed = "item_plant_sp_seed_4";
+            var seedShop = SeedShop(Graph("dlg_f1m10d1_4"), rice, seed);
+            seedShop.Add("sceneId", 228);
+            seedShop.Add("sellerProxyId", seller["proxyId"]!);
+            seedShop.Add("sellerSlot", seller["slot"]!);
+            seedShop.Add("missionId", wuling);
+            const int environmentSlot = 1;
+            var environment = proxies[(string)seller["proxyId"]!]?["dialogueVariants"]?[environmentSlot - 1];
+            if ((string?)environment?["dialogId"] != "dlg_f1m10d1_4" || (string?)environment["missionId"] != "")
+                throw new InvalidDataException("Weiermolin no longer offers the same trade graph after the mission.");
+            seedShop.Add("sellerEnvironmentSlot", environmentSlot);
+            seedShop.Add("plantQuestId", amberRice["questId"]!);
+
             return new JObject
             {
+                ["seedShop"] = seedShop,
                 ["routes"] = new JArray
                 {
                     new JObject
@@ -51,9 +75,109 @@ namespace AnimeStudio.CLI
                         ["backpack"] = new JArray(Backpack(wulingMission, wuling, 2, 4), Backpack(wulingMission, wuling, 3, 2)),
                         ["soil"] = Soil(wulingMission, wuling, 7, 3, wulingLevel),
                         ["arrival"] = arrival,
+                        ["dialogues"] = new JArray(amberRice, seller, report),
                     },
                 },
             };
+
+            JObject Graph(string dialogId) => ReadDialogueGraph(story, graphs[dialogId].Single());
+
+            JObject Dialogue(int number, int predecessor, string proxyId, int slot)
+            {
+                var condition = Condition(wulingMission, wuling, number, predecessor, "CheckTalkOptionFinish");
+                if ((int?)Value(condition, "_finishId") != -1 ||
+                    (string?)Value(condition, "_dialogId") is not { Length: > 0 } name ||
+                    (int?)registry[name] is not int dialogId)
+                    throw new InvalidDataException($"Invalid Wuling farming dialogue for q#{number}.");
+
+                var proxy = proxies[proxyId];
+                var placement = proxy?["placement"];
+                var variants = proxy?["dialogueVariants"];
+                if ((int?)proxy?["npcProxyType"] != 0 || (int?)proxy["proxyNumId"] is not int proxyNum ||
+                    (string?)placement?["levelId"] != wulingLevel || (int?)placement["createState"] != 0 ||
+                    (bool?)placement["controlByLevelScript"] != false ||
+                    variants is not JArray choices || choices.Count < slot ||
+                    (string?)choices[slot - 1]["dialogId"] != name)
+                    throw new InvalidDataException($"{proxyId} does not offer the Wuling farming dialogue {name}.");
+
+                var finishes = ((JArray)Graph(name)["nodes"]!).Where(node =>
+                    (string?)node["$type"] == "Beyond.Gameplay.DialogTreeFinishNode" &&
+                    ((int?)node["dialogFinishType"] ?? 0) == 0 && node["finishNum"] == null)
+                    .Select(node => (int?)node["finishId"] ?? 0).Distinct().Order().ToArray();
+                if (finishes.Length == 0)
+                    throw new InvalidDataException($"{name} has no supported authored finish.");
+
+                var result = Objective(wuling, number, condition);
+                result.Add("sceneId", 228);
+                result.Add("dialogId", dialogId);
+                result.Add("proxyId", proxyId);
+                result.Add("proxyNumId", proxyNum);
+                result.Add("slot", slot);
+                result.Add("finishes", new JArray(finishes));
+                return result;
+            }
+
+            JObject SeedShop(JObject graph, string plant, string seed)
+            {
+                const string groupId = "shop_common_map02_lv001_1";
+                const string goodsId = "shop_item_plant_sp_seed_4";
+
+                if (!((JArray)graph["nodes"]!).Any(row => (string?)row["$type"] ==
+                    "Beyond.Gameplay.DialogTreeOpenUINode" &&
+                    row["_actionData"] is JObject action && (int?)action["panelType"] == 6 &&
+                    (string?)action["param"] is string param && (string?)JObject.Parse(param)["shopGroupId"] == groupId))
+                    throw new InvalidDataException("Weiermolin no longer opens the authored seed shop.");
+
+                var group = Table("ShopGroupTable")[groupId];
+                var goods = Table("ShopGoodsTable")[goodsId];
+                if ((string?)group?["shopGroupId"] != groupId || group["shopIds"] is not JArray { Count: 1 } shopIds ||
+                    (string?)shopIds[0] is not { Length: > 0 } shopId ||
+                    group["unlockConditions"] is not JArray { Count: 1 } groupConditions ||
+                    (string?)groupConditions[0]["conditionId"] is not { Length: > 0 } groupCondition ||
+                    (string?)goods?["goodsId"] != goodsId || (string?)goods["shopId"] != shopId ||
+                    (string?)goods["moneyId"] is not { Length: > 0 } currency || (long?)goods["price"] is not > 0 ||
+                    (int?)goods["limitCount"] is not > 0 or > 100 || (int?)goods["limitCountRefreshType"] != 0 ||
+                    (string?)goods["rewardId"] is not { Length: > 0 } reward ||
+                    goods["unlockConditions"] is not JArray { Count: 1 } goodsConditions ||
+                    (string?)goodsConditions[0]["conditionId"] != "m2l1_1_cond_4")
+                    throw new InvalidDataException("The Wuling Amber Rice seed listing changed.");
+
+                var shop = Table("ShopTable")[shopId];
+                var questReward = Pairs(wulingMission["questDic"], wuling).Single(row => row.Key == $"{wuling}_q#5").Value["rewardId"];
+                if ((string?)shop?["shopGroupId"] != groupId || shop["shopGoodsIds"] is not JArray ids ||
+                    !ids.Values<string>().Contains(goodsId) ||
+                    !SingleReward(reward, seed) || !SingleReward((string)questReward!, plant))
+                    throw new InvalidDataException("The lesson and shop do not offer the expected Amber Rice and seed.");
+
+                var textId = (long?)goodsConditions[0]["desc"]?["id"];
+                var unlockHint = textId?.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (unlockHint == null || (string?)Table("I18nTextTable_EN")[unlockHint] != "Acquire the specified plant to unlock")
+                    throw new InvalidDataException("The seed listing no longer requires acquiring its plant.");
+
+                return new JObject
+                {
+                    ["groupId"] = groupId,
+                    ["groupConditionId"] = groupCondition,
+                    ["shopId"] = shopId,
+                    ["goodsId"] = goodsId,
+                    ["goodsConditionId"] = goodsConditions[0]["conditionId"]!,
+                    ["currencyId"] = currency,
+                    ["price"] = goods["price"]!,
+                    ["limitCount"] = goods["limitCount"]!,
+                    ["seedId"] = seed,
+                    ["plantId"] = plant,
+                };
+
+                JToken Table(string name) => Read(Path.Combine(tables, name + ".json"));
+
+                bool SingleReward(string id, string item)
+                {
+                    var row = Table("RewardTable")[id];
+                    return row?["itemBundles"] is JArray { Count: 1 } items &&
+                        (string?)items[0]["id"] == item && (int?)items[0]["count"] == 1 &&
+                        row["probItemBundles"] is JArray { Count: 0 };
+                }
+            }
 
             float Coordinate(string axis) => (float?)position[axis] is float value && float.IsFinite(value)
                 ? value : throw new InvalidDataException($"Invalid farming arrival position axis {axis}.");
