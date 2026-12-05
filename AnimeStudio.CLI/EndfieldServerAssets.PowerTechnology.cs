@@ -154,6 +154,10 @@ namespace AnimeStudio.CLI
                 var sprinkler = ResearchMachine(sprinklerId, liquid, tankId, "squirter_1", false);
                 var gasTank = ResearchMachine(gasTankId, copper, sprinklerId, "gas_storager_1", true);
                 var gasPump = ResearchMachine("tech_jinlong_4_gas_pump_1", copper, "tech_jinlong_1_pump_1", "gas_pump_1", true);
+                const string dismantlerId = "tech_jinlong_1_dismantler_1";
+                const string cleanerId = "tech_jinlong_2_liquid_cleaner_1";
+                var dismantler = ProcessingMachine(dismantlerId, liquid, "tech_jinlong_1_dumper_1", "dismantler_1", "item_bp_liquid_dismantler_1");
+                var cleaner = ProcessingMachine(cleanerId, copper, dismantlerId, "liquid_cleaner_1", "item_bp_liquid_cleaner_1");
                 var flowRate = Node(flowRateId, wuling, acid, false, true);
                 var flowRateRow = nodes[flowRateId]!;
                 var rateRewards = ((JArray)flowRateRow["unlockReward"]!).ToDictionary(
@@ -170,6 +174,7 @@ namespace AnimeStudio.CLI
                 {
                     ["pump"] = pump, ["dumper"] = dumper, ["tank"] = tank, ["conditioner"] = valve,
                     ["sprinkler"] = sprinkler, ["gasTank"] = gasTank, ["gasPump"] = gasPump,
+                    ["dismantler"] = dismantler, ["cleaner"] = cleaner,
                     ["copper"] = Layer(copper, wuling, liquid), ["acid"] = Layer(acid, wuling, copper),
                     ["flowRate"] = new JObject { ["id"] = flowRate["id"], ["pointCost"] = (int)flowRateRow["costPointCount"]! },
                     ["junctions"] = new JObject { ["id"] = junction["id"], ["pointCost"] = (int)unlock["costPointCount"]! },
@@ -189,13 +194,23 @@ namespace AnimeStudio.CLI
                         $"Wuling junction {template}");
                 }
 
-                JObject ResearchMachine(string nodeId, string layer, string previous, string recipeId, bool hidden)
+                JObject ProcessingMachine(string nodeId, string layer, string previous, string recipeId, string blueprint)
                 {
-                    var result = FluidRecipe(recipeId, nodeId, false, layer, hidden);
+                    var result = ResearchMachine(nodeId, layer, previous, recipeId, false, blueprint);
+                    result["layer"] = layer;
+                    result["prerequisite"] = previous;
+                    result["blueprint"] = blueprint;
+                    return result;
+                }
+
+                JObject ResearchMachine(string nodeId, string layer, string previous, string recipeId, bool hidden, string? blueprintId = null)
+                {
+                    blueprintId ??= "item_bp_" + recipeId;
+                    var result = FluidRecipe(recipeId, nodeId, false, layer, hidden, blueprintId);
                     var node = nodes[nodeId]!;
                     var rewards = (JArray)node["unlockReward"]!;
                     var positive = rewards.Where(reward => (int?)reward["count"] > 0).Single();
-                    var blueprint = rewards.Single(reward => (string?)reward["itemId"] == "item_bp_" + recipeId);
+                    var blueprint = rewards.Single(reward => (string?)reward["itemId"] == blueprintId);
                     var kit = (string)result["kit"]!;
                     Check(Strings(node["preNode"]!).SequenceEqual(new[] { previous }) &&
                         (int?)node["costPointCount"] > 0 && rewards.Count == 2 &&
@@ -208,8 +223,9 @@ namespace AnimeStudio.CLI
                     return result;
                 }
 
-                JObject FluidRecipe(string recipeId, string nodeId, bool defaultNode, string layer = liquid, bool hidden = false)
+                JObject FluidRecipe(string recipeId, string nodeId, bool defaultNode, string layer = liquid, bool hidden = false, string? blueprintId = null)
                 {
+                    blueprintId ??= "item_bp_" + recipeId;
                     _ = Node(nodeId, wuling, layer, defaultNode, hidden);
                     var node = nodes[nodeId]!;
                     var recipe = craft[recipeId]!;
@@ -219,7 +235,7 @@ namespace AnimeStudio.CLI
                         (string?)recipe["id"] == recipeId && (bool?)recipe["defaultUnlock"] == false &&
                         (int?)recipe["usableLevel"] == 1 && (string?)output?["id"] == item && (int?)output?["count"] == 1 &&
                         !node["costItems"]!.Any() && (int?)node["action"]?["actionType"] == 501 &&
-                        (string?)Only(Only(node["action"]?["parameters"])?["valueStringList"]) == "item_bp_" + recipeId,
+                        (string?)Only(Only(node["action"]?["parameters"])?["valueStringList"]) == blueprintId,
                         $"fluid Workshop recipe {recipeId}");
                     return new JObject { ["recipe"] = recipeId, ["kit"] = item };
                 }
