@@ -16,6 +16,8 @@ namespace AnimeStudio.CLI
             const string baseQuest = "e1m1_q#25", baseCondition = "61d4c6e1", baseAreaId = "e1m1_003";
             const string innerQuest = "e1m1_q#05", innerCondition = "fe89cd1e", innerAreaId = "e1m1_05";
             const string passageQuest = "e1m1_q#31", passageCondition = "2c9a647a", passageAreaId = "e1m1_008";
+            const string radioQuest = "e1m1_q#62", radioCondition = "142fc83f", radioAreaId = "e1m1_radio_e1m1_3d2";
+            const string jumpQuest = "e1m1_q#19", jumpCondition = "a9c39760", jumpAreaId = "e1m1_jump";
             const int scene = 21;
             const ulong lowerId = 2100021147, upperId = 2100021148;
             var story = Data(Path.Combine(json, "MissionRuntimeAsset", "e1m1.json"));
@@ -54,6 +56,8 @@ namespace AnimeStudio.CLI
 
             GatedArrival(innerQuest, innerCondition, innerAreaId, "e1m1_q#26", "e1m1_q#47", "e9236266");
             GatedArrival(passageQuest, passageCondition, passageAreaId, "e1m1_q#47", "e1m1_q#61", "4c45c893");
+            GatedArrival(radioQuest, radioCondition, radioAreaId, "e1m1_q#61", jumpQuest, jumpCondition, reach);
+            GatedArrival(jumpQuest, jumpCondition, jumpAreaId, radioQuest, "e1m1_q#06", "f305eb8f");
 
             var areas = Data(Path.Combine(json, "GameplayConfig", "MissionAreaTable.json"))["m_areas"]?[scene.ToString()];
             var area = areas?[areaId];
@@ -64,6 +68,8 @@ namespace AnimeStudio.CLI
             var (baseCenter, baseHalf, baseYaw) = WalkBox(baseAreaId);
             var (innerCenter, innerHalf, innerYaw) = WalkBox(innerAreaId);
             var (passageCenter, passageHalf, passageYaw) = WalkBox(passageAreaId);
+            var (radioCenter, radioHalf, radioYaw) = WalkBox(radioAreaId);
+            var (jumpCenter, jumpHalf, jumpYaw) = WalkBox(jumpAreaId);
             if ((string?)area?["missionAreaId"] != areaId || (ulong?)area?["subDataParentId"] != 2100050000 ||
                 (bool?)area?["activeOnTravelLine"] != false || (int?)shape?["type"] != 2 ||
                 !(radius > 0 && float.IsFinite(radius)))
@@ -105,9 +111,20 @@ namespace AnimeStudio.CLI
                     ["questId"] = passageQuest, ["conditionId"] = passageCondition, ["center"] = new JArray(passageCenter),
                     ["half"] = new JArray(passageHalf), ["yaw"] = passageYaw,
                 },
+                ["radioWalk"] = new JObject
+                {
+                    ["questId"] = radioQuest, ["conditionId"] = radioCondition, ["center"] = new JArray(radioCenter),
+                    ["half"] = new JArray(radioHalf), ["yaw"] = radioYaw,
+                },
+                ["jumpWalk"] = new JObject
+                {
+                    ["questId"] = jumpQuest, ["conditionId"] = jumpCondition, ["center"] = new JArray(jumpCenter),
+                    ["half"] = new JArray(jumpHalf), ["yaw"] = jumpYaw,
+                },
             };
 
-            void GatedArrival(string id, string goalId, string targetArea, string predecessor, string successor, string successorCondition)
+            void GatedArrival(string id, string goalId, string targetArea, string predecessor, string successor,
+                string successorCondition, string successorType = ServerPlaceholder)
             {
                 var row = quests?[id];
                 var goal = Only(row?["objectiveList"]);
@@ -119,7 +136,7 @@ namespace AnimeStudio.CLI
                     (string?)Only(row?["prevQuestIdList"]) != predecessor || !MainCondition(arrivalCondition, goalId, reach) ||
                     (string?)arrivalCondition?["_areaId"]?["constValue"] != targetArea || (string?)arrivalCondition?["_mapId"]?["constValue"] != level ||
                     (string?)tracker?["sceneId"] != level || (string?)tracker?["missionAreaId"] != targetArea ||
-                    (string?)Only(next?["prevQuestIdList"]) != id || !MainCondition(nextGoal, successorCondition, ServerPlaceholder))
+                    (string?)Only(next?["prevQuestIdList"]) != id || !MainCondition(nextGoal, successorCondition, successorType))
                     throw Changed($"arrival {id} and its following objective");
             }
 
