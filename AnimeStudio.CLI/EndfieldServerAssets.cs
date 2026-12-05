@@ -35,6 +35,7 @@ namespace AnimeStudio.CLI
             ["EnemyPlacements.json"] = "LevelData/**/*.json and WorldEntityRegistry: placed enemy levels and initial create states",
             ["ExplorationTrial.json"] = "First Exploration Level trial mission, dungeon, entrance, scripts and authored spawner groups",
             ["ExplorationTrialTwo.json"] = "Second Exploration Level trial mission, dungeon, entrance, scripts and authored spawner groups",
+            ["ExplorationTrialThree.json"] = "Third Exploration Level trial mission, dungeon, entrance, scripts and authored spawner groups",
             ["InteractiveTemplates.json"] = "Interactive/InteractiveData/*.json: each template's (and variant's) saved properties",
             ["InteractiveRewards.json"] = "LevelData/**/*.json: each placed interactive's reward_id property (chests, collectibles)",
             ["DoodadHarvest.json"] = "Valley placements, interactive variants, doodad groups and rewards: standalone ore clusters",
@@ -456,9 +457,11 @@ namespace AnimeStudio.CLI
                 case "EnemyPlacements":
                     return EnemyPlacements(jsonDir);
                 case "ExplorationTrial":
-                    return ExplorationTrial(tableDir, jsonDir, second: false);
+                    return ExplorationTrial(tableDir, jsonDir, 4);
                 case "ExplorationTrialTwo":
-                    return ExplorationTrial(tableDir, jsonDir, second: true);
+                    return ExplorationTrial(tableDir, jsonDir, 5);
+                case "ExplorationTrialThree":
+                    return ExplorationTrial(tableDir, jsonDir, 6);
                 case "InteractiveTemplates":
                     return InteractiveTemplates(Path.Combine(jsonDir, "Interactive", "InteractiveData"));
                 case "InteractiveRewards":

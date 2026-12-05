@@ -8,14 +8,23 @@ namespace AnimeStudio.CLI
 {
     internal static partial class EndfieldServerAssets
     {
-        internal static JObject ExplorationTrial(string tableDir, string jsonDir, bool second)
+        internal static JObject ExplorationTrial(string tableDir, string jsonDir, int tier)
         {
-            var (id, series, mission, tier, entranceId, entranceState, encounter, clearQuest, leaveQuest, clearId, leaveId, leaveChild, monsterLevel) = second
-                ? ("indie_levelcheck002", "indie_group_levelcheck02", "m0m3", 5, 2100780002UL, 1, 27000010001UL,
-                    "m0m3_q#2", "m0m3_q#3", "252e7dc7", "181ab84c", "84826e89", 50)
-                : ("indie_levelcheck001", "indie_group_levelcheck01", "m0m2", 4, 2100780001UL, 0, 27000010000UL,
-                    "m0m2_q#1", "m0m2_q#2", "2bc1d464", "2e32ca2b", "7f12ccc6", 40);
-            const string origin = "map01_lv001";
+            var (id, series, mission, entranceId, entranceState, encounter, clearQuest, leaveQuest, clearId, leaveId, leaveChild, monsterLevel) = tier switch
+            {
+                4 => ("indie_levelcheck001", "indie_group_levelcheck01", "m0m2", 2100780001UL, 0, 27000010000UL,
+                    "m0m2_q#1", "m0m2_q#2", "2bc1d464", "2e32ca2b", "7f12ccc6", 40),
+                5 => ("indie_levelcheck002", "indie_group_levelcheck02", "m0m3", 2100780002UL, 1, 27000010001UL,
+                    "m0m3_q#2", "m0m3_q#3", "252e7dc7", "181ab84c", "84826e89", 50),
+                6 => ("indie_levelcheck003", "indie_group_levelcheck03", "m0m4", 10100030162UL, 0, 27000010002UL,
+                    "m0m4_q#3", "m0m4_q#4", "d23757a0", "06f2e103", "285d56cd", 55),
+                _ => throw new ArgumentOutOfRangeException(nameof(tier)),
+            };
+            var origin = tier == 6 ? "map02_lv001" : "map01_lv001";
+            var originLayer = tier == 6 ? "_sub_02" : "_sub_levelcheck_v1d4";
+            var expectedWave = tier == 6 ? 19 : 1;
+            var startRadioId = $"radio_{mission}_{(tier == 4 ? 2 : 1)}";
+            var finishRadioId = $"radio_{mission}_{(tier == 4 ? 3 : 2)}";
             const string arena = "indie_check001";
             const ulong exitId = 27000010000;
             const ulong intro = 27000000001;
@@ -69,7 +78,7 @@ namespace AnimeStudio.CLI
                 (string?)Only(leaveCondition["subConditions"])?["$type"] == "Beyond.Gameplay.CheckPlayerInMap, Gameplay.Beyond" &&
                 (string?)Only(leaveCondition["subConditions"])?["_mapId"]?["constValue"] == arena, "quest objective chain");
 
-            var entry = ResourceActor(Layer(origin, "_sub_levelcheck_v1d4"), entranceId, entranceTemplate, entranceState);
+            var entry = ResourceActor(Layer(origin, originLayer), entranceId, entranceTemplate, entranceState);
             var exit = ResourceActor(Layer(arena, "_sub_battle"), exitId, exitTemplate, 1);
             string? EntrySeries(JToken actor)
             {
@@ -83,7 +92,7 @@ namespace AnimeStudio.CLI
             var laterEntrances = new JArray();
             foreach (var (map, layerSuffix, actorId, state, ordinal) in new[]
             {
-                (origin, "_sub_levelcheck_v1d4", 2100780002UL, 1, 2),
+                ("map01_lv001", "_sub_levelcheck_v1d4", 2100780002UL, 1, 2),
                 ("map02_lv001", "_sub_02", 10100030162UL, 0, 3),
                 ("map02_lv002", "_sub_02", 22800020014UL, 1, 4),
             })
@@ -113,8 +122,8 @@ namespace AnimeStudio.CLI
                 (ulong?)module?["id"] == encounter && (ulong?)module["spawnerId"] == encounter &&
                 (int?)module["activateMode"] == 2 && (int?)module["battlePart"]?["completeMode"] == 0 &&
                 (ulong?)locator["belongLevelScriptId"] == encounter &&
-                (string?)ResourceAtom(brief["properties"], "startRadio")["valueString"] == (second ? "radio_m0m3_1" : "radio_m0m2_2") &&
-                (string?)ResourceAtom(brief["properties"], "finishRadio")["valueString"] == (second ? "radio_m0m3_2" : "radio_m0m2_3"), "arena and encounter bindings");
+                (string?)ResourceAtom(brief["properties"], "startRadio")["valueString"] == startRadioId &&
+                (string?)ResourceAtom(brief["properties"], "finishRadio")["valueString"] == finishRadioId, "arena and encounter bindings");
 
             var graph = Source(templatePath);
             var conditionData = ResourceTask(graph, task, condition, "CheckLsmEncounterCompleted");
@@ -140,7 +149,7 @@ namespace AnimeStudio.CLI
             int Property(string name) => (int)propertyNames.Single(row => (string?)row[1] == name)[0]!;
             var waves = ResourceDungeonWaves(Source($"SpawnerConfig/{arena}/{locator["configId"]}.json"), Table("EnemyTable"), Table("EnemyAttributeTemplateTable"));
             var wave = Only(waves)!;
-            Check((int?)wave["id"] == 1 && (int?)wave["mode"] == 0 && (bool?)wave["hidden"] == false &&
+            Check((int?)wave["id"] == expectedWave && (int?)wave["mode"] == 0 && (bool?)wave["hidden"] == false &&
                 wave["groups"] is JArray { Count: 4 } groups &&
                 groups.Select(row => ((JArray)row["enemies"]!).Count).SequenceEqual(new[] { 3, 3, 2, 2 }) &&
                 groups.SelectMany(row => (JArray)row["enemies"]!).All(enemy => (int?)enemy["level"] == monsterLevel),
