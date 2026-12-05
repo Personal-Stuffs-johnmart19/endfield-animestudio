@@ -120,18 +120,24 @@ namespace AnimeStudio.CLI
                 (int?)landing?["teleportReason"] != 1002)
                 throw new InvalidDataException("Centur changed its actor preload, custom callback or cutscene landing.");
 
-            JToken VolumeShape(int id, int type)
+            JToken VolumeShape(int id, int type, int triggerCount)
             {
                 var volume = (script["triggerVolumes"] as JArray)?.SingleOrDefault(row => (int?)row[0] == id)?[1];
                 var shape = Only(volume?["shapeList"]);
                 if ((string?)volume?["$type"] != "Beyond_Gameplay_LevelScriptTriggerVolumeDataForLeader" ||
-                    (int?)volume?["triggerCountLimit"] != 1 || (bool?)volume?["waitSrvRes"] != false ||
+                    (int?)volume?["triggerCountLimit"] != triggerCount || (bool?)volume?["waitSrvRes"] != false ||
                     (int?)shape?["shapeType"] != type)
                     throw new InvalidDataException("Centur changed its leader trigger.");
                 return shape!;
             }
-            var startShape = VolumeShape(80001, 1);
-            var introShape = VolumeShape(80003, 2);
+            var startShape = VolumeShape(80001, 1, 1);
+            var introShape = VolumeShape(80003, 2, 1);
+            foreach (int slot in new[] { 80002, 80004, 80005 })
+            {
+                if (!JToken.DeepEquals(introShape, VolumeShape(slot, 2, 1)))
+                    throw new InvalidDataException("Centur changed its shared intro volume geometry.");
+            }
+            var exitShape = VolumeShape(80006, 1, 0);
             return new JObject
             {
                 ["route"] = new JObject
@@ -150,6 +156,9 @@ namespace AnimeStudio.CLI
                     ["introRotation"] = new JArray(CommVector(landing["rotationEuler"])),
                     ["firstReward"] = reward, ["nextRank"] = next, ["nextCondition"] = nextCondition,
                     ["clearTask"] = task, ["clearCondition"] = condition![0], ["exit"] = (ulong)exit["levelLogicId"]!,
+                    ["exitCenter"] = new JArray(CommVector(exitShape["position"])),
+                    ["exitHalf"] = new JArray(CommVector(exitShape["size"]).Select(x => x * 0.5f)),
+                    ["exitYaw"] = exitShape["rotation"]?["y"],
                     ["wall"] = new JObject
                     {
                         ["height"] = new JArray((float)wall!["heightRange"]!["x"]!, (float)wall["heightRange"]!["y"]!),
