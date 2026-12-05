@@ -89,7 +89,7 @@ namespace AnimeStudio.CLI
                 ["questId"] = quest, ["conditionId"] = condition, ["scriptId"] = scriptId, ["slot"] = slot,
                 ["sceneId"] = 101, ["callback"] = callback, ["dialogId"] = wire, ["teleportId"] = teleport,
                 ["center"] = new JArray(center), ["rotation"] = new JArray(rotation), ["half"] = new JArray(half),
-                ["raft"] = WulingRaftVariable(json, tables, mission),
+                ["raft"] = WulingRaftVariable(json, tables, story, mission, dialogs),
             };
 
             JObject Node(string list, int id, string kind) =>
@@ -103,7 +103,7 @@ namespace AnimeStudio.CLI
                 ((JArray)split["_idList"]!).Any(id => (int?)id == (int?)action["_ID"]);
         }
 
-        private static JObject WulingRaftVariable(string json, string tables, JToken mission)
+        private static JObject WulingRaftVariable(string json, string tables, string story, JToken mission, JToken dialogs)
         {
             const string key = "e5m1_adaxier_zhufa_state", quest = "e5m1_q#8", condition = "97da5257";
             const string map = "map02_lv001";
@@ -129,7 +129,11 @@ namespace AnimeStudio.CLI
                 (int?)dock["filterCondition"]?["compareTarget"] != 1))
                 throw new InvalidDataException("The Wuling docks no longer share the q8 client variable filter.");
 
-            return new JObject { ["questId"] = quest, ["conditionId"] = condition, ["variable"] = key, ["wireId"] = wire, ["value"] = 1 };
+            return new JObject
+            {
+                ["questId"] = quest, ["conditionId"] = condition, ["variable"] = key, ["wireId"] = wire, ["value"] = 1,
+                ["ride"] = WulingRaftRide(json, story, mission, dialogs, level, placement, docks, raft),
+            };
         }
     }
 }
