@@ -76,6 +76,7 @@ namespace AnimeStudio.CLI
                 },
                 ["patrol"] = WulingBambooPatrol(json, mission, variants),
                 ["lightMarkerIntro"] = WulingLightMarkerIntro(json, mission),
+                ["lightMarkerLesson"] = WulingLightMarkerLesson(json, mission),
                 ["dialogue"] = new JObject
                 {
                     ["questId"] = talkQuest, ["conditionId"] = talkCondition, ["dialogId"] = wire,
