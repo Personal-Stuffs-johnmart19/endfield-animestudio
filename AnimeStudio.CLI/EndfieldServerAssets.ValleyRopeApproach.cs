@@ -14,6 +14,7 @@ namespace AnimeStudio.CLI
             const string reach = "Beyond.Gameplay.ReachDestination, Gameplay.Beyond";
             const string upperQuest = "e1m1_q#04", upperCondition = "69b3eff8", upperAreaId = "e1m1_04";
             const string baseQuest = "e1m1_q#25", baseCondition = "61d4c6e1", baseAreaId = "e1m1_003";
+            const string innerQuest = "e1m1_q#05", innerCondition = "fe89cd1e", innerAreaId = "e1m1_05";
             const int scene = 21;
             const ulong lowerId = 2100021147, upperId = 2100021148;
             var story = Data(Path.Combine(json, "MissionRuntimeAsset", "e1m1.json"));
@@ -50,6 +51,19 @@ namespace AnimeStudio.CLI
                 !MainCondition(Only(switchQuest?["objectiveList"])?["condition"], "bd63f63a", ServerPlaceholder))
                 throw Changed("base arrival and switch prerequisite");
 
+            var inner = quests?[innerQuest];
+            var innerObjective = Only(inner?["objectiveList"]);
+            var innerGoal = innerObjective?["condition"];
+            var innerTracking = Only(innerObjective?["trackingInfoList"]);
+            var nextSwitch = quests?["e1m1_q#47"];
+            var nextSwitchGoal = Only(nextSwitch?["objectiveList"])?["condition"];
+            if ((string?)inner?["rewardId"] != "" || (int?)inner?["objectiveConditionNum"] != 1 ||
+                (string?)Only(inner?["prevQuestIdList"]) != "e1m1_q#26" || !MainCondition(innerGoal, innerCondition, reach) ||
+                (string?)innerGoal?["_areaId"]?["constValue"] != innerAreaId || (string?)innerGoal?["_mapId"]?["constValue"] != level ||
+                (string?)innerTracking?["sceneId"] != level || (string?)innerTracking?["missionAreaId"] != innerAreaId ||
+                (string?)Only(nextSwitch?["prevQuestIdList"]) != innerQuest || !MainCondition(nextSwitchGoal, "e9236266", ServerPlaceholder))
+                throw Changed("inner arrival after the first switch and its next handoff");
+
             var areas = Data(Path.Combine(json, "GameplayConfig", "MissionAreaTable.json"))["m_areas"]?[scene.ToString()];
             var area = areas?[areaId];
             var shape = area?["shape"];
@@ -57,6 +71,7 @@ namespace AnimeStudio.CLI
             var center = CommVector(shape?["position"]);
             var (upperCenter, upperHalf, upperYaw) = WalkBox(upperAreaId);
             var (baseCenter, baseHalf, baseYaw) = WalkBox(baseAreaId);
+            var (innerCenter, innerHalf, innerYaw) = WalkBox(innerAreaId);
             if ((string?)area?["missionAreaId"] != areaId || (ulong?)area?["subDataParentId"] != 2100050000 ||
                 (bool?)area?["activeOnTravelLine"] != false || (int?)shape?["type"] != 2 ||
                 !(radius > 0 && float.IsFinite(radius)))
@@ -85,6 +100,11 @@ namespace AnimeStudio.CLI
                 {
                     ["questId"] = baseQuest, ["conditionId"] = baseCondition, ["center"] = new JArray(baseCenter),
                     ["half"] = new JArray(baseHalf), ["yaw"] = baseYaw,
+                },
+                ["inner"] = new JObject
+                {
+                    ["questId"] = innerQuest, ["conditionId"] = innerCondition, ["center"] = new JArray(innerCenter),
+                    ["half"] = new JArray(innerHalf), ["yaw"] = innerYaw,
                 },
             };
 
