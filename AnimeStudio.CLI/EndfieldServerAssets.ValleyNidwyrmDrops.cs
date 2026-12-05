@@ -26,18 +26,19 @@ namespace AnimeStudio.CLI
                 !Table("DomainDataTable").Children<JProperty>().Any(row => row.Value["levelGroup"]!.Any(id => (string?)id == level)))
                 throw new InvalidDataException("The Nidwyrm material drop must belong to the authored Valley IV outdoor scene.");
 
-            var layout = Data(Path.Combine(levelDir, level + "_lv_data_sub_01.json"));
-            var scriptActors = Directory.EnumerateFiles(levelDir, "*.json").Select(Data)
+            var layouts = Directory.EnumerateFiles(levelDir, "*.json").Select(Data).ToArray();
+            var scriptActors = layouts
                 .SelectMany(data => data.SelectTokens("$..refWorldEntityIdList[*]")).Select(id => (ulong)id).ToHashSet();
-            var actors = ((JArray)layout["enemies"]!).Where(actor =>
-                (string?)actor["entityDataIdKey"] == enemy && (int?)actor["level"] == 20 &&
-                (int?)actor["createState"] == 0 && (ulong?)actor["belongLevelScriptId"] == 0 &&
+            var actors = layouts.SelectMany(data => data["enemies"] as JArray ?? new JArray()).Where(actor =>
+                (string?)actor["entityDataIdKey"] == enemy &&
+                (int?)actor["createState"] == 0 && (ulong?)actor["belongLevelScriptId"] == 0 && (ulong?)actor["dependencyGroupId"] == 0 &&
                 (ulong?)actor["enemyGroupId"] == 0 && (ulong?)actor["enemyPatrolId"] == 0 &&
                 (bool?)actor["respawnable"] == false && (bool?)actor["sendDieEvent"] == false &&
                 (bool?)actor["overrideSendDieEvent"] == false && (bool?)actor["isDangerousEnemy"] == false &&
                 (bool?)actor["isClientOnly"] != true)
-                .Select(actor => (ulong)actor["levelLogicId"]!).Where(id => !scriptActors.Contains(id)).OrderBy(id => id).ToArray();
-            if (!actors.SequenceEqual(new[] { 2100010291UL, 2100010292UL }))
+                .Select(actor => (Id: (ulong)actor["levelLogicId"]!, Level: (int)actor["level"]!))
+                .Where(actor => !scriptActors.Contains(actor.Id)).OrderBy(actor => actor.Id).ToArray();
+            if (!actors.SequenceEqual(new[] { (2100010291UL, 20), (2100010292UL, 20), (2100430142UL, 25) }))
                 throw new InvalidDataException("The audited direct Nidwyrm cohort changed.");
 
             var definition = Table("EnemyTable")[enemy]!;
@@ -81,8 +82,10 @@ namespace AnimeStudio.CLI
             var previewTable = Table("RewardDropTable");
             var rewardIds = new JArray();
             var prefix = "reward_mon_mimicw_1_map01_";
-            foreach (var projected in Table("AdventureWorldLevelTable").Children<JProperty>()
-                .Select(row => Math.Max(20, (int)row.Value["monsterBaseLv"]!)).Distinct().OrderBy(value => value))
+            var worldLevels = Table("AdventureWorldLevelTable").Children<JProperty>()
+                .Select(row => (int)row.Value["monsterBaseLv"]!).ToArray();
+            foreach (var projected in actors.SelectMany(actor => worldLevels.Select(floor => Math.Max(actor.Level, floor)))
+                .Distinct().OrderBy(value => value))
             {
                 var reward = rewardTable.Children<JProperty>().Where(row => row.Name.StartsWith(prefix, StringComparison.Ordinal))
                     .Single(row => InBracket(row.Name[prefix.Length..], projected));
@@ -100,7 +103,7 @@ namespace AnimeStudio.CLI
                 ["sceneId"] = scene,
                 ["mapId"] = map,
                 ["enemyId"] = enemy,
-                ["actors"] = new JArray(actors),
+                ["actors"] = new JArray(actors.Select(actor => actor.Id)),
                 ["itemId"] = itemId,
                 ["couponId"] = coupon,
                 ["dropTemplate"] = variant,
