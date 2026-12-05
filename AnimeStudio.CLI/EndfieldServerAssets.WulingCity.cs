@@ -8,7 +8,7 @@ namespace AnimeStudio.CLI
 {
     internal static partial class EndfieldServerAssets
     {
-        private static JObject WulingCity(string json, string story, JToken mission, JToken dialogs)
+        private static JObject WulingCity(string json, string tables, string story, JToken mission, JToken dialogs)
         {
             const string map = "map02_lv001", quest = "e5m1_q#20", condition = "67cdd32d";
             const string actor = "adaxier_map02_e5m1dukou", dialogue = "dlg_e5m1_6";
@@ -89,6 +89,7 @@ namespace AnimeStudio.CLI
                 ["questId"] = quest, ["conditionId"] = condition, ["scriptId"] = scriptId, ["slot"] = slot,
                 ["sceneId"] = 101, ["callback"] = callback, ["dialogId"] = wire, ["teleportId"] = teleport,
                 ["center"] = new JArray(center), ["rotation"] = new JArray(rotation), ["half"] = new JArray(half),
+                ["raft"] = WulingRaftVariable(json, tables, mission),
             };
 
             JObject Node(string list, int id, string kind) =>
@@ -100,6 +101,35 @@ namespace AnimeStudio.CLI
 
             static bool Includes(JObject split, JObject action) =>
                 ((JArray)split["_idList"]!).Any(id => (int?)id == (int?)action["_ID"]);
+        }
+
+        private static JObject WulingRaftVariable(string json, string tables, JToken mission)
+        {
+            const string key = "e5m1_adaxier_zhufa_state", quest = "e5m1_q#8", condition = "97da5257";
+            const string map = "map02_lv001";
+            const long raft = 10100020341;
+            var objective = Condition(mission, "e5m1", 8, 20, "CheckClientGlobalVar");
+            var declaration = Data(Path.Combine(tables, "GlobalVarTable.json"))[key];
+            var number = Data(Path.Combine(tables, "StrIdNumTable.json"))["client_game_var_string_id"]?["dic"]?[key];
+            if ((string?)objective["uniqueId"] != condition || (string?)Value(objective, "_key") != key ||
+                (int?)Value(objective, "_comparer") != 0 || (int?)Value(objective, "_targetValue") != 1 ||
+                (bool?)declaration?["bClientOp"] != true || (long?)declaration["defaultValue"] != 0 ||
+                (int?)number is not int wire)
+                throw new InvalidDataException("The first Wuling raft unlock must use the authored client game variable.");
+
+            var level = Data(Path.Combine(json, "LevelData", map, map + "_lv_data_sub_01.json"));
+            var configs = ((JArray)level["levelWideConfigs"]!).OfType<JArray>().SelectMany(section => ((JArray)section[1]).OfType<JArray>()).ToArray();
+            var placement = configs.Single(row => (long?)row[1]["bambooRaftLogicId"] == raft);
+            var docks = (JArray)configs.Single(row => (string?)row[0] == (string?)placement[0] &&
+                row[1]["bambooRaftDockInfo"] is JArray)[1]["bambooRaftDockInfo"]!;
+            if (docks.Count != 2 || docks.Any(dock =>
+                (string?)dock["filterCondition"]?["$type"] != "Beyond_Gameplay_SimpleConditionCheckGlobalVar" ||
+                (string?)dock["filterCondition"]?["globalVarName"] != key ||
+                (int?)dock["filterCondition"]?["compareOperator"] != 0 ||
+                (int?)dock["filterCondition"]?["compareTarget"] != 1))
+                throw new InvalidDataException("The Wuling docks no longer share the q8 client variable filter.");
+
+            return new JObject { ["questId"] = quest, ["conditionId"] = condition, ["variable"] = key, ["wireId"] = wire, ["value"] = 1 };
         }
     }
 }

@@ -529,7 +529,7 @@ namespace AnimeStudio.CLI
                 case "ValleyAndreHandoff":
                     return ValleyAndreHandoff(tableDir, jsonDir, storyDir);
                 case "WulingEntry":
-                    return WulingEntry(jsonDir, storyDir);
+                    return WulingEntry(jsonDir, tableDir, storyDir);
                 case "ValleyQinHandoff":
                     return ValleyQinHandoff(jsonDir, storyDir);
                 case "ValleyCommRepair":

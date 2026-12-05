@@ -8,7 +8,7 @@ namespace AnimeStudio.CLI
 {
     internal static partial class EndfieldServerAssets
     {
-        internal static JObject WulingEntry(string json, string story)
+        internal static JObject WulingEntry(string json, string tables, string story)
         {
             const string missionId = "e5m1";
             const string source = "base01_lv001";
@@ -137,7 +137,7 @@ namespace AnimeStudio.CLI
                         ["rotation"] = new JArray(CommVector(destinationLevel["m_playerInitRot"])),
                     },
                     ["firstWalk"] = firstWalk,
-                    ["city"] = WulingCity(json, story, mission, dialogs),
+                    ["city"] = WulingCity(json, tables, story, mission, dialogs),
                 },
             };
 
