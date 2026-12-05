@@ -10,41 +10,40 @@ namespace AnimeStudio.CLI
 {
     internal static partial class EndfieldServerAssets
     {
-        private static void AddValleyTartpeppers(
+        private sealed record StoryPlant(
+            string LevelId, int SceneId, string Layer, string Template, string Doodad, string Reward,
+            string Item, int Quantity, string Mission, string Quest, int ActorCount);
+
+        private static void AddStoryPlant(
             string json, JObject clusters, JToken core, IReadOnlyDictionary<string, JToken> variants,
-            JToken doodads, JToken rewards, IReadOnlyDictionary<string, JToken> registry)
+            JToken doodads, JToken rewards, IReadOnlyDictionary<string, JToken> registry, StoryPlant plant)
         {
-            const string alias = "int_doodad_corp_2";
-            const string doodadId = "picks_corp_2";
-            const string rewardId = "reward_doodad_corp_2";
-            const string scene = "map01_lv005";
-            const string gateQuest = "e2m1_q#3";
-            var file = Path.Combine(json, "LevelData", scene, scene + "_lv_data_sub_f1m10.json");
+            var file = Path.Combine(json, "LevelData", plant.LevelId, plant.LevelId + "_lv_data_sub_" + plant.Layer + ".json");
             if (!File.Exists(file)) return;
             var layer = Data(file);
-            var doodad = doodads[doodadId];
-            var reward = rewards[rewardId];
-            var props = variants.GetValueOrDefault(alias)?["diffProperties"] as JArray;
+            var doodad = doodads[plant.Doodad];
+            var reward = rewards[plant.Reward];
+            var props = variants.GetValueOrDefault(plant.Template)?["diffProperties"] as JArray;
             var trigger = ((JArray)core["componentList"]!).Single(row =>
                 (string?)row["$type"] == "Beyond_Gameplay_Core_TriggerObserverComponentData")["propertyList"] as JArray;
-            if ((int?)layer["levelIdNum"] != 34 || (string?)layer["sceneId"] != scene ||
+            if ((int?)layer["levelIdNum"] != plant.SceneId || (string?)layer["sceneId"] != plant.LevelId ||
                 props is not { Count: 1 } || (string?)props[0]["key"] != "doodad_id" ||
-                (string?)props[0]["value"]?["valueArray"]?[0]?["valueString"] != doodadId ||
+                (string?)props[0]["value"]?["valueArray"]?[0]?["valueString"] != plant.Doodad ||
                 (bool?)doodad?["isPickable"] != true || (bool?)doodad["isBreakable"] != false ||
-                doodad["pickableRewardId"] is not JArray { Count: 1 } drops || (string?)drops[0] != rewardId ||
+                doodad["pickableRewardId"] is not JArray { Count: 1 } drops || (string?)drops[0] != plant.Reward ||
                 reward?["itemBundles"] is not JArray { Count: 1 } items ||
-                (string?)items[0]["id"] != "item_plant_sp_2" || (int?)items[0]["count"] != 2 ||
+                (string?)items[0]["id"] != plant.Item || (int?)items[0]["count"] != plant.Quantity ||
                 reward["probItemBundles"] is not JArray { Count: 0 } || trigger == null)
-                throw new InvalidDataException("The Valley farm no longer has the authored Tartpepper pickup.");
+                throw new InvalidDataException($"The authored plant pickup {plant.Template} changed.");
 
             var radius = BitConverter.Int32BitsToSingle((int)Property("radius")[0]["valueBit64"]!);
             if (!float.IsFinite(radius) || radius <= 0 || (int?)Property("shape")[0]["valueBit64"] != 2 ||
                 Property("center").Count != 3 || Property("center").Any(row => (int?)row["valueBit64"] != 0))
-                throw new InvalidDataException("Tartpepper no longer uses the spherical interaction area.");
+                throw new InvalidDataException($"{plant.Template} no longer uses the spherical interaction area.");
 
             int count = 0;
             foreach (var actor in ((JArray)layer["interactives"]!).Where(actor =>
-                         (string?)actor["entityDataIdKey"] == alias && (int?)actor["createState"] == 0))
+                         (string?)actor["entityDataIdKey"] == plant.Template && (int?)actor["createState"] == 0))
             {
                 var id = (ulong)actor["levelLogicId"]!;
                 var text = id.ToString(CultureInfo.InvariantCulture);
@@ -54,21 +53,21 @@ namespace AnimeStudio.CLI
                     (bool?)actor["isLocked"] != false || (bool?)actor["isClientOnly"] != false ||
                     (string?)gate?["$type"] != "Beyond_Gameplay_SimpleConditionCheckQuestState" ||
                     (int?)gate["compareOperator"] != 0 || (int?)gate["compareTarget"] != 3 ||
-                    (string?)gate["questId"] != gateQuest || (string?)record?["detailId"] != alias ||
+                    (string?)gate["questId"] != plant.Quest || (string?)record?["detailId"] != plant.Template ||
                     !CommVectorMatches(CommVector(actor["position"]), CommVector(record["position"])))
-                    throw new InvalidDataException($"The visible Tartpepper {id} has changed ownership.");
+                    throw new InvalidDataException($"The visible plant {id} has changed ownership.");
                 clusters.Add(text, new JObject
                 {
-                    ["templateId"] = alias,
-                    ["rewardId"] = rewardId,
-                    ["missionId"] = "e2m1",
-                    ["questId"] = gateQuest,
+                    ["templateId"] = plant.Template,
+                    ["rewardId"] = plant.Reward,
+                    ["missionId"] = plant.Mission,
+                    ["questId"] = plant.Quest,
                     ["pickRadius"] = radius,
                 });
                 count++;
             }
-            if (count != 3)
-                throw new InvalidDataException("The Valley farm no longer has its three visible Tartpepper plants.");
+            if (count != plant.ActorCount)
+                throw new InvalidDataException($"{plant.LevelId} no longer has the expected visible {plant.Template} actors.");
 
             JArray Property(string key) =>
                 (JArray)trigger.Single(row => (string?)row["key"] == key)["value"]!["valueArray"]!;

@@ -42,9 +42,9 @@ namespace AnimeStudio.CLI
             var graphs = File.ReadLines(Path.Combine(story, EndfieldStoryGraphs.IndexFile))
                 .Where(line => !string.IsNullOrWhiteSpace(line)).Select(JObject.Parse)
                 .ToLookup(row => (string?)row["asset_name"], StringComparer.Ordinal);
-            var amberRice = Dialogue(5, 6, "tianmin_map02_v1d0d0_beforeMission", 2);
-            var seller = Dialogue(4, 5, "weiermolin_map02_default", 2);
-            var report = Dialogue(8, 7, "tianmin_map02_default", 2);
+            var amberRice = Dialogue(wulingMission, wuling, wulingLevel, 228, 5, 6, "tianmin_map02_v1d0d0_beforeMission", 2);
+            var seller = Dialogue(wulingMission, wuling, wulingLevel, 228, 4, 5, "weiermolin_map02_default", 2);
+            var report = Dialogue(wulingMission, wuling, wulingLevel, 228, 8, 7, "tianmin_map02_default", 2);
             const string rice = "item_plant_sp_4";
             const string seed = "item_plant_sp_seed_4";
             var questReward = (string)Pairs(wulingMission["questDic"], wuling).Single(row => row.Key == $"{wuling}_q#5").Value["rewardId"]!;
@@ -72,6 +72,13 @@ namespace AnimeStudio.CLI
             var valleyOptionalSeedQuest = StockGoal(valleyMission, valley, 15, 13, tartpepperSeed, "domain_1");
             SetValleySeedSeller(valleyShop, proxies, gameplay, valley, valleyLevel);
 
+            var valleyPlotTalk = Dialogue(valleyMission, valley, valleyLevel, 34, 5, 4, "weila_map01_f1m1002", 1);
+            var proxyFile = Path.Combine(gameplay, "NpcProxyTable.json");
+            var vera = Pairs(Data(proxyFile)["dataTable"], proxyFile).Single(row => row.Key == "weila_map01_f1m1002").Value;
+            if ((bool?)vera["overrideInteractRange"] != false || (bool?)vera["doPatrol"] != false)
+                throw new InvalidDataException("The Valley plot lesson no longer uses a stationary authored Vera offer.");
+            valleyPlotTalk["previewPosition"] = new JArray(CommVector(vera["position"]));
+
             var (valleySubmission, valleyReport) = ValleyTartpepperSubmission(tables, gameplay, valleyMission, registry, proxies, Graph("dlg_f1m10_2"));
             return new JObject
             {
@@ -85,7 +92,7 @@ namespace AnimeStudio.CLI
                     {
                         ["missionId"] = valley,
                         ["backpack"] = new JArray(Backpack(valleyMission, valley, 8, 11), valleySeedQuest, valleyOptionalSeedQuest),
-                        ["dialogues"] = new JArray(valleyReport),
+                        ["dialogues"] = new JArray(valleyReport, valleyPlotTalk),
                     },
                     new JObject
                     {
@@ -100,23 +107,23 @@ namespace AnimeStudio.CLI
 
             JObject Graph(string dialogId) => ReadDialogueGraph(story, graphs[dialogId].Single());
 
-            JObject Dialogue(int number, int predecessor, string proxyId, int slot)
+            JObject Dialogue(JToken mission, string missionId, string level, int scene, int number, int predecessor, string proxyId, int slot)
             {
-                var condition = Condition(wulingMission, wuling, number, predecessor, "CheckTalkOptionFinish");
+                var condition = Condition(mission, missionId, number, predecessor, "CheckTalkOptionFinish");
                 if ((int?)Value(condition, "_finishId") != -1 ||
                     (string?)Value(condition, "_dialogId") is not { Length: > 0 } name ||
                     (int?)registry[name] is not int dialogId)
-                    throw new InvalidDataException($"Invalid Wuling farming dialogue for q#{number}.");
+                    throw new InvalidDataException($"Invalid farming dialogue for q#{number}.");
 
                 var proxy = proxies[proxyId];
                 var placement = proxy?["placement"];
                 var variants = proxy?["dialogueVariants"];
                 if ((int?)proxy?["npcProxyType"] != 0 || (int?)proxy["proxyNumId"] is not int proxyNum ||
-                    (string?)placement?["levelId"] != wulingLevel || (int?)placement["createState"] != 0 ||
+                    (string?)placement?["levelId"] != level || (int?)placement["createState"] != 0 ||
                     (bool?)placement["controlByLevelScript"] != false ||
                     variants is not JArray choices || choices.Count < slot ||
                     (string?)choices[slot - 1]["dialogId"] != name)
-                    throw new InvalidDataException($"{proxyId} does not offer the Wuling farming dialogue {name}.");
+                    throw new InvalidDataException($"{proxyId} does not offer the farming dialogue {name}.");
 
                 var finishes = ((JArray)Graph(name)["nodes"]!).Where(node =>
                     (string?)node["$type"] == "Beyond.Gameplay.DialogTreeFinishNode" &&
@@ -125,8 +132,8 @@ namespace AnimeStudio.CLI
                 if (finishes.Length == 0)
                     throw new InvalidDataException($"{name} has no supported authored finish.");
 
-                var result = Objective(wuling, number, condition);
-                result.Add("sceneId", 228);
+                var result = Objective(missionId, number, condition);
+                result.Add("sceneId", scene);
                 result.Add("dialogId", dialogId);
                 result.Add("proxyId", proxyId);
                 result.Add("proxyNumId", proxyNum);
