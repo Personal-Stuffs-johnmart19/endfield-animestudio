@@ -95,6 +95,7 @@ namespace AnimeStudio.CLI
                 ["sourceCell"] = new JArray(before.x, before.z),
                 ["destinationCell"] = new JArray(after.x, after.z),
                 ["crossing"] = crossing,
+                ["crowd"] = OldDamCrowd(jsonDir, quests[sequence[0]]),
             };
             return result;
 
