@@ -8,16 +8,17 @@ namespace AnimeStudio.CLI
 {
     internal static partial class EndfieldServerAssets
     {
-        internal static JObject ExplorationTrial(string tableDir, string jsonDir)
+        internal static JObject ExplorationTrial(string tableDir, string jsonDir, bool second)
         {
-            const string id = "indie_levelcheck001";
-            const string series = "indie_group_levelcheck01";
-            const string mission = "m0m2";
+            var (id, series, mission, tier, entranceId, entranceState, encounter, clearQuest, leaveQuest, clearId, leaveId, leaveChild, monsterLevel) = second
+                ? ("indie_levelcheck002", "indie_group_levelcheck02", "m0m3", 5, 2100780002UL, 1, 27000010001UL,
+                    "m0m3_q#2", "m0m3_q#3", "252e7dc7", "181ab84c", "84826e89", 50)
+                : ("indie_levelcheck001", "indie_group_levelcheck01", "m0m2", 4, 2100780001UL, 0, 27000010000UL,
+                    "m0m2_q#1", "m0m2_q#2", "2bc1d464", "2e32ca2b", "7f12ccc6", 40);
             const string origin = "map01_lv001";
             const string arena = "indie_check001";
-            const ulong encounter = 27000010000;
+            const ulong exitId = 27000010000;
             const ulong intro = 27000000001;
-            const int tier = 4;
             const string templatePath = "LevelScriptTemplateData/LST_Check_Battle_Graph.json";
             const string task = "86662e83";
             const string condition = "3de45afa";
@@ -47,34 +48,38 @@ namespace AnimeStudio.CLI
                 (string?)dungeonSeries["id"] == series && (string?)Only(dungeonSeries["includeDungeonIds"]) == id &&
                 (int?)unlock["conditionType"] == 19 && (int?)unlock["compareOperator"] == 3 && (string?)unlock["gameMechanicsId"] == id &&
                 (string?)unlock["parameter"]?[0]?["valueStringList"]?[0] == mission && (int?)unlock["progressToCompare"] == 1 &&
-                (string?)Table("AdventureWorldLevelTable")["4"]?["missionId"] == mission, "dungeon or progression binding");
+                (string?)Table("AdventureWorldLevelTable")[tier.ToString(System.Globalization.CultureInfo.InvariantCulture)]?["missionId"] == mission, "dungeon or progression binding");
 
             var raw = Source($"MissionRuntimeAsset/{mission}.json");
             var metadata = Source($"MissionRuntimeAsset/{mission}_meta.json");
             Check((int?)raw["missionType"] == 7 && (int?)metadata["acceptMode"]?["mode"] == 2 &&
-                (string?)metadata["acceptMode"]?["levelId"] == origin && (string?)raw["rewardId"] == "reward_mission_m0m2" &&
+                (string?)metadata["acceptMode"]?["levelId"] == origin && (string?)raw["rewardId"] == "reward_mission_" + mission &&
                 raw["mainPathQuests"] is JArray { Count: 2 } path &&
-                (string?)path[0] == "m0m2_q#1" && (string?)path[1] == "m0m2_q#2", "mission metadata");
+                (string?)path[0] == clearQuest && (string?)path[1] == leaveQuest, "mission metadata");
             var quests = Pairs(raw["questDic"], mission).ToDictionary(pair => pair.Key, pair => pair.Value);
-            var clear = quests["m0m2_q#1"];
-            var leave = quests["m0m2_q#2"];
+            var clear = quests[clearQuest];
+            var leave = quests[leaveQuest];
             var clearCondition = Only(clear["objectiveList"])?["condition"];
             var leaveCondition = Only(leave["objectiveList"])?["condition"];
-            Check((string?)clearCondition?["$type"] == ServerPlaceholder && (string?)clearCondition["uniqueId"] == "2bc1d464" &&
+            Check((string?)clearCondition?["$type"] == ServerPlaceholder && (string?)clearCondition["uniqueId"] == clearId &&
                 (int?)clearCondition["_progressToCompare"]?["constValue"] == 1 && (string?)clear["rewardId"] == "" &&
-                (string?)Only(leave["prevQuestIdList"]) == "m0m2_q#1" && (string?)leave["rewardId"] == "" &&
-                (string?)leaveCondition?["uniqueId"] == "2e32ca2b" && (string?)leaveCondition["conditionEvalString"] == "not {0}" &&
+                (string?)Only(leave["prevQuestIdList"]) == clearQuest && (string?)leave["rewardId"] == "" &&
+                (string?)leaveCondition?["uniqueId"] == leaveId && (string?)leaveCondition["conditionEvalString"] == "not {0}" &&
+                (string?)Only(leaveCondition["subConditions"])?["uniqueId"] == leaveChild &&
                 (string?)Only(leaveCondition["subConditions"])?["$type"] == "Beyond.Gameplay.CheckPlayerInMap, Gameplay.Beyond" &&
                 (string?)Only(leaveCondition["subConditions"])?["_mapId"]?["constValue"] == arena, "quest objective chain");
 
-            var entry = ResourceActor(Layer(origin, "_sub_levelcheck_v1d4"), 2100780001, entranceTemplate, 0);
-            var exit = ResourceActor(Layer(arena, "_sub_battle"), encounter, exitTemplate, 1);
+            var entry = ResourceActor(Layer(origin, "_sub_levelcheck_v1d4"), entranceId, entranceTemplate, entranceState);
+            var exit = ResourceActor(Layer(arena, "_sub_battle"), exitId, exitTemplate, 1);
             string? EntrySeries(JToken actor)
             {
                 var components = (JArray)actor["componentProperties"]!;
                 return (string?)ResourceAtom(components.Single(row => (int?)row[0] == 243)[1], "system_inst_key")["valueString"];
             }
-            Check(EntrySeries(entry) == series, "entrance series");
+            var entryLock = entry["progressLockCondition"]!;
+            Check(EntrySeries(entry) == series && (string?)entryLock["$type"] == "Beyond_Gameplay_SimpleConditionCheckMissionState" &&
+                (string?)entryLock["missionId"] == mission && (int?)entryLock["compareOperator"] == 0 && (int?)entryLock["compareTarget"] == 2,
+                "entrance series and processing gate");
             var laterEntrances = new JArray();
             foreach (var (map, layerSuffix, actorId, state, ordinal) in new[]
             {
@@ -85,7 +90,7 @@ namespace AnimeStudio.CLI
             {
                 var actor = ResourceActor(Layer(map, layerSuffix), actorId, entranceTemplate, state);
                 Check(EntrySeries(actor) == $"indie_group_levelcheck0{ordinal}", "later trial entrance series");
-                laterEntrances.Add(actorId);
+                if (actorId != entranceId) laterEntrances.Add(actorId);
             }
             var entryDefinition = Source("Interactive/InteractiveData/data_int_system_dungeon_entry.json");
             var exitDefinition = Source("Interactive/InteractiveData/data_int_dungeon_exit.json");
@@ -100,14 +105,16 @@ namespace AnimeStudio.CLI
             var locator = ((JArray)layer["spawners"]!).Single(row => (ulong?)row["spawnerId"] == encounter);
             Check((string?)ResourceAtom(brief["properties"], "StartSubGame")["valueString"] == id &&
                 (ulong?)ResourceAtom(brief["properties"], "Encounter")["valueBit64"] == encounter &&
-                (ulong?)ResourceAtom(brief["properties"], "exitEntity")["valueBit64"] == encounter &&
+                (ulong?)ResourceAtom(brief["properties"], "exitEntity")["valueBit64"] == exitId &&
                 (ulong?)ResourceAtom(brief["properties"], "cam_Script")["valueBit64"] == intro &&
                 (ulong?)subgame["bindScriptId"] == encounter && (string?)subgame["modeId"] == "dungeon_default" &&
                 (bool?)subgame["allowReadProgressOnReenter"] == false && (string?)Only(subgame["mainTasks"])?["taskId"] == task &&
                 (string?)script["lstTemplatePath"] == "Data/Json/" + templatePath && (int?)script["startType"] == 1 &&
                 (ulong?)module?["id"] == encounter && (ulong?)module["spawnerId"] == encounter &&
                 (int?)module["activateMode"] == 2 && (int?)module["battlePart"]?["completeMode"] == 0 &&
-                (ulong?)locator["belongLevelScriptId"] == encounter, "arena and encounter bindings");
+                (ulong?)locator["belongLevelScriptId"] == encounter &&
+                (string?)ResourceAtom(brief["properties"], "startRadio")["valueString"] == (second ? "radio_m0m3_1" : "radio_m0m2_2") &&
+                (string?)ResourceAtom(brief["properties"], "finishRadio")["valueString"] == (second ? "radio_m0m3_2" : "radio_m0m2_3"), "arena and encounter bindings");
 
             var graph = Source(templatePath);
             var conditionData = ResourceTask(graph, task, condition, "CheckLsmEncounterCompleted");
@@ -134,7 +141,9 @@ namespace AnimeStudio.CLI
             var waves = ResourceDungeonWaves(Source($"SpawnerConfig/{arena}/{locator["configId"]}.json"), Table("EnemyTable"), Table("EnemyAttributeTemplateTable"));
             var wave = Only(waves)!;
             Check((int?)wave["id"] == 1 && (int?)wave["mode"] == 0 && (bool?)wave["hidden"] == false &&
-                wave["groups"] is JArray { Count: 4 } groups && groups.Sum(row => ((JArray)row["enemies"]!).Count) == 10,
+                wave["groups"] is JArray { Count: 4 } groups &&
+                groups.Select(row => ((JArray)row["enemies"]!).Count).SequenceEqual(new[] { 3, 3, 2, 2 }) &&
+                groups.SelectMany(row => (JArray)row["enemies"]!).All(enemy => (int?)enemy["level"] == monsterLevel),
                 "combat wave and its four groups");
             var waveGroups = (JArray)wave["groups"]!;
             Check(waveGroups.Select(row => (int)row["mode"]!).SequenceEqual(new[] { 1, 2, 2, 2 }) &&
