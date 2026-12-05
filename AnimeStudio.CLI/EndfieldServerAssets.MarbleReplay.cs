@@ -18,6 +18,8 @@ namespace AnimeStudio.CLI
         private const ulong MarbleSharedScript = 17500000001;
         private const ulong MarblePalecore = 17500000001;
         private const ulong MarblePalesent = 17500000005;
+        private const ulong MarbleRankTwoScript = 17500000003;
+        private const ulong MarbleRankTwoPalecore = 17500000003;
         private const string MarblePhaseEvent = "#a854c42f";
         private const string MarblePhaseAction = "2052ede0";
         private const string MarbleOpeningEvent = "#7b1bb40b";
@@ -100,33 +102,7 @@ namespace AnimeStudio.CLI
                 (bool?)open?["_waitForCallback"] != true || (bool?)open?["_withEventArgs"] != false)
                 throw new InvalidDataException("Marble's rank-I trigger, air wall and opening callback changed.");
 
-            var sharedMap = sharedScript["actionMap"]?["dataMap"];
-            var sharedNodes = ((JArray?)sharedMap?["actionList"] ?? new JArray()).ToDictionary(row => (int)row["_ID"]!);
-            var headers = (JArray?)sharedMap?["headerList"] ?? new JArray();
-            var death = headers.SingleOrDefault(row => (string?)row["$type"] == "Beyond_Gameplay_Actions_LevelEvent_OnSpecificEntityDie" &&
-                (ulong?)row["_filterEntity"]?["constValue"]?["logicId"] == MarblePalecore);
-            JToken? SharedNode(int? id) => id is int row && sharedNodes.TryGetValue(row, out var node) ? node : null;
-            var phaseSplit = SharedNode((int?)death?["_nextID"]);
-            var phaseNode = SharedNode((int?)Only(phaseSplit?["_idList"]));
-            var playsTransition = false;
-            for (var step = 0; step < 8 && phaseNode != null; step++)
-            {
-                if ((string?)phaseNode["$type"] == "Beyond_Gameplay_Actions_PlayCutsceneAction" &&
-                    (string?)phaseNode["_cutsceneId"]?["constValue"] == "cutscene_e3m5_2" &&
-                    (bool?)phaseNode["_shouldWaitForFinish"]?["constValue"] == true) playsTransition = true;
-                if ((string?)phaseNode["$type"] == "Beyond_Gameplay_Actions_CallServer") break;
-                phaseNode = SharedNode((int?)phaseNode["_nextID"]);
-            }
-            var finish = headers.SingleOrDefault(row => (string?)row["$type"] == "Beyond_Gameplay_Actions_LevelEvent_OnTeleportFinish" &&
-                (string?)row["actionId"]?["constValue"] == MarblePhaseAction);
-            var show = SharedNode((int?)finish?["_nextID"]);
-            var waitForEnemy = SharedNode((int?)SharedNode((int?)show?["_nextID"])?["_nextID"]);
-            if ((string?)phaseSplit?["$type"] != "Beyond_Gameplay_Actions_Split" || !playsTransition ||
-                (string?)phaseNode?["_eventName"]?["constValue"] != MarblePhaseEvent ||
-                (bool?)phaseNode?["_waitForCallback"] != true || (bool?)phaseNode?["_withEventArgs"] != false ||
-                (string?)waitForEnemy?["$type"] != "Beyond_Gameplay_Actions_WaitForEntityStart" ||
-                (ulong?)waitForEnemy?["_target"]?["constValue"]?["logicId"] != MarblePalesent)
-                throw new InvalidDataException("Marble's rank-I Palecore defeat, phase callback or Palesent finish action changed.");
+            ValidateMarbleHandoff(sharedScript, MarblePalecore, MarblePalesent, MarblePhaseEvent, MarblePhaseAction);
 
             var taskId = (string?)Only(instance?["mainTasks"])?["taskId"] ?? "";
             var task = Pairs(rankScript["taskMap"], scriptDir).SingleOrDefault(row => row.Key == taskId).Value;
@@ -173,29 +149,28 @@ namespace AnimeStudio.CLI
                     ["clearTask"] = taskId, ["clearCondition"] = clearCondition,
                     ["firstReward"] = reward, ["nextRank"] = rankTwo, ["nextCondition"] = nextConditionId,
                     ["rankTwoOpening"] = MarbleRankTwoOpening(tables, json, region, rankTwo),
+                    ["rankTwoFinish"] = MarbleRankTwoFinish(tables, json, region, sharedScript, rankTwo, (string?)series?["includeDungeonIds"]?[2]),
                 }
             };
         }
 
         private static JObject MarbleRankTwoOpening(string tables, string json, JToken region, string id)
         {
-            const ulong rankScriptId = 17500000003;
-            const ulong palecoreId = 17500000003;
             const string callback = "#ab98312c";
 
             var stage = Read(Path.Combine(tables, "DungeonTable.json"))[id];
             var instance = Read(Path.Combine(json, "GameplayConfig", "SubGameInstanceDataTable.json"))["dataTable"]?[id];
-            var enemy = (region["enemies"] as JArray)?.SingleOrDefault(row => (ulong?)row["levelLogicId"] == palecoreId);
+            var enemy = (region["enemies"] as JArray)?.SingleOrDefault(row => (ulong?)row["levelLogicId"] == MarbleRankTwoPalecore);
             if ((string?)stage?["dungeonId"] != id || (string?)stage?["dungeonCategory"] != "dungeon_bossrush" ||
                 (string?)stage?["dungeonSeriesId"] != MarbleSeries || (string?)stage?["levelId"] != MarbleOrigin ||
                 (string?)stage?["sceneId"] != MarbleArena || (int?)stage?["costStamina"] != 0 ||
                 (string?)instance?["id"] != id || (string?)instance?["modeId"] != "dungeon_bossrush" ||
-                (ulong?)instance?["bindScriptId"] != rankScriptId || (ulong?)instance?["subDataParentId"] != 17500000000 ||
+                (ulong?)instance?["bindScriptId"] != MarbleRankTwoScript || (ulong?)instance?["subDataParentId"] != 17500000000 ||
                 (string?)enemy?["entityDataIdKey"] != "eny_0061_palecore" || (int?)enemy?["level"] != 80 ||
                 (int?)enemy?["createState"] != 1)
                 throw new InvalidDataException("Marble rank II changed its stage ownership, rank graph or disabled Palecore placement.");
 
-            var rankScript = Data(Path.Combine(json, "LevelScriptData", MarbleArena, rankScriptId + ".json"));
+            var rankScript = Data(Path.Combine(json, "LevelScriptData", MarbleArena, MarbleRankTwoScript + ".json"));
             var volume = (rankScript["triggerVolumes"] as JArray)?.SingleOrDefault(row => (int?)row[0] == 80001)?[1];
             var shape = Only(volume?["shapeList"]);
             var map = rankScript["actionMap"]?["dataMap"];
@@ -209,7 +184,7 @@ namespace AnimeStudio.CLI
             var open = (split?["_idList"] as JArray)?.Values<int>().Select(row =>
                 actions.TryGetValue(row, out var action) ? action : null).SingleOrDefault(action =>
                 (string?)action?["$type"] == "Beyond_Gameplay_Actions_CallServer");
-            if ((ulong?)rankScript["scriptId"] != rankScriptId || (int?)volume?["slotId"] != 80001 ||
+            if ((ulong?)rankScript["scriptId"] != MarbleRankTwoScript || (int?)volume?["slotId"] != 80001 ||
                 (int?)volume?["triggerCountLimit"] != 1 || (bool?)volume?["waitSrvRes"] != false ||
                 (int?)shape?["shapeType"] != 1 || (float?)shape?["radius"] is not > 0 ||
                 (string?)wall?["$type"] != "Beyond_Gameplay_Actions_AirWallEnable" ||
@@ -222,10 +197,95 @@ namespace AnimeStudio.CLI
 
             return new JObject
             {
-                ["rankScript"] = rankScriptId, ["volume"] = (int)volume!["slotId"]!,
+                ["rankScript"] = MarbleRankTwoScript, ["volume"] = (int)volume!["slotId"]!,
                 ["volumeCenter"] = new JArray(CommVector(shape!["position"])), ["volumeRadius"] = (float)shape["radius"]!,
-                ["opening"] = callback, ["palecore"] = palecoreId, ["palecoreLevel"] = (int)enemy!["level"]!,
+                ["opening"] = callback, ["palecore"] = MarbleRankTwoPalecore, ["palecoreLevel"] = (int)enemy!["level"]!,
             };
+        }
+
+        private static JObject MarbleRankTwoFinish(string tables, string json, JToken region, JToken sharedScript, string id, string? rankThree)
+        {
+            const ulong palesentId = 17500000004;
+            const string phaseEvent = "#7890a357";
+            const string phaseAction = "40b58daf";
+
+            var stage = Read(Path.Combine(tables, "DungeonTable.json"))[id];
+            var instance = Read(Path.Combine(json, "GameplayConfig", "SubGameInstanceDataTable.json"))["dataTable"]?[id];
+            var enemy = (region["enemies"] as JArray)?.SingleOrDefault(row => (ulong?)row["levelLogicId"] == palesentId);
+            var scriptDir = Path.Combine(json, "LevelScriptData", MarbleArena);
+            var rankScript = Data(Path.Combine(scriptDir, MarbleRankTwoScript + ".json"));
+            var taskId = (string?)Only(instance?["mainTasks"])?["taskId"];
+            var task = Pairs(rankScript["taskMap"], scriptDir).SingleOrDefault(row => row.Key == taskId).Value;
+            var conditionRow = Only(task?["conditionDict"]);
+            var clearCondition = (string?)conditionRow?[0];
+            var condition = conditionRow?[1]?["condition"];
+            if ((string?)enemy?["entityDataIdKey"] != "eny_0052_palesent" || (int?)enemy?["level"] != 80 ||
+                (int?)enemy?["createState"] != 1 || (string?)Only(stage?["enemyIds"]) != "eny_0052_palesent" ||
+                (int?)Only(stage?["enemyLevels"]) != 80 || (bool?)instance?["hasTimer"] != true ||
+                (bool?)instance?["hasTimeLimit"] != false || taskId != "048bb2fa" || clearCondition != "a2309e82" ||
+                (bool?)task?["needManualCheck"] != false || (bool?)conditionRow?[1]?["isMainObjective"] != true ||
+                (string?)condition?["$type"] != "Beyond_Gameplay_CheckMonsterKilled" ||
+                (ulong?)Only(condition?["_enemyIds"]?["constValue"])?["logicId"] != palesentId ||
+                (int?)condition?["_targetValue"]?["constValue"] != 1)
+                throw new InvalidDataException("Marble rank II changed its Palesent, timer or terminal task.");
+
+            ValidateMarbleHandoff(sharedScript, MarbleRankTwoPalecore, palesentId, phaseEvent, phaseAction);
+
+            var mechanics = Read(Path.Combine(tables, "GameMechanicTable.json"));
+            var nextConditionId = (string?)Only(mechanics[rankThree ?? ""]?["conditionIds"]);
+            var nextCondition = Read(Path.Combine(tables, "GameMechanicConditionTable.json"))[nextConditionId ?? ""];
+            var reward = (string?)stage?["firstPassRewardId"];
+            var rewardRow = Read(Path.Combine(tables, "RewardTable.json"))[reward ?? ""];
+            if (rankThree != "dung01_bossrush03_03" || (int?)nextCondition?["conditionType"] != 5031 ||
+                (string?)nextCondition?["gameMechanicsId"] != rankThree ||
+                (string?)Only(Only(nextCondition?["parameter"])?["valueStringList"]) != id ||
+                (int?)nextCondition?["progressToCompare"] != 1 ||
+                (int?)stage?["hunterModeCostStamina"] != 0 || !string.IsNullOrEmpty((string?)stage?["hunterModeRewardId"]) ||
+                !string.IsNullOrEmpty((string?)stage?["rewardId"]) ||
+                reward != (string?)mechanics[id]?["firstPassRewardId"] ||
+                rewardRow?["itemBundles"] is not JArray { Count: 6 } bundles ||
+                bundles.Any(item => (int?)item["count"] is not > 0) ||
+                rewardRow["probItemBundles"] is not JArray { Count: 0 })
+                throw new InvalidDataException("Marble rank II changed its first-pass bundle or rank-III prerequisite.");
+
+            return new JObject
+            {
+                ["palesent"] = palesentId, ["palesentLevel"] = (int)enemy!["level"]!,
+                ["phaseEvent"] = phaseEvent, ["phaseAction"] = phaseAction,
+                ["clearTask"] = taskId, ["clearCondition"] = clearCondition, ["firstReward"] = reward,
+                ["nextRank"] = rankThree, ["nextCondition"] = nextConditionId,
+            };
+        }
+
+        private static void ValidateMarbleHandoff(JToken sharedScript, ulong palecore, ulong palesent, string phaseEvent, string phaseAction)
+        {
+            var sharedMap = sharedScript["actionMap"]?["dataMap"];
+            var sharedNodes = ((JArray?)sharedMap?["actionList"] ?? new JArray()).ToDictionary(row => (int)row["_ID"]!);
+            var headers = (JArray?)sharedMap?["headerList"] ?? new JArray();
+            var death = headers.SingleOrDefault(row => (string?)row["$type"] == "Beyond_Gameplay_Actions_LevelEvent_OnSpecificEntityDie" &&
+                (ulong?)row["_filterEntity"]?["constValue"]?["logicId"] == palecore);
+            JToken? SharedNode(int? id) => id is int row && sharedNodes.TryGetValue(row, out var node) ? node : null;
+            var phaseSplit = SharedNode((int?)death?["_nextID"]);
+            var phaseNode = SharedNode((int?)Only(phaseSplit?["_idList"]));
+            var playsTransition = false;
+            for (var step = 0; step < 8 && phaseNode != null; step++)
+            {
+                if ((string?)phaseNode["$type"] == "Beyond_Gameplay_Actions_PlayCutsceneAction" &&
+                    (string?)phaseNode["_cutsceneId"]?["constValue"] == "cutscene_e3m5_2" &&
+                    (bool?)phaseNode["_shouldWaitForFinish"]?["constValue"] == true) playsTransition = true;
+                if ((string?)phaseNode["$type"] == "Beyond_Gameplay_Actions_CallServer") break;
+                phaseNode = SharedNode((int?)phaseNode["_nextID"]);
+            }
+            var finish = headers.SingleOrDefault(row => (string?)row["$type"] == "Beyond_Gameplay_Actions_LevelEvent_OnTeleportFinish" &&
+                (string?)row["actionId"]?["constValue"] == phaseAction);
+            var show = SharedNode((int?)finish?["_nextID"]);
+            var waitForEnemy = SharedNode((int?)SharedNode((int?)show?["_nextID"])?["_nextID"]);
+            if ((string?)phaseSplit?["$type"] != "Beyond_Gameplay_Actions_Split" || !playsTransition ||
+                (string?)phaseNode?["_eventName"]?["constValue"] != phaseEvent ||
+                (bool?)phaseNode?["_waitForCallback"] != true || (bool?)phaseNode?["_withEventArgs"] != false ||
+                (string?)waitForEnemy?["$type"] != "Beyond_Gameplay_Actions_WaitForEntityStart" ||
+                (ulong?)waitForEnemy?["_target"]?["constValue"]?["logicId"] != palesent)
+                throw new InvalidDataException("Marble's Palecore defeat, phase callback or Palesent finish action changed.");
         }
     }
 }
