@@ -685,9 +685,9 @@ namespace AnimeStudio.CLI
             static bool RequiresCompletedQuest(JToken? condition, string quest) =>
                 ComparesCompleted(condition, "Beyond_Gameplay_SimpleConditionCheckQuestState") &&
                 (string?)condition?["questId"] == quest;
-            static bool RequiresCompletedMission(JToken? condition, string mission) =>
-                ComparesCompleted(condition, "Beyond_Gameplay_SimpleConditionCheckMissionState") &&
-                (string?)condition?["missionId"] == mission;
+            static bool AuditedMission(ulong scene, string? mission) => (scene, mission) is
+                (2, "e1m4") or (3, "e1m9") or (28, "e2m8d5" or "e3m3") or
+                (231, "e11m1" or "e11m8") or (233, "e7m1");
             static bool DirectPlacement(JToken interactive) =>
                 (int?)interactive["createState"] == 0 && (ulong?)interactive["belongLevelScriptId"] == 0 &&
                 (ulong?)interactive["dependencyGroupId"] == 0 && (bool?)interactive["isClientOnly"] == false;
@@ -698,13 +698,16 @@ namespace AnimeStudio.CLI
             {
                 var level = Data(file) as JObject ?? throw new InvalidDataException($"{file} is not a level.");
                 var levelId = Path.GetFileName(Path.GetDirectoryName(file));
-                var missionGate = levelId switch
+                var missionScene = levelId switch
                 {
-                    "map01_lv003" => (Scene: 3UL, Mission: "e1m9"),
-                    "map02_lv003" => (Scene: 233UL, Mission: "e7m1"),
-                    _ => (Scene: 0UL, Mission: "")
+                    "map01_lv002" => 2UL,
+                    "map01_lv003" => 3UL,
+                    "map01_lv007" => 28UL,
+                    "map02_lv008" => 231UL,
+                    "map02_lv003" => 233UL,
+                    _ => 0UL
                 };
-                if (levelId == "map02_lv002" || missionGate.Scene != 0)
+                if (levelId == "map02_lv002" || missionScene != 0)
                     scriptActors.UnionWith(level.SelectTokens("$..refWorldEntityIdList[*]").Select(id => (ulong)id));
                 foreach (var interactive in (JArray?)level["interactives"] ?? new JArray())
                 {
@@ -732,9 +735,10 @@ namespace AnimeStudio.CLI
                         {
                             if (levelId == "map02_lv002" && id / 100_000_000 == 228 && RequiresCompletedQuest(condition, "e5m3_q#3"))
                                 questLocks[id] = QuestLock("e5m3", "e5m3_q#3");
-                            else if (missionGate.Scene != 0 && id / 100_000_000 == missionGate.Scene &&
-                                RequiresCompletedMission(condition, missionGate.Mission))
-                                missionLocks[id] = missionGate.Mission;
+                            else if (missionScene != 0 && id / 100_000_000 == missionScene &&
+                                ComparesCompleted(condition, "Beyond_Gameplay_SimpleConditionCheckMissionState") &&
+                                (string?)condition?["missionId"] is { } mission && AuditedMission(missionScene, mission))
+                                missionLocks[id] = mission;
                         }
                     }
                 }

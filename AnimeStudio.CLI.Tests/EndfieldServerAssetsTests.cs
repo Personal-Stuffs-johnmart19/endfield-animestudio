@@ -242,6 +242,25 @@ internal static class EndfieldServerAssetsTests
             var both = (JObject)EndfieldServerAssets.InteractiveRewards(levelData)["missionLocks"]!;
             Expect(both.Count == 2 && (string)both["300001877"]! == "e1m9" && (string)both["23300000044"]! == "e7m1",
                 "the two audited mission families retain separate authored missions without scripted or other chests");
+            var valleyOutpostPath = Path.Combine(levelData, "map01_lv007", "map01_lv007_lv_data_sub_01.json");
+            var outpostActors = new JArray();
+            foreach (var (id, requiredMission) in new[] { (2800001460L, "e2m8d5"), (2800220007L, "e3m3"), (2800001461L, "e11m1") })
+            {
+                var actor = (JObject)valleyActor.DeepClone();
+                actor["levelLogicId"] = id;
+                actor["progressLockCondition"]!["missionId"] = requiredMission;
+                outpostActors.Add(actor);
+            }
+            Write(valleyOutpostPath, new JObject
+            {
+                ["$root"] = "Beyond_Gameplay_LevelData",
+                ["data"] = new JObject { ["interactives"] = outpostActors }
+            }.ToString());
+            var outpost = (JObject)EndfieldServerAssets.InteractiveRewards(levelData)["missionLocks"]!;
+            Expect(outpost.Count == 4 && (string)outpost["2800001460"]! == "e2m8d5" &&
+                (string)outpost["2800220007"]! == "e3m3" && outpost["2800001461"] == null,
+                "separate audited missions can gate chests in the same scene, without admitting another scene's mission");
+            File.Delete(valleyOutpostPath);
             File.Delete(wulingPath);
             File.Delete(valleyPath);
             var missions = (JObject)EndfieldServerAssets.MissionDefinitions(Path.Combine(platform, "files", "JsonData", "Data", "Json", "MissionRuntimeAsset"))["missions"]!;
