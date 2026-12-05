@@ -102,12 +102,34 @@ namespace AnimeStudio.CLI
                     "Wuling pipe junction research");
                 var routers = Table("FactoryLiquidRouterTable");
                 var connectors = Table("FactoryLiquidConnectorTable");
+                var valve = Node(conditionerId, wuling, liquid, true);
+                var valveNode = nodes[conditionerId]!;
+                const string valveTemplate = "log_pipe_conditioner";
+                const string valveItem = "item_log_pipe_conditioner";
+                var valveDef = Table("FactoryFluidValveTable")[valveTemplate]!;
+                var valveGrant = Only(valveNode["unlockReward"]);
+                var factoryConst = Table("FactoryConst");
+                Check(Strings(valveNode["preNode"]!).SequenceEqual(new[] { pipeId }) &&
+                    (int?)valveNode["action"]?["actionType"] == 0 &&
+                    (string?)valveGrant?["itemId"] == valveItem && (int?)valveGrant?["count"] == 0 &&
+                    (string?)machines[valveItem]?["techId"] == conditionerId &&
+                    (string?)logistics[valveItem]?["logisticId"] == valveTemplate &&
+                    (int?)itemTable[valveItem]?["maxBackpackStackCount"] == -1 && craft[valveTemplate] == null &&
+                    (string?)valveDef["id"] == valveTemplate &&
+                    (string?)valveDef["liquidUnitData"]?["itemId"] == valveItem &&
+                    (int?)valveDef["liquidUnitData"]?["msPerRound"] > 0 &&
+                    (int?)valveDef["liquidUnitData"]?["volume"] > 0 &&
+                    Only(valveDef["inputPorts"]) != null && Only(valveDef["outputPorts"]) != null &&
+                    (int?)factoryConst["facValveCountSliderStep"] > 0 &&
+                    (int?)factoryConst["facValveCountSliderMin"] > 0 &&
+                    (int?)factoryConst["facValveCountSliderMax"] >= (int?)factoryConst["facValveCountSliderMin"],
+                    "Wuling Pipe Control Port and quantity setting");
                 CheckJunction("log_pipe_splitter", routers, 1, 3, 6);
                 CheckJunction("log_pipe_converger", routers, 3, 1, 6);
                 CheckJunction("log_pipe_connector", connectors, 4, 4, 4);
                 wulingPlan["fluids"] = new JObject
                 {
-                    ["pump"] = pump, ["dumper"] = dumper, ["tank"] = tank,
+                    ["pump"] = pump, ["dumper"] = dumper, ["tank"] = tank, ["conditioner"] = valve,
                     ["junctions"] = new JObject { ["id"] = junction["id"], ["pointCost"] = (int)unlock["costPointCount"]! },
                 };
 
