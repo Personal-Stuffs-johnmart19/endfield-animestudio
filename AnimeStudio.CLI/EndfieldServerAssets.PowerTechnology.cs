@@ -157,7 +157,9 @@ namespace AnimeStudio.CLI
                 const string dismantlerId = "tech_jinlong_1_dismantler_1";
                 const string cleanerId = "tech_jinlong_2_liquid_cleaner_1";
                 var dismantler = ProcessingMachine(dismantlerId, liquid, "tech_jinlong_1_dumper_1", "dismantler_1", "item_bp_liquid_dismantler_1");
-                dismantler["production"] = DismantlerProduction((string)dismantler["recipe"]!);
+                var liquidRecipes = DismantlerProduction((string)dismantler["recipe"]!);
+                dismantler["production"] = liquidRecipes.Single(row => (string?)row["formulaId"] == "dismantler_copper_sewage_1").DeepClone();
+                dismantler["liquidRecipes"] = liquidRecipes;
                 var cleaner = ProcessingMachine(cleanerId, copper, dismantlerId, "liquid_cleaner_1", "item_bp_liquid_cleaner_1");
                 var flowRate = Node(flowRateId, wuling, acid, false, true);
                 var flowRateRow = nodes[flowRateId]!;
@@ -204,48 +206,60 @@ namespace AnimeStudio.CLI
                     return result;
                 }
 
-                JObject DismantlerProduction(string template)
+                JArray DismantlerProduction(string template)
                 {
                     const string mode = "liquid";
-                    const string formulaId = "dismantler_copper_sewage_1";
                     var craftModes = Table("FactoryMachineCrafterTable")[template]!;
                     var defaultMode = ((JArray)craftModes["modeMap"]!).Single(value => (string?)value["modeName"] == mode);
                     var groupId = (string)defaultMode["groupName"]!;
                     var group = Table("FactoryMachineCraftGroupTable")[groupId]!;
-                    var formula = Table("FactoryMachineCraftTable")[formulaId]!;
-                    var ingredient = Only(Only(formula["ingredients"])?["group"])!;
-                    var products = (JArray)Only(formula["outcomes"])?["group"]!;
+                    var formulas = Table("FactoryMachineCraftTable");
                     var items = Table("FactoryItemTable");
-                    var input = (string)ingredient["id"]!;
-                    var solid = products.Single(value => (int?)items[(string)value["id"]!]?["phaseType"] == 1);
-                    var liquid = products.Single(value => (int?)items[(string)value["id"]!]?["phaseType"] == 2);
-                    var liquidId = (string)liquid["id"]!;
-                    var bottle = Table("FullBottleTable")[input]!;
-                    var inputCount = (int)ingredient["count"]!;
-                    var outputCount = (int)solid["count"]!;
-                    var liquidCount = (int)liquid["count"]!;
+                    var bottles = Table("FullBottleTable");
                     var period = (int)group["msPerRound"]!;
-                    var rounds = (int)formula["progressRound"]!;
+                    var formulaIds = Strings(group["craftList"]!);
                     Check((bool?)craftModes["modeUnlockDefaultMap"]?[mode] == true && (bool?)defaultMode["isEnvMode"] == false &&
-                        Strings(group["craftList"]!).Contains(formulaId) && (string?)formula["machineId"] == template &&
-                        (string?)formula["formulaGroupId"] == groupId && (int?)formula["gasEnv"] == 0 &&
-                        (int?)formula["byproduct"]?["count"] == 0 && (int?)formula["totalProgress"] > 0 &&
-                        (int?)items[input]?["phaseType"] == 1 && products.Count == 2 &&
-                        (string?)bottle["emptyBottleId"] == (string?)solid["id"] && (string?)bottle["liquidId"] == liquidId &&
-                        inputCount > 0 && outputCount == inputCount && liquidCount == checked(inputCount * (int)bottle["liquidCapacity"]!) &&
-                        period > 0 && rounds > 0 &&
+                        period > 0 && formulaIds.Length > 0 && formulaIds.Distinct(StringComparer.Ordinal).Count() == formulaIds.Length &&
                         ((JArray)group["pipeIngredientBufferBinding"]!).Count == 0 &&
                         (int?)Only(Only(group["pipeOutcomeBufferBinding"])?["bindingPortIndices"]) == 6 &&
                         (int?)Only(Only(group["pipeOutcomeBufferBinding"])?["pipePortPhaseType"]) == 2,
-                        "Wuling Dismantler liquid-mode bottle recipe and pipe binding");
-                    return new JObject
+                        "Wuling Dismantler liquid mode and pipe binding");
+                    var result = new JArray(formulaIds.Select(Project));
+                    Check(result.Select(row => (string)row["input"]!).Distinct(StringComparer.Ordinal).Count() == result.Count,
+                        "Wuling Dismantler liquid mode selects a unique recipe per input");
+                    return result;
+
+                    JObject Project(string formulaId)
                     {
-                        ["mode"] = mode, ["group"] = groupId, ["formulaId"] = formulaId,
-                        ["input"] = input, ["inputCount"] = inputCount,
-                        ["output"] = solid["id"], ["outputCount"] = outputCount,
-                        ["liquid"] = liquidId, ["liquidCount"] = liquidCount,
-                        ["durationMs"] = checked(period * rounds), ["totalProgress"] = formula["totalProgress"],
-                    };
+                        var formula = formulas[formulaId]!;
+                        var ingredient = Only(Only(formula["ingredients"])?["group"])!;
+                        var products = (JArray)Only(formula["outcomes"])?["group"]!;
+                        var input = (string)ingredient["id"]!;
+                        var solid = products.Single(value => (int?)items[(string)value["id"]!]?["phaseType"] == 1);
+                        var liquid = products.Single(value => (int?)items[(string)value["id"]!]?["phaseType"] == 2);
+                        var liquidId = (string)liquid["id"]!;
+                        var bottle = bottles[input]!;
+                        var inputCount = (int)ingredient["count"]!;
+                        var outputCount = (int)solid["count"]!;
+                        var liquidCount = (int)liquid["count"]!;
+                        var rounds = (int)formula["progressRound"]!;
+                        Check((string?)formula["id"] == formulaId && (string?)formula["machineId"] == template &&
+                            (string?)formula["formulaGroupId"] == groupId && (int?)formula["gasEnv"] == 0 &&
+                            (int?)formula["byproduct"]?["count"] == 0 && (int?)formula["totalProgress"] > 0 &&
+                            (int?)items[input]?["phaseType"] == 1 && products.Count == 2 &&
+                            (string?)bottle["emptyBottleId"] == (string?)solid["id"] && (string?)bottle["liquidId"] == liquidId &&
+                            inputCount > 0 && outputCount == inputCount && liquidCount == checked(inputCount * (int)bottle["liquidCapacity"]!) &&
+                            rounds > 0,
+                            $"Wuling Dismantler liquid recipe {formulaId}");
+                        return new JObject
+                        {
+                            ["mode"] = mode, ["group"] = groupId, ["formulaId"] = formulaId,
+                            ["input"] = input, ["inputCount"] = inputCount,
+                            ["output"] = solid["id"], ["outputCount"] = outputCount,
+                            ["liquid"] = liquidId, ["liquidCount"] = liquidCount,
+                            ["durationMs"] = checked(period * rounds), ["totalProgress"] = formula["totalProgress"],
+                        };
+                    }
                 }
 
                 JObject ResearchMachine(string nodeId, string layer, string previous, string recipeId, bool hidden, string? blueprintId = null)
