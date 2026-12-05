@@ -150,6 +150,22 @@ internal static class EndfieldServerAssetsTests
                 """);
             Expect(Throws(() => EndfieldServerAssets.InteractiveRewards(levelData)), "an instance naming two rewards fails");
             File.Delete(Path.Combine(levelData, "map01", "map01_lv_data_sub_02.json"));
+            var chestPath = Path.Combine(levelData, "map02_lv001", "map02_lv001_lv_data_sub_01.json");
+            var chestLevel = JObject.Parse("""
+                {"$root":"Beyond_Gameplay_LevelData","data":{"interactives":[{
+                  "levelLogicId":10100023213,"entityDataIdKey":"int_trchest_equip","createState":0,
+                  "belongLevelScriptId":0,"dependencyGroupId":0,"isClientOnly":false,
+                  "progressLockCondition":{"$type":"Beyond_Gameplay_SimpleConditionCheckQuestState","compareOperator":0,"compareTarget":3,"questId":"e5m1_q#4"},
+                  "properties":[{"key":"reward_id","value":{"type":7,"valueArray":[{"valueString":"reward_gear"}]}}]
+                }]}}
+                """);
+            Write(chestPath, chestLevel.ToString());
+            var chestRewards = EndfieldServerAssets.InteractiveRewards(levelData);
+            Expect((string)chestRewards["gearChestQuestLocks"]!["10100023213"]! == "e5m1_q#4", "gear chest retains its authored quest lock");
+            chestLevel["data"]!["interactives"]![0]!["progressLockCondition"]!["compareOperator"] = 1;
+            Write(chestPath, chestLevel.ToString());
+            Expect(Throws(() => EndfieldServerAssets.InteractiveRewards(levelData)), "changed gear chest admission fails export");
+            File.Delete(chestPath);
             var missions = (JObject)EndfieldServerAssets.MissionDefinitions(Path.Combine(platform, "files", "JsonData", "Data", "Json", "MissionRuntimeAsset"))["missions"]!;
             var mission = (JObject)missions["x1m1"]!;
             Expect(missions.Count == 1 && (int)mission["acceptMode"]! == 3 && (string)mission["acceptLevelId"]! == "map02" && (string)mission["rewardId"]! == "reward_mission_x1m1",

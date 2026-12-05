@@ -43,7 +43,7 @@ namespace AnimeStudio.CLI
             ["ExplorationTrialFour.json"] = "Fourth Exploration Level trial, independent portal requirement and authored spawner groups",
             ["AuthorityLevelRewards.json"] = "Permanent Authority Level Rewards calendar, stages, thresholds and fixed rewards",
             ["InteractiveTemplates.json"] = "Interactive/InteractiveData/*.json: each template's (and variant's) saved properties",
-            ["InteractiveRewards.json"] = "LevelData/**/*.json: each placed interactive's reward_id property (chests, collectibles)",
+            ["InteractiveRewards.json"] = "LevelData/**/*.json: reward_id and Wuling Core gear chest progression locks",
             ["DoodadHarvest.json"] = "Valley and Wuling placements, interactive variants, doodad groups and rewards: standalone ore clusters",
             ["MissionDefinitions.json"] = "MissionRuntimeAsset/*.json and *_meta.json: each mission's accept mode, rewards and quest graph",
             ["QuestArrivals.json"] = "MissionRuntimeAsset and MissionAreaTable: verified server-owned arrival areas",
@@ -648,11 +648,13 @@ namespace AnimeStudio.CLI
         /// <summary>
         /// The <c>reward_id</c> property of every interactive placed in the levels (treasure chests, collectibles),
         /// keyed by the instance's <c>levelLogicId</c>: <c>{"rewardIds": {"2100010036": "reward_eco_…"}}</c>. An
-        /// instance placed twice must name the same reward.
+        /// instance placed twice must name the same reward. The Wuling Core gear chest
+        /// cohort also retains its authored progression lock.
         /// </summary>
         internal static JObject InteractiveRewards(string levelDataDir)
         {
             var rewards = new SortedDictionary<ulong, string>();
+            var gearChestQuestLocks = new SortedDictionary<ulong, string>();
             foreach (var file in Directory.EnumerateFiles(levelDataDir, "*.json", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal))
             {
                 var level = Data(file) as JObject ?? throw new InvalidDataException($"{file} is not a level.");
@@ -670,10 +672,23 @@ namespace AnimeStudio.CLI
                         if (rewards.TryGetValue(id, out var known) && known != reward)
                             throw new InvalidDataException($"Interactive {id} names both {known} and {reward}.");
                         rewards[id] = reward;
+                        if (id / 100_000_000 == 101 && (string?)interactive["entityDataIdKey"] == "int_trchest_equip")
+                        {
+                            var condition = interactive["progressLockCondition"];
+                            if ((string?)condition?["$type"] != "Beyond_Gameplay_SimpleConditionCheckQuestState" ||
+                                (int?)condition?["compareOperator"] != 0 || (int?)condition?["compareTarget"] != 3 ||
+                                (string?)condition?["questId"] != "e5m1_q#4" ||
+                                (int?)interactive["createState"] != 0 || (ulong?)interactive["belongLevelScriptId"] != 0 ||
+                                (ulong?)interactive["dependencyGroupId"] != 0 || (bool?)interactive["isClientOnly"] != false)
+                                throw new InvalidDataException($"{file}: the Wuling Core gear chest admission changed for actor {id}.");
+                            gearChestQuestLocks[id] = (string)condition!["questId"]!;
+                        }
                     }
                 }
             }
-            return new JObject(new JProperty("rewardIds", new JObject(rewards.Select(r => new JProperty(r.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), r.Value)))));
+            JObject ByActor(SortedDictionary<ulong, string> rows) =>
+                new JObject(rows.Select(row => new JProperty(row.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), row.Value)));
+            return new JObject { ["rewardIds"] = ByActor(rewards), ["gearChestQuestLocks"] = ByActor(gearChestQuestLocks) };
         }
 
         private const string ServerPlaceholder = "Beyond.Gameplay.GameConditionServerPlaceHolder, Gameplay.Beyond";
