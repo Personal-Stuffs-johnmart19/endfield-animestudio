@@ -87,7 +87,7 @@ namespace AnimeStudio.CLI
             var mushroomTask = Condition(power, "03a00a4d", "2b1f45f2", "InteractiveCheckInt");
             var poweredTask = Condition(opening, "c232ab68", "c21931c6", "CheckLevelScriptPropertyBool");
             const string graphError = "The Old Dam Adventure native opening or powered-performance graph changed.";
-            if ((int?)powerArea?["type"] != 2 || (int?)openingArea?["type"] != 2 || (int?)triggerArea?["shapeType"] != 2)
+            if ((int?)powerArea?["type"] != 2 || (int?)openingArea?["type"] != 2 || (int?)triggerArea?["shapeType"] != 1)
                 throw new InvalidDataException(graphError);
             if ((bool?)volume?["waitSrvRes"] != false || (int?)volume?["triggerCountLimit"] != 1)
                 throw new InvalidDataException(graphError);
@@ -118,7 +118,8 @@ namespace AnimeStudio.CLI
             {
                 ["missionId"] = missionId, ["questId"] = questId, ["traceProperty"] = 5,
                 ["questScript"] = questScript, ["openingEvent"] = "#c63abd91", ["openingSlot"] = 80001,
-                ["openingCenter"] = Vector(triggerArea, "position"), ["openingRadius"] = (float)triggerArea!["radius"]!,
+                ["openingCenter"] = Vector(triggerArea, "position"), ["openingRotation"] = Vector(triggerArea, "rotation"),
+                ["openingHalf"] = new JArray(MaymayVector(triggerArea?["size"], "Old Dam Adventure opening size").Select(value => value * 0.5f)),
                 ["questCenter"] = Vector(openingArea, "offset"), ["questRadius"] = (float)openingArea!["radius"]!,
                 ["mushroomId"] = mushroomId, ["doorId"] = doorId, ["mushroomStateProperty"] = 1, ["mushroomMapKey"] = 554,
                 ["doorStateProperty"] = 1, ["powerFlagProperty"] = 6,
