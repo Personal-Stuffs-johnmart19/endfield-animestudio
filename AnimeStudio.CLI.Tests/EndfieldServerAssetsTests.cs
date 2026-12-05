@@ -7,6 +7,31 @@ using Newtonsoft.Json.Linq;
 /// <summary>export-server-assets on a synthetic platform folder: declared types drive the conversion, configs merge.</summary>
 internal static class EndfieldServerAssetsTests
 {
+    private static void TestEnemyPlacements(string root)
+    {
+        var json = Path.Combine(root, "enemy-placements");
+        var registry = Path.Combine(json, "GameplayConfig", "WorldEntityRegistry.json");
+        Write(registry, """
+            {"worldEntityBriefInfos":{"2100000001":{"entityType":16,"detailId":"enemy_a"},"2100000002":{"entityType":16,"detailId":"enemy_b"}}}
+            """);
+        var main = Path.Combine(json, "LevelData", "sample", "sample_lv_data.json");
+        var sub = Path.Combine(json, "LevelData", "sample", "sample_lv_data_sub_mission.json");
+        Write(main, """
+            {"levelIdNum":21,"enemies":[{"levelLogicId":2100000001,"entityDataIdKey":"enemy_a","createState":0,"level":15}]}
+            """);
+        Write(sub, """
+            {"$root":"LevelData","data":{"levelIdNum":21,"enemies":[{"levelLogicId":2100000002,"entityDataIdKey":"enemy_b","createState":1,"level":80}]}}
+            """);
+        var rows = (JObject)EndfieldServerAssets.EnemyPlacements(json)["enemies"]!;
+        Expect(rows.Count == 2, "enemy placements include sublevels");
+        Expect((int?)rows["2100000001"]?["level"] == 15, "enemy placement keeps the authored level");
+        Expect((int?)rows["2100000002"]?["createState"] == 1, "enemy placement keeps its initial create state");
+        File.Copy(main, sub, true);
+        Expect(Throws(() => EndfieldServerAssets.EnemyPlacements(json)), "duplicate enemy placements fail");
+        File.Delete(sub);
+        Expect(Throws(() => EndfieldServerAssets.EnemyPlacements(json)), "unmatched enemy registry rows fail");
+    }
+
     public static void Run()
     {
         var root = Path.Combine(Path.GetTempPath(), "animestudio-server-assets-" + Guid.NewGuid().ToString("N"));
@@ -18,6 +43,7 @@ internal static class EndfieldServerAssetsTests
             TestQuestGuideRoutes(root, platform);
             TestValleyMapGuideRoute(root);
             TestDoodadHarvest(root);
+            TestEnemyPlacements(root);
             TestFactoryLiquidBodies(root);
             TestFactoryPlots(root);
             TestQuestArrivals(root);

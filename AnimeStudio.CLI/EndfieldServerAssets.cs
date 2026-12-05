@@ -32,6 +32,7 @@ namespace AnimeStudio.CLI
             ["MapMarkDataTable.json"] = "GameplayConfig/LevelMapMark.json",
             ["TeleportValidationDataTable.json"] = "GameplayConfig/*TeleportValidationDataTable.json, merged",
             ["WorldEntityRegistry.json"] = "GameplayConfig/WorldEntityRegistry.json",
+            ["EnemyPlacements.json"] = "LevelData/**/*.json and WorldEntityRegistry: placed enemy levels and initial create states",
             ["InteractiveTemplates.json"] = "Interactive/InteractiveData/*.json: each template's (and variant's) saved properties",
             ["InteractiveRewards.json"] = "LevelData/**/*.json: each placed interactive's reward_id property (chests, collectibles)",
             ["DoodadHarvest.json"] = "Valley placements, interactive variants, doodad groups and rewards: standalone ore clusters",
@@ -91,7 +92,8 @@ namespace AnimeStudio.CLI
                                             type), I18nText as English text, float fields as shortest binary32 text
               assets/configs/<Name>.json    LevelConfigTable (LevelConfig/*), MapMarkDataTable (LevelMapMark),
                                             TeleportValidationDataTable (all *TeleportValidationDataTable files
-                                            merged), WorldEntityRegistry, InteractiveTemplates (each interactive
+                                            merged), WorldEntityRegistry, EnemyPlacements (placed enemy levels and create states),
+                                            InteractiveTemplates (each interactive
                                             template's and variant's saved properties: name, id, type, default),
                                             InteractiveRewards (each placed interactive's reward_id, from LevelData),
                                             DoodadHarvest (standalone Valley ore clusters, rewards and quest gates),
@@ -430,6 +432,8 @@ namespace AnimeStudio.CLI
                     return Data(Path.Combine(jsonDir, "GameplayConfig", "LevelMapMark.json"));
                 case "WorldEntityRegistry":
                     return Data(Path.Combine(jsonDir, "GameplayConfig", "WorldEntityRegistry.json"));
+                case "EnemyPlacements":
+                    return EnemyPlacements(jsonDir);
                 case "InteractiveTemplates":
                     return InteractiveTemplates(Path.Combine(jsonDir, "Interactive", "InteractiveData"));
                 case "InteractiveRewards":
