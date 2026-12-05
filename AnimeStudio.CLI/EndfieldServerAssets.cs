@@ -853,14 +853,23 @@ namespace AnimeStudio.CLI
                     var parameters = (JArray)node["contentParam"]!;
                     var missionLinkOnly = linkMission.Length != 0 && parameters.Count == 1 &&
                         parameters[0].Type == JTokenType.String && (string?)parameters[0] == linkMission;
-                    nodes.Add(entry.Name, new JObject
+                    int contentType = (int)node["contentType"]!;
+                    var exported = new JObject
                     {
-                        ["contentType"] = (int)node["contentType"]!, ["next"] = next, ["terminal"] = terminal,
+                        ["contentType"] = contentType, ["next"] = next, ["terminal"] = terminal,
                         ["optionType"] = (int)node["optionType"]!, ["choices"] = choices, ["restrictedChoices"] = restricted,
                         ["hasExtraParameters"] = ((string)node["contentParams"]!).Length != 0 || (parameters.Count != 0 && !missionLinkOnly),
                         ["linkMissionId"] = linkMission, ["linkRewardId"] = (string)node["linkRewardId"]!,
                         ["missionLinkOnly"] = missionLinkOnly,
-                    });
+                    };
+                    // SNSContentPic renders this parameter from the client's sprite atlas.
+                    // Preserve the one-key case without authorizing links or server effects.
+                    if (contentType == 2 && parameters.Count == 1 &&
+                        parameters[0].Type == JTokenType.String && (string?)parameters[0] is { Length: > 0 } sprite &&
+                        ((string)node["contentParams"]!).Length == 0 && linkMission.Length == 0 &&
+                        ((string)node["linkRewardId"]!).Length == 0)
+                        exported["staticPicture"] = sprite;
+                    nodes.Add(entry.Name, exported);
                 }
                 dialogs.Add(row.Name, new JObject
                 {
