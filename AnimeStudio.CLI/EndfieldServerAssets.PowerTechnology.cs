@@ -62,6 +62,14 @@ namespace AnimeStudio.CLI
                 wulingPlan = new JObject { ["plan"] = Plan(wuling) };
                 wulingPlan["liquid"] = Layer(liquid, wuling, "");
                 wulingPlan["automaticPower"] = Node(automatic, wuling, liquid, true);
+                var liquidDefaults = Strings(layers[liquid]!["techIds"]!)
+                    .Where(id => (bool?)nodes[id]?["alreadyUnlock"] == true)
+                    .Select(id => (string)Node(id, wuling, liquid, true)["id"]!)
+                    .ToArray();
+                Check(liquidDefaults.Contains(automatic) &&
+                    liquidDefaults.Distinct(StringComparer.Ordinal).Count() == liquidDefaults.Length,
+                    "Wuling liquid layer default technologies");
+                wulingPlan["liquidDefaults"] = new JArray(liquidDefaults);
                 Check((string?)machines["item_port_power_pole_3"]?["techId"] == automatic &&
                     (string?)machines["item_port_power_diffuser_2"]?["techId"] == automatic, "Wuling automatic power technology");
             }
