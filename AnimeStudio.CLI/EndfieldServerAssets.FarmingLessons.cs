@@ -62,6 +62,7 @@ namespace AnimeStudio.CLI
             return new JObject
             {
                 ["seedShop"] = seedShop,
+                ["valleyIntro"] = ValleyFarmingIntro(json, valleyMission, registry, Graph("dlg_f1m10_1")),
                 ["routes"] = new JArray
                 {
                     new JObject
