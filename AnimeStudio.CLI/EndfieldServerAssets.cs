@@ -14,7 +14,7 @@ namespace AnimeStudio.CLI
     /// <summary>
     /// <c>export-server-assets</c>: writes the client data a LR-S style server reads, in that server's layout, from a
     /// published resources platform folder (<c>export-resources</c> output). Tables become
-    /// <c>assets/tables/&lt;Table&gt;.json</c>: maps as <c>[{"Key": …, "Value": …}]</c> lists with the declared key type,
+    /// <c>assets/tables/&lt;Table&gt;.json</c>: maps as <c>[{"Key": вЂ¦, "Value": вЂ¦}]</c> lists with the declared key type,
     /// <c>I18nText</c> as its English string, <c>float</c> fields as their shortest binary32 text. Configs become
     /// <c>assets/configs/&lt;Name&gt;.json</c> from the MemoryPack JSON they are built from. Types come from the table
     /// schemas the export carries, not from the values.
@@ -90,7 +90,7 @@ namespace AnimeStudio.CLI
             ["FactoryPowerTechnology.json"] = "AIC Plan power conditions and Thermal Bank technology prerequisites",
             ["PrologueBattlefield.json"] = "Cold Start battlefield enter volumes, owned spawners, cannon sequence, and native clear condition",
             ["PrologueBattlefieldApproach.json"] = "Cold Start lea and Travel Pole approach to the battlefield",
-            ["ValleyRopeApproach.json"] = "Valley lower and upper rope arrival bounds",
+            ["ValleyRopeApproach.json"] = "Valley rope and base arrival bounds",
             ["ValleyRopeObservation.json"] = "Valley base observation camera approaches and callbacks",
             ["ValleyStagger.json"] = "Valley stagger lesson fixed actor, authored stages and callbacks",
             ["ValleyOpeningApproach.json"] = "Valley opening one-shot approach and stagger-area arrival",
@@ -148,7 +148,7 @@ namespace AnimeStudio.CLI
                                             ValleyCommFinale (communications debrief, farewell and equipment guides),
                                             ValleyBridgeEncounter (bridge approach, fixed combat and aftermath gate),
                                             ValleyBridgeAftermath (bridge stage-two sequence and teleport landing),
-                                            ValleyRopeApproach (lower and upper Valley rope arrivals),
+                                            ValleyRopeApproach (Valley rope and base arrivals),
                                             ValleyRopeObservation (both early Valley observation routes),
                                             ValleyStagger (Valley stagger lesson actor and task),
                                             ValleyOpeningApproach (early Valley approach callback and stagger-area arrival),
@@ -346,7 +346,7 @@ namespace AnimeStudio.CLI
         /// <summary>
         /// The tables and configs the server's code names: every <c>"&lt;Name&gt;.json"</c> in <c>gamesv/src/Assets.zig</c> and
         /// <c>gamesv/src/Assets/**/*.zig</c> (under <c>Assets/Tables</c> a table, elsewhere a config). A file whose root is the
-        /// struct of a file (<c>pub const file = "…";</c> at the start of a line) also gives the top-level fields without a
+        /// struct of a file (<c>pub const file = "вЂ¦";</c> at the start of a line) also gives the top-level fields without a
         /// default, which <c>std.json</c> requires in every row.
         /// </summary>
         internal static IReadOnlyList<Declaration> Declarations(string server)
@@ -1328,7 +1328,7 @@ namespace AnimeStudio.CLI
             }
         }
 
-        /// <summary>A MemoryPack JSON file's value: the <c>data</c> of a <c>{"$root": type, "data": …}</c> wrapper, or the file itself.</summary>
+        /// <summary>A MemoryPack JSON file's value: the <c>data</c> of a <c>{"$root": type, "data": вЂ¦}</c> wrapper, or the file itself.</summary>
         private static JToken Data(string path)
         {
             var token = Read(path);

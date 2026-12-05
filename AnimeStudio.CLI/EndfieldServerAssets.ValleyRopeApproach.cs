@@ -13,6 +13,7 @@ namespace AnimeStudio.CLI
             const string level = "map01_lv001", questId = "e1m1_q#34", conditionId = "39552489", areaId = "e1m1_rope";
             const string reach = "Beyond.Gameplay.ReachDestination, Gameplay.Beyond";
             const string upperQuest = "e1m1_q#04", upperCondition = "69b3eff8", upperAreaId = "e1m1_04";
+            const string baseQuest = "e1m1_q#25", baseCondition = "61d4c6e1", baseAreaId = "e1m1_003";
             const int scene = 21;
             const ulong lowerId = 2100021147, upperId = 2100021148;
             var story = Data(Path.Combine(json, "MissionRuntimeAsset", "e1m1.json"));
@@ -33,27 +34,33 @@ namespace AnimeStudio.CLI
                 (string?)next?["rewardId"] != "" || (int?)next?["objectiveConditionNum"] != 1 ||
                 (string?)Only(next?["prevQuestIdList"]) != questId || !MainCondition(nextCondition, upperCondition, reach) ||
                 (string?)nextCondition?["_areaId"]?["constValue"] != upperAreaId || (string?)nextCondition?["_mapId"]?["constValue"] != level ||
-                (string?)upperTracking?["sceneId"] != level || (string?)upperTracking?["missionAreaId"] != upperAreaId ||
-                (string?)Only(quests?["e1m1_q#25"]?["prevQuestIdList"]) != upperQuest)
+                (string?)upperTracking?["sceneId"] != level || (string?)upperTracking?["missionAreaId"] != upperAreaId)
                 throw Changed("lower arrival and following upper approach");
+
+            var baseRow = quests?[baseQuest];
+            var baseObjective = Only(baseRow?["objectiveList"]);
+            var baseGoal = baseObjective?["condition"];
+            var baseTracking = Only(baseObjective?["trackingInfoList"]);
+            var switchQuest = quests?["e1m1_q#26"];
+            if ((string?)baseRow?["rewardId"] != "" || (int?)baseRow?["objectiveConditionNum"] != 1 ||
+                (string?)Only(baseRow?["prevQuestIdList"]) != upperQuest || !MainCondition(baseGoal, baseCondition, reach) ||
+                (string?)baseGoal?["_areaId"]?["constValue"] != baseAreaId || (string?)baseGoal?["_mapId"]?["constValue"] != level ||
+                (string?)baseTracking?["sceneId"] != level || (string?)baseTracking?["missionAreaId"] != baseAreaId ||
+                (string?)Only(switchQuest?["prevQuestIdList"]) != baseQuest ||
+                !MainCondition(Only(switchQuest?["objectiveList"])?["condition"], "bd63f63a", ServerPlaceholder))
+                throw Changed("base arrival and switch prerequisite");
 
             var areas = Data(Path.Combine(json, "GameplayConfig", "MissionAreaTable.json"))["m_areas"]?[scene.ToString()];
             var area = areas?[areaId];
             var shape = area?["shape"];
             var radius = (float?)shape?["radius"] ?? 0f;
             var center = CommVector(shape?["position"]);
-            var upper = areas?[upperAreaId];
-            var upperShape = upper?["shape"];
-            var upperCenter = CommVector(upperShape?["position"]);
-            var upperHalf = CommVector(upperShape?["size"]).Select(value => value * 0.5f).ToArray();
-            var upperAngles = CommVector(upperShape?["eulerAngles"]);
+            var (upperCenter, upperHalf, upperYaw) = WalkBox(upperAreaId);
+            var (baseCenter, baseHalf, baseYaw) = WalkBox(baseAreaId);
             if ((string?)area?["missionAreaId"] != areaId || (ulong?)area?["subDataParentId"] != 2100050000 ||
                 (bool?)area?["activeOnTravelLine"] != false || (int?)shape?["type"] != 2 ||
-                !(radius > 0 && float.IsFinite(radius)) || (int?)upperShape?["type"] != 1 ||
-                (string?)upper?["missionAreaId"] != upperAreaId || (bool?)upper?["activeOnTravelLine"] != false ||
-                (ulong?)upper?["subDataParentId"] != 2100050000 || upperHalf.Any(value => value <= 0) ||
-                upperAngles[0] != 0 || upperAngles[2] != 0)
-                throw Changed("ordinary lower sphere and upper area");
+                !(radius > 0 && float.IsFinite(radius)))
+                throw Changed("ordinary lower sphere");
 
             var layer = Data(Path.Combine(json, "LevelData", level, level + "_lv_data_sub_02.json"));
             var interactives = layer["interactives"] as JArray;
@@ -71,9 +78,27 @@ namespace AnimeStudio.CLI
                 ["upper"] = new JObject
                 {
                     ["questId"] = upperQuest, ["conditionId"] = upperCondition, ["center"] = new JArray(upperCenter),
-                    ["half"] = new JArray(upperHalf), ["yaw"] = upperAngles[1],
+                    ["half"] = new JArray(upperHalf), ["yaw"] = upperYaw,
+                },
+                ["base"] = new JObject
+                {
+                    ["questId"] = baseQuest, ["conditionId"] = baseCondition, ["center"] = new JArray(baseCenter),
+                    ["half"] = new JArray(baseHalf), ["yaw"] = baseYaw,
                 },
             };
+
+            (float[] Center, float[] Half, float Yaw) WalkBox(string id)
+            {
+                var placed = areas?[id];
+                var box = placed?["shape"];
+                var half = CommVector(box?["size"]).Select(value => value * 0.5f).ToArray();
+                var angles = CommVector(box?["eulerAngles"]);
+                if ((string?)placed?["missionAreaId"] != id || (ulong?)placed?["subDataParentId"] != 2100050000 ||
+                    (bool?)placed?["activeOnTravelLine"] != false || (int?)box?["type"] != 1 || half.Any(value => value <= 0) ||
+                    angles[0] != 0 || angles[2] != 0)
+                    throw Changed($"ordinary arrival box {id}");
+                return (CommVector(box?["position"]), half, angles[1]);
+            }
 
             (float[] Position, float[] End) Port(ulong id, ulong target, string template)
             {
@@ -100,7 +125,7 @@ namespace AnimeStudio.CLI
             {
                 var dx = point[0] - upperCenter[0];
                 var dz = point[2] - upperCenter[2];
-                var radians = upperAngles[1] * Math.PI / 180;
+                var radians = upperYaw * Math.PI / 180;
                 var cos = Math.Cos(radians);
                 var sin = Math.Sin(radians);
                 return Math.Abs(cos * dx - sin * dz) <= upperHalf[0] &&
