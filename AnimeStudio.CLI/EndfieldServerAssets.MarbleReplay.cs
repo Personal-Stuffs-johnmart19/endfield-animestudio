@@ -1,0 +1,113 @@
+#nullable enable
+using System;
+using System.IO;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+
+namespace AnimeStudio.CLI
+{
+    internal static partial class EndfieldServerAssets
+    {
+        private const string MarbleArena = "dung01_bdg003";
+        private const string MarbleOrigin = "map01_lv007";
+        private const string MarbleSeries = "dung01_group_bossrush03";
+        private const string MarbleRankOne = "dung01_bossrush03_01";
+        private const string MarbleStory = "e3m5";
+        private const ulong MarblePortal = 2800001097;
+        private const ulong MarbleRankScript = 17500000002;
+        private const ulong MarbleSharedScript = 17500000001;
+        private const ulong MarblePalecore = 17500000001;
+        private const string MarbleOpeningEvent = "#7b1bb40b";
+
+        internal static JObject MarbleReplay(string tables, string json)
+        {
+            var stage = Read(Path.Combine(tables, "DungeonTable.json"))[MarbleRankOne];
+            var series = Read(Path.Combine(tables, "DungeonSeriesTable.json"))[MarbleSeries];
+            if (stage == null || stage.Type == JTokenType.Null) return new JObject { ["route"] = null };
+            var mechanic = Read(Path.Combine(tables, "GameMechanicTable.json"))[MarbleRankOne];
+            var conditionId = (string?)Only(mechanic?["conditionIds"]);
+            var condition = Read(Path.Combine(tables, "GameMechanicConditionTable.json"))[conditionId ?? ""];
+            var instance = Read(Path.Combine(json, "GameplayConfig", "SubGameInstanceDataTable.json"))["dataTable"]?[MarbleRankOne];
+            if ((string?)stage["dungeonSeriesId"] != MarbleSeries || (string?)stage["dungeonCategory"] != "dungeon_bossrush" ||
+                (string?)stage["levelId"] != MarbleOrigin || (string?)stage["sceneId"] != MarbleArena ||
+                (int?)stage["costStamina"] != 0 || (int?)stage["hunterModeCostStamina"] != 0 ||
+                (string?)Only(stage["enemyIds"]) != "eny_0052_palesent" || (int?)Only(stage["enemyLevels"]) != 60 ||
+                (string?)series?["gameCategory"] != "dungeon_bossrush" ||
+                (string?)series?["includeDungeonIds"]?.First != MarbleRankOne ||
+                (string?)condition?["gameMechanicsId"] != MarbleRankOne || (int?)condition?["conditionType"] != 19 ||
+                (string?)Only(condition?["parameter"]?.First?["valueStringList"]) != MarbleStory ||
+                (string?)instance?["modeId"] != "dungeon_bossrush" || (string?)instance?["id"] != MarbleRankOne ||
+                (ulong?)instance?["bindScriptId"] != MarbleRankScript || (ulong?)instance?["subDataParentId"] != 17500000000)
+                throw new InvalidDataException("Marble rank I no longer matches the authored replay, story lock and bind script.");
+
+            var origin = Data(Path.Combine(json, "LevelData", MarbleOrigin, MarbleOrigin + "_lv_data.json"));
+            var portal = ResourceActor(origin, MarblePortal, "int_system_dungeon_entry", 1);
+            var systemProperties = (portal["componentProperties"] as JArray)?.SingleOrDefault(row => (int?)row[0] == 243)?[1];
+            var lockCondition = portal["progressLockCondition"];
+            if ((int?)origin["levelIdNum"] != 28 ||
+                (string?)ResourceAtom(systemProperties, "system_inst_key")["valueString"] != MarbleSeries ||
+                (string?)lockCondition?["$type"] != "Beyond_Gameplay_SimpleConditionCheckMissionState" ||
+                (int?)lockCondition?["compareOperator"] != 0 || (int?)lockCondition?["compareTarget"] != 3 ||
+                (string?)lockCondition?["missionId"] != MarbleStory)
+                throw new InvalidDataException("Marble's replay portal changed its story completion gate.");
+            var portalTemplate = Data(Path.Combine(json, "Interactive", "InteractiveData", "data_int_system_dungeon_entry.json"));
+
+            var arena = Data(Path.Combine(json, "LevelConfig", MarbleArena + ".json"));
+            var region = Data(Path.Combine(json, "LevelData", MarbleArena, MarbleArena + "_lv_data.json"));
+            if ((string?)arena["m_id"] != MarbleArena || (int?)arena["m_idNum"] != 175 ||
+                (bool?)arena["m_isDimensionLevel"] != false || (int?)arena["m_scope"] != 1 ||
+                (int?)region["levelIdNum"] != 175 ||
+                !(region["airWalls"] as JArray ?? new JArray()).Any(wall => (ulong?)wall["groupId"] == MarbleRankScript && (bool?)wall["defaultOn"] == false))
+                throw new InvalidDataException("Marble's authored arena or entry air wall changed.");
+            var enemy = (region["enemies"] as JArray)?.SingleOrDefault(row => (ulong?)row["levelLogicId"] == MarblePalecore);
+            if ((string?)enemy?["entityDataIdKey"] != "eny_0061_palecore" || (int?)enemy?["level"] != 60 ||
+                (int?)enemy?["createState"] != 1)
+                throw new InvalidDataException("Marble's rank-I Palecore changed its actor, level or initial state.");
+
+            var scriptDir = Path.Combine(json, "LevelScriptData", MarbleArena);
+            var rankScript = Data(Path.Combine(scriptDir, MarbleRankScript + ".json"));
+            var sharedScript = Data(Path.Combine(scriptDir, MarbleSharedScript + ".json"));
+            var volume = (rankScript["triggerVolumes"] as JArray)?.SingleOrDefault(row => (int?)row[0] == 80001)?[1];
+            var shape = Only(volume?["shapeList"]);
+            var actionMap = rankScript["actionMap"]?["dataMap"];
+            var actions = ((JArray?)actionMap?["actionList"] ?? new JArray()).ToDictionary(row => (int)row["_ID"]!);
+            var enter = ((JArray?)actionMap?["headerList"] ?? new JArray()).SingleOrDefault(row =>
+                (string?)row["$type"] == "Beyond_Gameplay_Actions_ScriptEvent_OnLeaderEnterTriggerVolume" &&
+                (int?)row["_triggerSlotIdFilter"]?["constValue"] == 80001);
+            JToken? Next(JToken? action) => (int?)action?["_nextID"] is int id && actions.TryGetValue(id, out var next) ? next : null;
+            // Enter -> music -> arena wall -> camera -> split; the split owns the CallServer action.
+            var wallAction = Next(Next(enter));
+            var split = Next(Next(wallAction));
+            actions.TryGetValue(25, out var open);
+            if ((ulong?)rankScript["scriptId"] != MarbleRankScript || (ulong?)sharedScript["scriptId"] != MarbleSharedScript ||
+                (int?)volume?["triggerCountLimit"] != 1 || (bool?)volume?["waitSrvRes"] != false ||
+                (int?)shape?["shapeType"] != 1 || (float?)shape?["radius"] is not > 0 ||
+                (string?)wallAction?["$type"] != "Beyond_Gameplay_Actions_AirWallEnable" ||
+                (ulong?)wallAction?["_airWallPtr"]?["constValue"]?["logicId"] != MarbleRankScript ||
+                (bool?)wallAction?["_enable"]?["constValue"] != true ||
+                (string?)split?["$type"] != "Beyond_Gameplay_Actions_Split" ||
+                (split?["_idList"] as JArray)?.Values<int>().Contains(25) != true ||
+                (string?)open?["$type"] != "Beyond_Gameplay_Actions_CallServer" ||
+                (string?)open?["_eventName"]?["constValue"] != MarbleOpeningEvent ||
+                (bool?)open?["_waitForCallback"] != true || (bool?)open?["_withEventArgs"] != false)
+                throw new InvalidDataException("Marble's rank-I trigger, air wall and opening callback changed.");
+
+            return new JObject
+            {
+                ["route"] = new JObject
+                {
+                    ["id"] = MarbleRankOne, ["series"] = MarbleSeries, ["condition"] = conditionId, ["mission"] = MarbleStory,
+                    ["origin"] = (int)origin["levelIdNum"]!, ["arena"] = (int)arena["m_idNum"]!, ["arenaKey"] = MarbleArena,
+                    ["spawn"] = new JArray(CommVector(arena["m_playerInitPos"])),
+                    ["rotation"] = new JArray(CommVector(arena["m_playerInitRot"])),
+                    ["portal"] = MarblePortal, ["portalCenter"] = new JArray(CommVector(portal["position"])),
+                    ["portalRadius"] = InteractionSphere(portal, portalTemplate),
+                    ["sharedScript"] = MarbleSharedScript, ["rankScript"] = MarbleRankScript,
+                    ["volume"] = (int)volume!["slotId"]!, ["volumeCenter"] = new JArray(CommVector(shape!["position"])),
+                    ["volumeRadius"] = (float)shape["radius"]!, ["opening"] = MarbleOpeningEvent,
+                    ["palecore"] = MarblePalecore, ["palecoreLevel"] = (int)enemy!["level"]!,
+                }
+            };
+        }
+    }
+}

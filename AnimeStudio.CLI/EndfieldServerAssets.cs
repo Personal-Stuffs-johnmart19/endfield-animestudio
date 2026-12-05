@@ -70,6 +70,7 @@ namespace AnimeStudio.CLI
             ["ValleyBridgeInspection.json"] = "Valley bridge switch inspection, repair bill identity and authored survey",
             ["ValleyBridgePower.json"] = "Valley bridge radio relay, Electric Nexus and pending power objectives",
             ["ValleyPassEntry.json"] = "Valley Pass scene boundary, authored leader volume and entry dialogue",
+            ["MarbleReplay.json"] = "Marble rank I story gate, replay arena and opening trigger",
             ["OldDamEntry.json"] = "PC Old Dam character-guide prerequisite and walking boundary",
             ["ValleyPassRoad.json"] = "Valley Pass road encounters, shelter and Valley Camp outpost travel",
             ["ValleyCampBriefing.json"] = "Valley Camp briefing leader volumes, dialogue and seven fixed enemy placements",
@@ -134,6 +135,7 @@ namespace AnimeStudio.CLI
                                             ValleyBridgeReturn (bridge dialogue and validated stage-three travel),
                                             ValleyBridgeInspection (bridge switch inspection, repair bill, repair objective and survey),
                                             ValleyPassEntry (Valley Pass boundary and entry dialogue),
+                                            MarbleReplay (Marble rank I story gate and replay arena),
                                             OldDamEntry (Old Dam prerequisite and authored walking boundary),
                                             ValleyPassRoad (Valley Pass road encounters, shelter and Valley Camp outpost),
                                             ValleyCampBriefing (Valley Camp leader briefing and fixed battle),
@@ -524,6 +526,8 @@ namespace AnimeStudio.CLI
                     return ValleyBridgeReturn(jsonDir, storyDir);
                 case "ValleyBridgeInspection":
                     return ValleyBridgeInspection(tableDir, jsonDir, storyDir);
+                case "MarbleReplay":
+                    return MarbleReplay(tableDir, jsonDir);
                 case "OldDamEntry":
                     return OldDamEntry(tableDir, jsonDir);
                 case "ValleyPassEntry":
