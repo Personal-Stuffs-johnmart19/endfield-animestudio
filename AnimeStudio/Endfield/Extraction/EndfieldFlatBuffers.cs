@@ -287,6 +287,7 @@ namespace AnimeStudio.Endfield
         {
             ("fb_version", "FBDynamicSceneVersionData"), ("fb_main_", "FBDynamicSceneChunkData"),
             ("FBStreamArea", "FBStreamAreaTotalData"), ("FBSceneFixPatch", "FBSceneFixPatchData"),
+            ("fbgrids_", "FBFactoryChunkData"),
         };
 
         /// <summary>Decodes the file with the only root table type that matches it exactly, or null.</summary>

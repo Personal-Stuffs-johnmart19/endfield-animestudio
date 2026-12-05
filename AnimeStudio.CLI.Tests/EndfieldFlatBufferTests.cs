@@ -52,8 +52,40 @@ internal static class EndfieldFlatBufferTests
             throw new InvalidDataException($"The int32 vector was not typed from its bounds: {values}");
         if (EndfieldFlatBufferStructure.Infer(Encoding.ASCII.GetBytes("not a flatbuffer at all")) != null)
             throw new InvalidDataException("Text was taken for a FlatBuffer.");
+        TestFactoryGridRoot();
         TestTerrainTexture();
         Console.WriteLine("FlatBuffers and terrain fixtures passed");
+    }
+
+    private static void TestFactoryGridRoot()
+    {
+        const string factory = "Beyond.Gameplay.Factory.FBFactoryChunkData";
+        const string dynamic = "Beyond.Gameplay.Core.DynamicScene.FBDynamicSceneSingleGrid";
+        var schema = LoadSchema();
+        var existing = schema.Types["T.Root"];
+        existing.IsRoot = false;
+        foreach (var root in new[] { factory, dynamic })
+        {
+            schema.Types.Add(root, new EndfieldFlatBufferSchema.TypeDef
+            {
+                Name = root,
+                IsRoot = true,
+                Fields = existing.Fields,
+            });
+        }
+
+        var decoder = new EndfieldFlatBufferDecoder(schema);
+        var bytes = BuildBuffer();
+        AssertThrows(() => decoder.Decode(bytes, "unidentified.bytes"), "ambiguous data without a filename hint");
+        const string fileName = "fbgrids_-2_-1.bytes";
+        if (decoder.Decode(bytes, fileName)?.RootType != factory ||
+            decoder.Decode(bytes, "FBGRIDS_0_0.bytes")?.RootType != factory)
+            throw new InvalidDataException("A factory grid did not select its native root.");
+        if (decoder.Decode(bytes[..16], fileName) != null)
+            throw new InvalidDataException("The factory grid filename accepted a truncated buffer.");
+        bytes[61] = (byte)'!';
+        if (decoder.Decode(bytes, fileName) != null)
+            throw new InvalidDataException("The factory grid filename accepted a malformed field.");
     }
 
     /// <summary>A 2x2 R8G8 height tile (uint16 heights 0x0102, 0x0304, 0x0506, 0x0708) behind LZ4Inv.</summary>
