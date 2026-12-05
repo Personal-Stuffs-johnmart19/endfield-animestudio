@@ -83,6 +83,48 @@ namespace AnimeStudio.CLI
             var interactiveTable = Data(interactiveIndex);
             var variants = Pairs(interactiveTable["interactiveDataDict"], interactiveIndex).ToDictionary(row => row.Key, row => row.Value);
             var dropTemplate = Data(Path.Combine(interactiveRoot, "InteractiveData", "data_int_drop_common.json"));
+            var map = Read(Path.Combine(json, "MapConfig", PipeLessonScene + ".json"));
+            var mapId = (int?)map["mapId"];
+            var hub = factory["predefinedParams"]?.SingleOrDefault(row => (string?)row["instKey"] == "hub")?["param"]?["hub"];
+            var area = Only(Only(factory["factoryRegions"])?["areas"]);
+            var areaLevel = Only(area?["levelData"]);
+            var bounds = Only(areaLevel?["levelBounds"]);
+            var hint = Only(factory["guideHints"]);
+            var segment = Only(hint?["segments"]);
+            var drain = objectives.Values.SelectMany(value => Pairs(value["conditionDict"], scriptPath))
+                .Select(pair => pair.Value["condition"])
+                .SingleOrDefault(cond => (string?)cond?["$type"] == "Beyond_Gameplay_CheckFluidVolume");
+            if (mapId is not > 0 || (string?)map["mapIdStr"] != PipeLessonScene ||
+                (int?)area?["index"] is not >= 0 || (int?)areaLevel?["level"] is not > 0 ||
+                (long?)hub?["powerGenerate"] is not > 0 || (long?)hub?["powerSaveAmount"] is not > 0 ||
+                (string?)hint?["hintId"] != "pipe_hint_01" || (int?)hint?["startFace"] != 3 ||
+                (int?)segment?["x"] != 3 || (int?)segment?["y"] is not > 0 ||
+                (int?)drain?["_comparer"]?["constValue"] != 5 || (int?)drain?["_targetVolume"]?["constValue"] is not >= 0 ||
+                (long?)drain?["volumeId"]?["constValue"]?["id"] is not > 0)
+                throw new InvalidDataException("The Pipes and Fluids factory bounds, power, guide, or drain objective changed.");
+
+            var placementHints = (script["actionMap"]?["dataMap"]?["actionList"] as JArray)?
+                .Where(action => (string?)action["$type"] == "Beyond_Gameplay_Actions_BuildingPosHintShow")
+                .Select(action => new JObject
+                {
+                    ["template"] = action["_buildingId"]?["constValue"],
+                    ["position"] = new JArray(CommVector(action["_worldPos"]?["constValue"])),
+                    ["face"] = action["_worldDir"]?["constValue"],
+                }).ToArray() ?? [];
+            if (!placementHints.Select(row => (string?)row["template"]).SequenceEqual(new[] { "pump_1", "dumper_1" }))
+                throw new InvalidDataException("The Pipes and Fluids placement hints changed.");
+
+            var floating = new Dictionary<ulong, ulong>();
+            foreach (var actor in world["interactives"]!.Where(row => (string?)row["entityDataIdKey"] == "int_water_volume_floater"))
+            {
+                var properties = actor["componentProperties"] as JArray;
+                var water = (ulong)ResourceAtom(properties?.SingleOrDefault(row => (int?)row[0] == 35)?[1], "water_volume")["valueBit64"]!;
+                var targets = properties?.SingleOrDefault(row => (int?)row[0] == 108)?[1];
+                var ids = targets?.SingleOrDefault(row => (string?)row["key"] == "entity_list")?["value"]?["valueArray"];
+                if (ids == null) continue;
+                foreach (var id in ids) floating.Add((ulong)id["valueBit64"]!, water);
+            }
+
             var mainGoal = Goal(mainId);
             var extraGoal = Goal(extraId);
             var required = mainGoal.Concat(extraGoal).ToDictionary(row => (string)row["item"]!, row => (int)row["count"]!);
@@ -103,6 +145,7 @@ namespace AnimeStudio.CLI
                         ["id"] = actor["levelLogicId"], ["item"] = item, ["count"] = count,
                         ["position"] = new JArray(CommVector(actor["position"])),
                         ["radius"] = InteractionSphere(actor, dropTemplate),
+                        ["floaterVolume"] = floating.GetValueOrDefault((ulong)actor["levelLogicId"]!),
                     };
                 }).OrderBy(drop => (ulong)drop["id"]!).ToArray() ?? [];
             if (drops.Select(drop => (ulong)drop["id"]!).Distinct().Count() != drops.Length ||
@@ -119,11 +162,30 @@ namespace AnimeStudio.CLI
                     ["spawnPosition"] = new JArray(CommVector(level["m_playerInitPos"])),
                     ["spawnRotation"] = new JArray(CommVector(level["m_playerInitRot"])),
                     ["bagSlots"] = inventory["bagSlotCount"], ["stock"] = stock.DeepClone(),
+                    ["factory"] = new JObject
+                    {
+                        ["mapId"] = mapId,
+                        ["generation"] = hub!["powerGenerate"],
+                        ["storage"] = hub["powerSaveAmount"],
+                        ["panelIndex"] = area!["index"], ["panelLevel"] = areaLevel!["level"],
+                        ["panelStart"] = GridVector(bounds?["start"]), ["panelSize"] = GridVector(bounds?["size"]),
+                        ["guideStart"] = GridVector(hint!["startPoint"]), ["guideLength"] = segment!["y"],
+                        ["drainVolume"] = drain!["volumeId"]!["constValue"]!["id"],
+                        ["drainAtMost"] = drain["_targetVolume"]!["constValue"],
+                        ["placementHints"] = new JArray(placementHints),
+                    },
                     ["main"] = new JObject { ["taskId"] = mainId, ["rewardId"] = firstReward, ["required"] = mainGoal },
                     ["extra"] = new JObject { ["taskId"] = extraId, ["rewardId"] = extraReward, ["required"] = extraGoal },
                     ["drops"] = new JArray(drops),
                 },
             };
+
+            static JArray GridVector(JToken? position)
+            {
+                if (position is not JObject || new[] { "x", "y", "z" }.Any(key => position[key]?.Type != JTokenType.Integer))
+                    throw new InvalidDataException("The Pipes and Fluids grid coordinate changed.");
+                return new JArray((int)position["x"]!, (int)position["y"]!, (int)position["z"]!);
+            }
 
             JArray Goal(string id)
             {
