@@ -137,6 +137,7 @@ namespace AnimeStudio.CLI
                         ["rotation"] = new JArray(CommVector(destinationLevel["m_playerInitRot"])),
                     },
                     ["firstWalk"] = firstWalk,
+                    ["city"] = WulingCity(json, story, mission, dialogs),
                 },
             };
 
