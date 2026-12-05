@@ -103,7 +103,10 @@ namespace AnimeStudio.CLI
                 ["seedShop"] = seedShop,
                 ["valleySeedShop"] = valleyShop,
                 ["valleySubmission"] = valleySubmission,
-                ["valleyIntro"] = ValleyFarmingIntro(json, valleyMission, registry, Graph("dlg_f1m10_1")),
+                ["valleyIntro"] = ValleyFarmingPerformance(json, valleyMission, registry, Graph("dlg_f1m10_1"),
+                    11, 21, "011dcabe", "dlg_f1m10_1", 3400280000),
+                ["valleyConclusion"] = ValleyFarmingPerformance(json, valleyMission, registry, Graph("dlg_f1m10_7"),
+                    10, 12, "4d226979", "dlg_f1m10_7", 3400280002, terminal: true),
                 ["routes"] = new JArray
                 {
                     new JObject

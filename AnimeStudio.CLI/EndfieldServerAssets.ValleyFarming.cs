@@ -8,23 +8,26 @@ namespace AnimeStudio.CLI
 {
     internal static partial class EndfieldServerAssets
     {
-        private static JObject ValleyFarmingIntro(string json, JToken mission, JToken registry, JObject dialogue)
+        private static JObject ValleyFarmingPerformance(
+            string json, JToken mission, JToken registry, JObject dialogue, int quest, int previous,
+            string conditionId, string dialog, ulong scriptId, bool terminal = false)
         {
             const string missionId = "f1m10";
             const string levelId = "map01_lv005";
-            const string dialog = "dlg_f1m10_1";
-            const ulong scriptId = 3400280000;
             const int sceneId = 34;
-            var condition = Condition(mission, missionId, 11, 21, "GameConditionServerPlaceHolder");
-            if ((string?)condition["uniqueId"] != "011dcabe" || (int?)Value(condition, "_comparer") != 0 ||
+            var condition = Condition(mission, missionId, quest, previous, "GameConditionServerPlaceHolder");
+            if ((string?)condition["uniqueId"] != conditionId || (int?)Value(condition, "_comparer") != 0 ||
                 (int?)Value(condition, "_progressToCompare") != 1 || (int?)registry[dialog] is not int wireDialog)
-                throw new InvalidDataException("Farming Toils no longer has the authored Weila introduction.");
+                throw new InvalidDataException($"Farming Toils no longer has the authored Vera performance for q#{quest}.");
+            if (terminal && ((string?)((JArray)mission["mainPathQuests"]!).Last != $"{missionId}_q#{quest}" ||
+                (string?)mission["rewardId"] != "reward_mission_f1m10"))
+                throw new InvalidDataException("The terminal Valley performance no longer concludes Farming Toils.");
             var layer = Data(Path.Combine(json, "LevelData", levelId, levelId + "_lv_data_sub_f1m10.json"));
             var brief = ((JArray)layer["levelScriptBriefDataDict"]!).OfType<JArray>()
                 .Single(row => (ulong?)row[0] == scriptId)[1];
             if ((string?)layer["sceneId"] != levelId || (int?)layer["levelIdNum"] != sceneId ||
                 (int?)brief["levelScriptType"] != 1 || (int?)brief["maxStage"] != 1)
-                throw new InvalidDataException("The Valley farm level no longer mounts the Weila introduction.");
+                throw new InvalidDataException($"The Valley farm level no longer mounts the performance for q#{quest}.");
 
             var script = Data(Path.Combine(json, "LevelScriptData", levelId, scriptId + ".json"));
             var map = script["actionMap"]?["dataMap"];
@@ -43,7 +46,7 @@ namespace AnimeStudio.CLI
                 callback != "#" + (string?)call["_uid"] || (int?)call["_nextID"] != -1 ||
                 (bool?)call["_useCustomEvent"] != false || (bool?)call["_withEventArgs"] != false ||
                 (bool?)call["_waitForCallback"] != true)
-                throw new InvalidDataException("The Valley farm intro must finish Weila's scene before its server callback.");
+                throw new InvalidDataException("The Valley farm performance must finish Vera's scene before its server callback.");
 
             var volume = ((JArray)script["triggerVolumes"]!).OfType<JArray>().Single(row => (int?)row[0] == slot)[1];
             if ((string?)volume["$type"] != "Beyond_Gameplay_LevelScriptTriggerVolumeDataForLeader" ||
@@ -52,7 +55,7 @@ namespace AnimeStudio.CLI
                 (int?)shapes[0]["shapeType"] != 1 || shapes[0]["position"] is not JObject position ||
                 shapes[0]["rotation"] is not JObject rotation || shapes[0]["size"] is not JObject size ||
                 (float?)rotation["x"] != 0 || (float?)rotation["z"] != 0 || (float?)rotation["y"] is not float yaw || !float.IsFinite(yaw))
-                throw new InvalidDataException("Invalid authored Valley farm intro trigger.");
+                throw new InvalidDataException("Invalid authored Valley farm performance trigger.");
 
             var finishes = ((JArray)dialogue["nodes"]!).Where(node =>
                 (string?)node["$type"] == "Beyond.Gameplay.DialogTreeFinishNode").ToArray();
@@ -65,9 +68,10 @@ namespace AnimeStudio.CLI
             var half = new[] { Axis(size, "x") / 2, Axis(size, "y") / 2, Axis(size, "z") / 2 };
             if (half.Any(axis => axis <= 0))
                 throw new InvalidDataException("Weila's intro volume has invalid bounds.");
-            var result = Objective(missionId, 11, condition);
+            var result = Objective(missionId, quest, condition);
             result.Add("missionId", missionId);
-            result.Add("previousQuestId", "f1m10_q#21");
+            result.Add("previousQuestId", $"{missionId}_q#{previous}");
+            if (terminal) result.Add("terminal", true);
             result.Add("sceneId", sceneId);
             result.Add("scriptId", scriptId);
             result.Add("callback", callback);
