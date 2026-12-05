@@ -172,7 +172,59 @@ namespace AnimeStudio.CLI
                     ["phaseEvent"] = MarblePhaseEvent, ["phaseAction"] = MarblePhaseAction,
                     ["clearTask"] = taskId, ["clearCondition"] = clearCondition,
                     ["firstReward"] = reward, ["nextRank"] = rankTwo, ["nextCondition"] = nextConditionId,
+                    ["rankTwoOpening"] = MarbleRankTwoOpening(tables, json, region, rankTwo),
                 }
+            };
+        }
+
+        private static JObject MarbleRankTwoOpening(string tables, string json, JToken region, string id)
+        {
+            const ulong rankScriptId = 17500000003;
+            const ulong palecoreId = 17500000003;
+            const string callback = "#ab98312c";
+
+            var stage = Read(Path.Combine(tables, "DungeonTable.json"))[id];
+            var instance = Read(Path.Combine(json, "GameplayConfig", "SubGameInstanceDataTable.json"))["dataTable"]?[id];
+            var enemy = (region["enemies"] as JArray)?.SingleOrDefault(row => (ulong?)row["levelLogicId"] == palecoreId);
+            if ((string?)stage?["dungeonId"] != id || (string?)stage?["dungeonCategory"] != "dungeon_bossrush" ||
+                (string?)stage?["dungeonSeriesId"] != MarbleSeries || (string?)stage?["levelId"] != MarbleOrigin ||
+                (string?)stage?["sceneId"] != MarbleArena || (int?)stage?["costStamina"] != 0 ||
+                (string?)instance?["id"] != id || (string?)instance?["modeId"] != "dungeon_bossrush" ||
+                (ulong?)instance?["bindScriptId"] != rankScriptId || (ulong?)instance?["subDataParentId"] != 17500000000 ||
+                (string?)enemy?["entityDataIdKey"] != "eny_0061_palecore" || (int?)enemy?["level"] != 80 ||
+                (int?)enemy?["createState"] != 1)
+                throw new InvalidDataException("Marble rank II changed its stage ownership, rank graph or disabled Palecore placement.");
+
+            var rankScript = Data(Path.Combine(json, "LevelScriptData", MarbleArena, rankScriptId + ".json"));
+            var volume = (rankScript["triggerVolumes"] as JArray)?.SingleOrDefault(row => (int?)row[0] == 80001)?[1];
+            var shape = Only(volume?["shapeList"]);
+            var map = rankScript["actionMap"]?["dataMap"];
+            var actions = ((JArray?)map?["actionList"] ?? new JArray()).ToDictionary(row => (int)row["_ID"]!);
+            var enter = ((JArray?)map?["headerList"] ?? new JArray()).SingleOrDefault(row =>
+                (string?)row["$type"] == "Beyond_Gameplay_Actions_ScriptEvent_OnLeaderEnterTriggerVolume" &&
+                (int?)row["_triggerSlotIdFilter"]?["constValue"] == 80001);
+            JToken? Next(JToken? action) => (int?)action?["_nextID"] is int row && actions.TryGetValue(row, out var next) ? next : null;
+            var wall = Next(Next(enter));
+            var split = Next(Next(wall));
+            var open = (split?["_idList"] as JArray)?.Values<int>().Select(row =>
+                actions.TryGetValue(row, out var action) ? action : null).SingleOrDefault(action =>
+                (string?)action?["$type"] == "Beyond_Gameplay_Actions_CallServer");
+            if ((ulong?)rankScript["scriptId"] != rankScriptId || (int?)volume?["slotId"] != 80001 ||
+                (int?)volume?["triggerCountLimit"] != 1 || (bool?)volume?["waitSrvRes"] != false ||
+                (int?)shape?["shapeType"] != 1 || (float?)shape?["radius"] is not > 0 ||
+                (string?)wall?["$type"] != "Beyond_Gameplay_Actions_AirWallEnable" ||
+                (ulong?)wall?["_airWallPtr"]?["constValue"]?["logicId"] != MarbleRankScript ||
+                (bool?)wall?["_enable"]?["constValue"] != true ||
+                (string?)split?["$type"] != "Beyond_Gameplay_Actions_Split" ||
+                (string?)open?["_eventName"]?["constValue"] != callback ||
+                (bool?)open?["_waitForCallback"] != true || (bool?)open?["_withEventArgs"] != false)
+                throw new InvalidDataException("Marble rank II changed its authored trigger and opening callback.");
+
+            return new JObject
+            {
+                ["rankScript"] = rankScriptId, ["volume"] = (int)volume!["slotId"]!,
+                ["volumeCenter"] = new JArray(CommVector(shape!["position"])), ["volumeRadius"] = (float)shape["radius"]!,
+                ["opening"] = callback, ["palecore"] = palecoreId, ["palecoreLevel"] = (int)enemy!["level"]!,
             };
         }
     }
