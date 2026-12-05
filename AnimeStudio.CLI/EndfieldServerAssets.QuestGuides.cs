@@ -20,6 +20,8 @@ namespace AnimeStudio.CLI
         private const string BridgeAdventureGuide = "guide_group_adventure_book";
         private const string BridgeAdventureQuest = "e1m4_q#18";
 
+        private const string ValleySoilCraftGuide = "guide_group_farm_formulaUnlock";
+        private const string ValleySoilCraftQuest = "f1m10_q#6";
         private const string WulingSoilGuide = "guide_group_soil_liquid_plant";
         private const string WulingSoilGuideQuest = "f1m10d1_q#9";
 
@@ -37,6 +39,7 @@ namespace AnimeStudio.CLI
             AddRoute(routes, missions, guideAssets, "e1m3", SemyonWeaponQuest, SemyonWeaponGuide);
             AddRoute(routes, missions, guideAssets, BridgeMission, BridgeAdventureQuest, BridgeAdventureGuide);
             AddRoute(routes, missions, guideAssets, ValleyCampMission, SubPacLoaderQuest, SubPacLoaderGuide);
+            AddRoute(routes, missions, guideAssets, "f1m10", ValleySoilCraftQuest, ValleySoilCraftGuide);
             AddRoute(routes, missions, guideAssets, "f1m10d1", WulingSoilGuideQuest, WulingSoilGuide);
             return new JObject { ["routes"] = routes };
         }
@@ -44,7 +47,7 @@ namespace AnimeStudio.CLI
         private static void AddRoute(JObject routes, string missions, string guideAssets, string missionId, string questId,
             string groupId)
         {
-            var needsMobile = groupId is TeamGuide or ValleyMapGuide or CharacterLevelGuide or GrinderGuideGroup or SemyonWeaponGuide or BridgeAdventureGuide;
+            var needsMobile = groupId is TeamGuide or ValleyMapGuide or CharacterLevelGuide or GrinderGuideGroup or SemyonWeaponGuide or BridgeAdventureGuide or ValleySoilCraftGuide;
             var keyedGuide = groupId is SubPacLoaderGuide or TeamGuide or ValleyMapGuide or RefiningGuide or MiningGuide or SemyonWeaponGuide;
             var keyCount = groupId switch { RefiningGuide => 3, SemyonWeaponGuide => 2, _ => keyedGuide ? 1 : 0 };
             var missionFile = Path.Combine(missions, missionId + ".json");
@@ -118,6 +121,13 @@ namespace AnimeStudio.CLI
                 !BridgeChainQuest(mission["questDic"]?["e1m4_q#20"], "e1m4_q#20", BridgeAdventureQuest, 0) ||
                 mainPath == null || !mainPath.Values<string>().TakeLast(3).SequenceEqual(new[] { BridgeRepairFollowUp, BridgeAdventureQuest, "e1m4_q#20" })))
                 throw new InvalidDataException($"{groupId} must follow the Valley bridge lowering and precede the last bridge quest.");
+
+            if (groupId == ValleySoilCraftGuide && ((string?)predecessors[0] != "f1m10_q#5" ||
+                !MainCondition(condition, "3ef48ca2", "Beyond.Gameplay.CheckGuideGroupComplete, Gameplay.Beyond") ||
+                (int?)mission["scope"] != 0 || levelId != "map01_lv005" ||
+                mainPath == null || mainPath.Zip(mainPath.Skip(1)).Count(pair =>
+                    (string?)pair.First == ValleySoilCraftQuest && (string?)pair.Second == "f1m10_q#17") != 1))
+                throw new InvalidDataException("The Valley soil crafting guide no longer opens the authored kit objective.");
 
             if (groupId == WulingSoilGuide && ((string?)predecessors[0] != "f1m10d1_q#8" ||
                 conditionId != "10e75a19" || levelId != "map02_lv002" ||
@@ -240,6 +250,11 @@ namespace AnimeStudio.CLI
                         throw new InvalidDataException($"Guide asset {file} no longer follows the authored Adventure Book panels and mission close.");
                     closeMissionId = missionId;
                 }
+                else if (groupId == ValleySoilCraftGuide)
+                {
+                    if (!HasValleySoilCraftPath(asset, name, steps, startId))
+                        throw new InvalidDataException($"Guide asset {file} no longer has the authored Tartpepper Plot crafting path.");
+                }
                 else if (groupId == WulingSoilGuide)
                 {
                     if (name != WulingSoilGuide || !IsWulingSoilGuide(asset, steps, start, closeRid))
@@ -276,6 +291,7 @@ namespace AnimeStudio.CLI
                     TeamGuide => new JArray(5),
                     ValleyMapGuide => new JArray(0, 2),
                     BridgeAdventureGuide => new JArray(652),
+                    ValleySoilCraftGuide => new JArray(1, 201, 205),
                     RefiningGuide or CharacterLevelGuide or MiningGuide or GrinderGuideGroup or OpenGrinderGuide or SemyonWeaponGuide or SubPacLoaderGuide or WulingSoilGuide => new JArray(),
                     _ => new JArray(67, 253),
                 },
@@ -286,6 +302,56 @@ namespace AnimeStudio.CLI
                 route["closeMissionId"] = closeMissionId;
             if (groupId == SubPacLoaderGuide) route["selectorItemId"] = "item_originium_ore";
             routes.Add(groupId, route);
+        }
+
+        private static bool HasValleySoilCraftPath(JToken asset, string name, JArray steps, int? start)
+        {
+            var controller = name == ValleySoilCraftGuide + "_ct";
+            var authoredPath = name switch
+            {
+                ValleySoilCraftGuide => 5301123921180673835L,
+                ValleySoilCraftGuide + "_mb" => -2001364067791743660L,
+                _ => -5572916347302113784L,
+            };
+            var origin = asset["$animestudio"];
+            var group = asset["groupInfo"];
+            if ((long?)origin?["pathId"] != authoredPath || (int?)origin?["classId"] != 114 ||
+                (string?)origin?["name"] != name || (long?)group?["startCondition"]?["rid"] != -2 ||
+                (long?)group?["closeCondition"]?["rid"] != -2 || (int?)group?["clientEndActionId"] != -1 ||
+                (int?)group?["needFlushSync"] != 0 || asset["branchInfos"]?["_valueData"] is not JArray { Count: 0 })
+                return false;
+
+            int[] ids = controller ? [2, 3, 7, 8, 9, 10, 11] : [1, 2, 3, 4, 5, 6];
+            string[] highlights = ["ManualCraftBtn", "Tab_ManualArableField", "CraftContent", "Craft_handwork_port_soil_sp_2", "BottomBtn"];
+            if (start != ids[0] || steps.Count != ids.Length)
+                return false;
+            var indexed = steps.ToDictionary(step => (int)step["id"]!);
+            for (int i = 0; i < ids.Length; i++)
+            {
+                if (!indexed.TryGetValue(ids[i], out var step) ||
+                    (int?)step["nextStepId"] != (i + 1 == ids.Length ? -1 : ids[i + 1]) ||
+                    (int?)step["type"] != 1 || (long?)step["startCondition"]?["rid"] != -2)
+                    return false;
+                if (i >= ids.Length - highlights.Length &&
+                    !((JArray)step["uiHighlightInfos"]!).Any(node =>
+                        ((string?)node["path"])?.EndsWith("/" + highlights[i - (ids.Length - highlights.Length)], StringComparison.Ordinal) == true))
+                    return false;
+                if (!controller && (long?)step["finishCondition"]?["rid"] != -2)
+                    return false;
+            }
+            if ((string?)indexed[ids[^5]]["waitPanelOpenName"] != "Inventory" ||
+                (string?)indexed[ids[^4]]["waitPanelOpenName"] != "ManualCraft")
+                return false;
+            if (!controller)
+                return true;
+
+            var final = indexed[ids[^1]];
+            var finish = (long?)final["finishCondition"]?["rid"];
+            var rules = asset["references"]?["RefIds"] as JArray;
+            var action = rules?.SingleOrDefault(row => (long?)row["rid"] == finish);
+            return (string?)final["enableActionId"] == "make_craft" &&
+                MainGuideRule(action, "OnPlayerActionTriggerOnly", "Beyond.Gameplay.Conditions") &&
+                (string?)Constant(action, "_actionId") == "make_craft";
         }
 
         private static bool IsWulingSoilGuide(JToken asset, JArray steps, JToken? step, long? closeRid)

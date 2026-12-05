@@ -70,6 +70,7 @@ namespace AnimeStudio.CLI
                 throw new InvalidDataException("The Valley seller no longer opens the same shop after the quest.");
             var valleySeedQuest = StockGoal(valleyMission, valley, 4, 13, tartpepperSeed, "domain_1");
             var valleyOptionalSeedQuest = StockGoal(valleyMission, valley, 15, 13, tartpepperSeed, "domain_1");
+            var valleyKit = StockGoal(valleyMission, valley, 17, 6, "item_port_soil_sp_2", "domain_1");
             SetValleySeedSeller(valleyShop, proxies, gameplay, valley, valleyLevel);
 
             var valleyPlotTalk = Dialogue(valleyMission, valley, valleyLevel, 34, 5, 4, "weila_map01_f1m1002", 1);
@@ -91,7 +92,7 @@ namespace AnimeStudio.CLI
                     new JObject
                     {
                         ["missionId"] = valley,
-                        ["backpack"] = new JArray(Backpack(valleyMission, valley, 8, 11), valleySeedQuest, valleyOptionalSeedQuest),
+                        ["backpack"] = new JArray(Backpack(valleyMission, valley, 8, 11), valleySeedQuest, valleyOptionalSeedQuest, valleyKit),
                         ["dialogues"] = new JArray(valleyReport, valleyPlotTalk),
                     },
                     new JObject
