@@ -11,7 +11,7 @@ namespace AnimeStudio.CLI
         internal static JObject PrologueBattlefieldApproach(string json)
         {
             const string levelName = "indie_dg002", missionId = "e0m0", questId = "e0m0_q#6", conditionId = "d77780ec";
-            const ulong leaId = 8700040004, poleId = 8700040002;
+            const ulong arrivalId = 8700020010, leaId = 8700040004, poleId = 8700040002;
             var mission = Data(Path.Combine(json, "MissionRuntimeAsset", "e0m0.json"));
             var quest = mission["questDic"]?[questId];
             var objective = Only(quest?["objectiveList"]);
@@ -26,6 +26,23 @@ namespace AnimeStudio.CLI
                 (string?)Only(next?["prevQuestIdList"]) != questId || (string?)nextCondition?["_key"]?["constValue"] != "battle_field_clear" ||
                 (ulong?)nextCondition["_scriptId"]?["constValue"]?["scriptId"] != 8700040000)
                 throw new InvalidDataException("Cold Start battlefield approach changed its authored mission sequence.");
+
+            var arrival = Script(arrivalId, 0);
+            var arrivalEntry = Node(arrival, "headerList", 4);
+            var stop = Node(arrival, "actionList", 11);
+            var area = Data(Path.Combine(json, "GameplayConfig", "MissionAreaTable.json"))["m_areas"]?["87"]?["e0m1_004"];
+            var arrivalVolume = (arrival["triggerVolumes"] as JArray)?.SingleOrDefault(row => (int?)row[0] == 80001)?[1];
+            var volumeCenter = Vector(Only(arrivalVolume?["shapeList"])?["position"]);
+            var areaCenter = Vector(area?["shape"]?["position"]);
+            if ((string?)area?["missionAreaId"] != "e0m1_004" || (int?)area["shape"]?["type"] != 1 ||
+                (ulong?)area["subDataParentId"] != 8700020000 || (bool?)area["activeOnTravelLine"] != false ||
+                volumeCenter.Zip(areaCenter, (a, b) => Math.Abs((float)a - (float)b)).Any(delta => delta > 2) ||
+                !Action(arrivalEntry, "ScriptEvent_OnLeaderEnterTriggerVolume") || (int?)BppcScriptConstant(arrivalEntry, "_triggerSlotIdFilter") != 80001 ||
+                !Action(stop, "StopLevelSequenceAction") || Next(stop) != 12 ||
+                (string?)BppcScriptConstant(stop, "_levelSeqId") != "levelseq_e0m0_005")
+                throw new InvalidDataException("Cold Start tower arrival changed its mission area or sequence.");
+            const string arrivalCallback = "#5baff329";
+            RequireCallback(arrival, Next(arrivalEntry), 12, arrivalCallback);
 
             var lea = Script(leaId);
             var flowerEntry = Node(lea, "headerList", 26);
@@ -58,16 +75,17 @@ namespace AnimeStudio.CLI
             {
                 ["sceneId"] = 87, ["missionId"] = missionId, ["questId"] = questId, ["conditionId"] = conditionId,
                 ["battlefieldQuestId"] = "e0m0_q#7",
+                ["arrival"] = Route(arrival, arrivalId, 80001, arrivalCallback, 1),
                 ["lea"] = Route(lea, leaId, 80001, leaCallback, 2, 1),
                 ["pole"] = Route(pole, poleId, 80001, poleCallback, 2, 2),
                 ["poles"] = new JArray(Pole(pole, poleId, 40004, 40005), Pole(pole, poleId, 40005, null)),
                 ["markers"] = new JArray(Actor(pole, poleId, 40001, "int_empty"), Actor(pole, poleId, 40002, "int_empty")),
             };
 
-            JToken Script(ulong id)
+            JToken Script(ulong id, int start = 1)
             {
                 var script = Data(Path.Combine(json, "LevelScriptData", levelName, id + ".json"));
-                if ((ulong?)script["scriptId"] != id || (int?)script["startType"] != 1)
+                if ((ulong?)script["scriptId"] != id || (int?)script["startType"] != start)
                     throw new InvalidDataException($"Cold Start battlefield script {id} changed its owner.");
                 return script;
             }
