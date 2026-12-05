@@ -66,7 +66,71 @@ namespace AnimeStudio.CLI
                             3400390002, "b80f5b0a", "dlg_f1m24d1_1", "08a7a535", "3d0b78db", "fc9c94ca",
                             new[] { new[] { "option_dlg_f1m24d1_1_1_001" } })),
                 },
+                ["rescue"] = Rescue(),
             };
+
+            JObject Rescue()
+            {
+                const string fightQuest = "f1m24_q#1";
+                const string proxy = "bangni_map01_001";
+                const string dialog = "dlg_f1m24_1";
+                var missionPath = Path.Combine(json, "MissionRuntimeAsset", unlockMission + ".json");
+                var mission = Data(missionPath);
+                var meta = Data(Path.Combine(json, "MissionRuntimeAsset", unlockMission + "_meta.json"));
+                var quests = Pairs(mission["questDic"], missionPath).ToDictionary(pair => pair.Key, pair => pair.Value);
+                var fight = RescueGoal(quests[fightQuest], fightQuest, "96ff885c", "CheckMonsterKilled", null);
+                var talk = RescueGoal(quests[prerequisite], prerequisite, "d17b0cd3", "CheckTalkOptionFinish", fightQuest);
+                Require((int?)meta["acceptMode"]?["mode"] == 6 && (string?)meta["acceptMode"]?["levelId"] == levelId &&
+                    (int?)mission["onMissionAcceptId"] == -1, "rescue admission mode");
+                Require((string?)fight.Condition["_sceneId"]?["constValue"] == levelId &&
+                    (bool?)fight.Condition["needKillAll"] == true, "rescue combat scope");
+                var allowed = fight.Condition["_enemyIds"]?["constValue"] as JArray;
+                Require(allowed?.Count == 2 && allowed.All(row => (bool?)row["useSlotId"] == false && (int?)row["slotId"] == 0),
+                    "rescue actors");
+                var ids = allowed!.Select(row => (ulong)row["logicId"]!).ToArray();
+                Require(ids.SequenceEqual(new ulong[] { 3400030066, 3400030067 }), "rescue actor IDs");
+                var enemies = Data(Path.Combine(json, "LevelData", levelId, levelId + "_lv_data_sub_e2m2.json"))["enemies"];
+                foreach (var id in ids)
+                {
+                    var enemy = enemies?.SingleOrDefault(row => (ulong?)row["levelLogicId"] == id);
+                    Require((int?)enemy?["entityType"] == 16 && (string?)enemy?["entityDataIdKey"] == "eny_0029_lbmob" &&
+                        (int?)enemy?["createState"] == 1 && (int?)enemy?["level"] == 25 && (bool?)enemy?["respawnable"] == false &&
+                        (ulong?)enemy?["belongLevelScriptId"] == 0, "rescue encounter placement");
+                }
+                Require((string?)talk.Condition["_dialogId"]?["constValue"] == dialog &&
+                    (int?)talk.Condition["_finishId"]?["constValue"] == -1, "rescue dialogue terminal");
+                var placed = Read(Path.Combine(config, "NpcProxyTable.json"))["dataTable"]?[proxy];
+                var ex = Data(Path.Combine(config, "NpcProxyExDataTable.json"))["data"]?[proxy] as JArray;
+                Require((string?)placed?["levelId"] == levelId && (string?)placed?["proxyId"] == proxy &&
+                    (int?)placed?["createState"] == 0 && (bool?)placed?["controlByLevelScript"] == false &&
+                    ex?.Count == 3 && (string?)ex[1]["dialogId"] == dialog && (string?)ex[1]["missionId"] == unlockMission,
+                    "rescue NPC proxy");
+                var choices = DialogueChoices(dialog, 1, new[]
+                {
+                    new[] { "option_dlg_f1m24_1_1_001" },
+                    new[] { "option_dlg_f1m24_1_2_001" },
+                    new[] { "option_dlg_f1m24_1_3_001" },
+                }, proxy);
+                return new JObject
+                {
+                    ["scene"] = scene, ["fight"] = fight.Goal, ["talk"] = talk.Goal, ["enemies"] = new JArray(ids),
+                    ["proxyId"] = proxy, ["slot"] = 2, ["position"] = new JArray(Position(placed?["position"])),
+                    ["dialog"] = dialogs["dialogs"]?[dialog], ["finish"] = 0, ["choices"] = choices,
+                };
+
+                (JObject Goal, JToken Condition) RescueGoal(JToken quest, string id, string conditionId, string conditionName, string? previous)
+                {
+                    var objective = Only(quest["objectiveList"]);
+                    var condition = objective?["condition"];
+                    var tracking = Only(objective?["trackingInfoList"]);
+                    Require((string?)quest["questId"] == id && (string?)quest["rewardId"] == "" &&
+                        (int?)quest["objectiveConditionNum"] == 1 && quest["prevQuestIdList"] is JArray requires &&
+                        requires.Values<string>().SequenceEqual(previous == null ? Array.Empty<string>() : new[] { previous }) &&
+                        MainCondition(condition, conditionId, "Beyond.Gameplay." + conditionName + ", Gameplay.Beyond") &&
+                        (string?)tracking?["sceneId"] == levelId && (string?)tracking?["npcProxyId"] == proxy, id);
+                    return (new JObject { ["mission"] = unlockMission, ["quest"] = id, ["condition"] = conditionId, ["target"] = 1 }, condition!);
+                }
+            }
 
             JObject Tier(string id, int cost, int extraCapacity)
             {
@@ -137,12 +201,30 @@ namespace AnimeStudio.CLI
                 Require(landing.SequenceEqual(Position(teleport["position"])) && rotation.SequenceEqual(Position(teleport["rotationEuler"])),
                     "Bonnie teleport validation");
 
+                var wireChoices = DialogueChoices(dialog, 2, choices);
+                return new JObject
+                {
+                    ["objective"] = objective, ["previous"] = previous, ["scriptId"] = scriptId, ["triggerSlot"] = 80001,
+                    ["center"] = new JArray(Position(shape?["position"])), ["radius"] = shape!["radius"],
+                    ["activeCenter"] = new JArray(Position(activate?["offset"])), ["activeRadius"] = activate!["radius"],
+                    ["teleportId"] = teleportId,
+                    ["landing"] = new JArray(landing), ["rotation"] = new JArray(rotation), ["task"] = taskId,
+                    ["receipt"] = receiptId, ["dialog"] = dialogs["dialogs"]?[dialog], ["finish"] = 0,
+                    ["choices"] = wireChoices,
+                };
+            }
+
+            JArray DialogueChoices(string dialog, int dialogType, string[][] choices, string? proxy = null)
+            {
                 var graph = ReadDialogueGraph(story, storyIndex[dialog].Single());
+                var derived = graph["derivedData"];
                 var nodes = (JArray)graph["nodes"]!;
                 var graphChoices = nodes.Where(node => (string?)node["$type"] == "Beyond.Gameplay.DialogTreeOptionNode")
                     .Select(node => ((JArray)node["_normalOptions"]!).Select(option => (string?)option["_optionId"]).ToArray()).ToArray();
                 var finishes = nodes.Where(node => (string?)node["$type"] == "Beyond.Gameplay.DialogTreeFinishNode").ToArray();
-                Require((int?)graph["derivedData"]?["_dialogType"] == 2 &&
+                Require((int?)derived?["_dialogType"] == dialogType &&
+                    (proxy == null || ((string?)Only(derived?["actors"])?["npcProxyId"] == proxy &&
+                        (bool?)Only(derived?["actors"])?["useNpcProxy"] == true)) &&
                     graphChoices.Length == choices.Length && graphChoices.Zip(choices).All(pair => pair.First.SequenceEqual(pair.Second)) &&
                     finishes.Length == 1 && finishes[0]["finishNum"] == null && ((int?)finishes[0]["dialogFinishType"] ?? 0) == 0 &&
                     ((int?)finishes[0]["finishId"] ?? 0) == 0, "Bonnie dialogue path");
@@ -155,16 +237,7 @@ namespace AnimeStudio.CLI
                         wireGroup.Add((int)dialogs["options"]![option]!);
                     wireChoices.Add(wireGroup);
                 }
-                return new JObject
-                {
-                    ["objective"] = objective, ["previous"] = previous, ["scriptId"] = scriptId, ["triggerSlot"] = 80001,
-                    ["center"] = new JArray(Position(shape?["position"])), ["radius"] = shape!["radius"],
-                    ["activeCenter"] = new JArray(Position(activate?["offset"])), ["activeRadius"] = activate!["radius"],
-                    ["teleportId"] = teleportId,
-                    ["landing"] = new JArray(landing), ["rotation"] = new JArray(rotation), ["task"] = taskId,
-                    ["receipt"] = receiptId, ["dialog"] = dialogs["dialogs"]?[dialog], ["finish"] = 0,
-                    ["choices"] = wireChoices,
-                };
+                return wireChoices;
             }
 
             static float[] Position(JToken? vector) =>
