@@ -80,6 +80,10 @@ namespace AnimeStudio.CLI
                 var quests = Pairs(mission["questDic"], missionPath).ToDictionary(pair => pair.Key, pair => pair.Value);
                 var fight = RescueGoal(quests[fightQuest], fightQuest, "96ff885c", "CheckMonsterKilled", null);
                 var talk = RescueGoal(quests[prerequisite], prerequisite, "d17b0cd3", "CheckTalkOptionFinish", fightQuest);
+                var trackingRadius = (float?)fight.Tracking["guidingArea"] ?? float.NaN;
+                Require((string?)fight.Tracking["$type"] == "Beyond.Gameplay.NpcProxyTrackingInfo, Gameplay.Beyond" &&
+                    (bool?)fight.Tracking["useFilterCondition"] == false && (int?)fight.Tracking["playerPosType"] == 0 &&
+                    float.IsFinite(trackingRadius) && trackingRadius > 0, "rescue world tracking");
                 Require((int?)meta["acceptMode"]?["mode"] == 6 && (string?)meta["acceptMode"]?["levelId"] == levelId &&
                     (int?)mission["onMissionAcceptId"] == -1, "rescue admission mode");
                 Require((string?)fight.Condition["_sceneId"]?["constValue"] == levelId &&
@@ -115,10 +119,11 @@ namespace AnimeStudio.CLI
                 {
                     ["scene"] = scene, ["fight"] = fight.Goal, ["talk"] = talk.Goal, ["enemies"] = new JArray(ids),
                     ["proxyId"] = proxy, ["slot"] = 2, ["position"] = new JArray(Position(placed?["position"])),
+                    ["trackingRadius"] = trackingRadius,
                     ["dialog"] = dialogs["dialogs"]?[dialog], ["finish"] = 0, ["choices"] = choices,
                 };
 
-                (JObject Goal, JToken Condition) RescueGoal(JToken quest, string id, string conditionId, string conditionName, string? previous)
+                (JObject Goal, JToken Condition, JToken Tracking) RescueGoal(JToken quest, string id, string conditionId, string conditionName, string? previous)
                 {
                     var objective = Only(quest["objectiveList"]);
                     var condition = objective?["condition"];
@@ -128,7 +133,7 @@ namespace AnimeStudio.CLI
                         requires.Values<string>().SequenceEqual(previous == null ? Array.Empty<string>() : new[] { previous }) &&
                         MainCondition(condition, conditionId, "Beyond.Gameplay." + conditionName + ", Gameplay.Beyond") &&
                         (string?)tracking?["sceneId"] == levelId && (string?)tracking?["npcProxyId"] == proxy, id);
-                    return (new JObject { ["mission"] = unlockMission, ["quest"] = id, ["condition"] = conditionId, ["target"] = 1 }, condition!);
+                    return (new JObject { ["mission"] = unlockMission, ["quest"] = id, ["condition"] = conditionId, ["target"] = 1 }, condition!, tracking!);
                 }
             }
 
