@@ -221,6 +221,28 @@ internal static class EndfieldServerAssetsTests
             Expect(missionLocks.Count == 1 && (string)missionLocks["300001877"]! == "e1m9",
                 "only the direct scene 3 chest with an exact mission completion predicate is gated");
             Expect(((JObject)valleyRewards["rewardIds"]!).Count == 4, "scripted and other states keep their reward bindings");
+            var wulingPath = Path.Combine(levelData, "map02_lv003", "map02_lv003_lv_data_sub_01.json");
+            var wulingActor = (JObject)valleyActor.DeepClone();
+            wulingActor["levelLogicId"] = 23300000044;
+            wulingActor["progressLockCondition"]!["missionId"] = "e7m1";
+            var wulingScripted = (JObject)wulingActor.DeepClone();
+            wulingScripted["levelLogicId"] = 23300000327;
+            var wulingOtherFamily = (JObject)wulingActor.DeepClone();
+            wulingOtherFamily["levelLogicId"] = 23300000046;
+            wulingOtherFamily["progressLockCondition"]!["missionId"] = "e7m2";
+            Write(wulingPath, new JObject
+            {
+                ["$root"] = "Beyond_Gameplay_LevelData",
+                ["data"] = new JObject
+                {
+                    ["interactives"] = new JArray(wulingActor, wulingScripted, wulingOtherFamily),
+                    ["levelScripts"] = JArray.Parse("""[{"refWorldEntityIdList":[23300000327]}]""")
+                }
+            }.ToString());
+            var both = (JObject)EndfieldServerAssets.InteractiveRewards(levelData)["missionLocks"]!;
+            Expect(both.Count == 2 && (string)both["300001877"]! == "e1m9" && (string)both["23300000044"]! == "e7m1",
+                "the two audited mission families retain separate authored missions without scripted or other chests");
+            File.Delete(wulingPath);
             File.Delete(valleyPath);
             var missions = (JObject)EndfieldServerAssets.MissionDefinitions(Path.Combine(platform, "files", "JsonData", "Data", "Json", "MissionRuntimeAsset"))["missions"]!;
             var mission = (JObject)missions["x1m1"]!;

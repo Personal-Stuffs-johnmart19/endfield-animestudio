@@ -45,7 +45,7 @@ namespace AnimeStudio.CLI
             ["ExplorationTrialFour.json"] = "Fourth Exploration Level trial, independent portal requirement and authored spawner groups",
             ["AuthorityLevelRewards.json"] = "Permanent Authority Level Rewards calendar, stages, thresholds and fixed rewards",
             ["InteractiveTemplates.json"] = "Interactive/InteractiveData/*.json: each template's (and variant's) saved properties",
-            ["InteractiveRewards.json"] = "LevelData/**/*.json: reward_id and audited Wuling Core, Jingyu and Valley IV chest progression locks",
+            ["InteractiveRewards.json"] = "LevelData/**/*.json: reward_id and audited Valley IV and Wuling chest progression locks",
             ["DoodadHarvest.json"] = "Valley and Wuling placements, interactive variants, doodad groups and rewards: standalone ore clusters",
             ["MissionDefinitions.json"] = "MissionRuntimeAsset/*.json and *_meta.json: each mission's accept mode, rewards and quest graph",
             ["QuestArrivals.json"] = "MissionRuntimeAsset and MissionAreaTable: verified server-owned arrival areas",
@@ -698,7 +698,13 @@ namespace AnimeStudio.CLI
             {
                 var level = Data(file) as JObject ?? throw new InvalidDataException($"{file} is not a level.");
                 var levelId = Path.GetFileName(Path.GetDirectoryName(file));
-                if (levelId is "map02_lv002" or "map01_lv003")
+                var missionGate = levelId switch
+                {
+                    "map01_lv003" => (Scene: 3UL, Mission: "e1m9"),
+                    "map02_lv003" => (Scene: 233UL, Mission: "e7m1"),
+                    _ => (Scene: 0UL, Mission: "")
+                };
+                if (levelId == "map02_lv002" || missionGate.Scene != 0)
                     scriptActors.UnionWith(level.SelectTokens("$..refWorldEntityIdList[*]").Select(id => (ulong)id));
                 foreach (var interactive in (JArray?)level["interactives"] ?? new JArray())
                 {
@@ -726,8 +732,9 @@ namespace AnimeStudio.CLI
                         {
                             if (levelId == "map02_lv002" && id / 100_000_000 == 228 && RequiresCompletedQuest(condition, "e5m3_q#3"))
                                 questLocks[id] = QuestLock("e5m3", "e5m3_q#3");
-                            else if (levelId == "map01_lv003" && id / 100_000_000 == 3 && RequiresCompletedMission(condition, "e1m9"))
-                                missionLocks[id] = (string)condition!["missionId"]!;
+                            else if (missionGate.Scene != 0 && id / 100_000_000 == missionGate.Scene &&
+                                RequiresCompletedMission(condition, missionGate.Mission))
+                                missionLocks[id] = missionGate.Mission;
                         }
                     }
                 }
@@ -736,8 +743,7 @@ namespace AnimeStudio.CLI
             {
                 if (actor / 100_000_000 == 228)
                     questLocks.Remove(actor);
-                else if (actor / 100_000_000 == 3)
-                    missionLocks.Remove(actor);
+                missionLocks.Remove(actor);
             }
             string ActorKey(ulong actor) => actor.ToString(System.Globalization.CultureInfo.InvariantCulture);
             return new JObject
