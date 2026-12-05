@@ -534,7 +534,7 @@ namespace AnimeStudio.CLI
                 case "MarbleReplay":
                     return MarbleReplay(tableDir, jsonDir);
                 case "OldDamEntry":
-                    return OldDamEntry(tableDir, jsonDir);
+                    return OldDamEntry(tableDir, jsonDir, storyDir);
                 case "ValleyPassEntry":
                     return ValleyPassEntry(jsonDir, storyDir);
                 case "ValleyPassRoad":

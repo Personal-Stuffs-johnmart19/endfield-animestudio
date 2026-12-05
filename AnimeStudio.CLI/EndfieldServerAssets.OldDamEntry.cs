@@ -9,7 +9,7 @@ namespace AnimeStudio.CLI
 {
     internal static partial class EndfieldServerAssets
     {
-        internal static JObject OldDamEntry(string tableDir, string jsonDir)
+        internal static JObject OldDamEntry(string tableDir, string jsonDir, string storyDir)
         {
             const string mission = "c40m1";
             const string source = "map02_lv004";
@@ -97,6 +97,7 @@ namespace AnimeStudio.CLI
                 ["crossing"] = crossing,
                 ["crowd"] = OldDamCrowd(jsonDir, quests[sequence[0]]),
                 ["approach"] = OldDamApproach(jsonDir, source, sourceScene),
+                ["trail"] = OldDamTrail(jsonDir, storyDir, destination, destinationScene, quests[trail]),
             };
             return result;
 
