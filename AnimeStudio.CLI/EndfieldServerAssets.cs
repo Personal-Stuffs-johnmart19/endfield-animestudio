@@ -84,6 +84,7 @@ namespace AnimeStudio.CLI
             ["MarbleReplay.json"] = "Marble rank I story gate, replay arena and opening trigger",
             ["TriaggelosReplay.json"] = "Triaggelos rank I portal, arena wall and script actor",
             ["NefarithReplay.json"] = "Nefarith rank I portal, guide and two-phase arena",
+            ["CenturReplay.json"] = "Centur rank I portal, cutscene and encounter",
             ["OldDamEntry.json"] = "PC Old Dam character-guide prerequisite and walking boundary",
             ["ValleyPassRoad.json"] = "Valley Pass road encounters, shelter and Valley Camp outpost travel",
             ["ValleyCampBriefing.json"] = "Valley Camp briefing leader volumes, dialogue and seven fixed enemy placements",
@@ -167,6 +168,7 @@ namespace AnimeStudio.CLI
                                             MarbleReplay (Marble rank I story gate and replay arena),
                                             TriaggelosReplay (Triaggelos rank I arena and wall),
                                             NefarithReplay (Nefarith rank I guide and arena),
+                                            CenturReplay (Centur rank I portal and encounter),
                                             OldDamEntry (Old Dam prerequisite and authored walking boundary),
                                             ValleyPassRoad (Valley Pass road encounters, shelter and Valley Camp outpost),
                                             ValleyCampBriefing (Valley Camp leader briefing and fixed battle),
@@ -597,6 +599,8 @@ namespace AnimeStudio.CLI
                     return TriaggelosReplay(tableDir, jsonDir);
                 case "NefarithReplay":
                     return NefarithReplay(tableDir, jsonDir);
+                case "CenturReplay":
+                    return CenturReplay(tableDir, jsonDir);
                 case "OldDamEntry":
                     return OldDamEntry(tableDir, jsonDir, storyDir);
                 case "ValleyPassEntry":
