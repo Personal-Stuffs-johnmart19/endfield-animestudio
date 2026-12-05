@@ -710,7 +710,14 @@ namespace AnimeStudio.CLI
                     "map02_lv003" => 233UL,
                     _ => 0UL
                 };
-                if (levelId == "map02_lv002" || missionScene != 0)
+                var questGate = levelId switch
+                {
+                    "map01_lv001" => (Scene: 21UL, Mission: "e1m1", Quest: "e1m1_q#46"),
+                    "map02_lv002" => (Scene: 228UL, Mission: "e5m3", Quest: "e5m3_q#3"),
+                    "map02_lv008" => (Scene: 231UL, Mission: "e1m1", Quest: "e1m1_q#46"),
+                    _ => (Scene: 0UL, Mission: "", Quest: "")
+                };
+                if (questGate.Scene != 0 || missionScene != 0)
                     scriptActors.UnionWith(level.SelectTokens("$..refWorldEntityIdList[*]").Select(id => (ulong)id));
                 foreach (var interactive in (JArray?)level["interactives"] ?? new JArray())
                 {
@@ -736,8 +743,8 @@ namespace AnimeStudio.CLI
                         }
                         else if (OrdinaryTreasure(template) && DirectPlacement(interactive) && (bool?)interactive["isLocked"] == false)
                         {
-                            if (levelId == "map02_lv002" && id / 100_000_000 == 228 && RequiresCompletedQuest(condition, "e5m3_q#3"))
-                                questLocks[id] = QuestLock("e5m3", "e5m3_q#3");
+                            if (questGate.Scene != 0 && id / 100_000_000 == questGate.Scene && RequiresCompletedQuest(condition, questGate.Quest))
+                                questLocks[id] = QuestLock(questGate.Mission, questGate.Quest);
                             else if (missionScene != 0 && id / 100_000_000 == missionScene &&
                                 ComparesCompleted(condition, "Beyond_Gameplay_SimpleConditionCheckMissionState") &&
                                 (string?)condition?["missionId"] is { } mission && AuditedMission(missionScene, mission))
@@ -748,7 +755,7 @@ namespace AnimeStudio.CLI
             }
             foreach (var actor in scriptActors)
             {
-                if (actor / 100_000_000 == 228)
+                if (actor / 100_000_000 is 21 or 228 or 231)
                     questLocks.Remove(actor);
                 missionLocks.Remove(actor);
             }

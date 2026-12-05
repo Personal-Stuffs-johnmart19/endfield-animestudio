@@ -261,6 +261,34 @@ internal static class EndfieldServerAssetsTests
                 (string)outpost["2800220007"]! == "e3m3" && outpost["2800001461"] == null,
                 "separate audited missions can gate chests in the same scene, without admitting another scene's mission");
             File.Delete(valleyOutpostPath);
+            var valleyOpeningPath = Path.Combine(levelData, "map01_lv001", "map01_lv001_lv_data_sub_01.json");
+            var oldDamPath = Path.Combine(levelData, "map02_lv008", "map02_lv008_lv_data_sub_01.json");
+            var firstStoryChest = (JObject)jingyuActors[0]!.DeepClone();
+            firstStoryChest["levelLogicId"] = 2100010036UL;
+            firstStoryChest["progressLockCondition"]!["questId"] = "e1m1_q#46";
+            var damStoryChest = (JObject)firstStoryChest.DeepClone();
+            damStoryChest["levelLogicId"] = 23100240105UL;
+            var damMissionChest = (JObject)valleyActor.DeepClone();
+            damMissionChest["levelLogicId"] = 23100240224UL;
+            damMissionChest["progressLockCondition"]!["missionId"] = "e11m1";
+            Write(valleyOpeningPath, new JObject
+            {
+                ["$root"] = "Beyond_Gameplay_LevelData",
+                ["data"] = new JObject { ["interactives"] = new JArray(firstStoryChest) }
+            }.ToString());
+            Write(oldDamPath, new JObject
+            {
+                ["$root"] = "Beyond_Gameplay_LevelData",
+                ["data"] = new JObject { ["interactives"] = new JArray(damStoryChest, damMissionChest) }
+            }.ToString());
+            var openingLocks = EndfieldServerAssets.InteractiveRewards(levelData);
+            var openingQuests = (JObject)openingLocks["questLocks"]!;
+            Expect(openingQuests.Count == 2 && (string)openingQuests["2100010036"]!["questId"]! == "e1m1_q#46" &&
+                (string)openingQuests["23100240105"]!["questId"]! == "e1m1_q#46" &&
+                (string)openingLocks["missionLocks"]!["23100240224"]! == "e11m1",
+                "both opening quest scopes retain exact predicates alongside a different Old Dam mission lock");
+            File.Delete(valleyOpeningPath);
+            File.Delete(oldDamPath);
             File.Delete(wulingPath);
             File.Delete(valleyPath);
             var missions = (JObject)EndfieldServerAssets.MissionDefinitions(Path.Combine(platform, "files", "JsonData", "Data", "Json", "MissionRuntimeAsset"))["missions"]!;
