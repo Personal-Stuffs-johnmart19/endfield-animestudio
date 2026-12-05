@@ -59,9 +59,11 @@ namespace AnimeStudio.CLI
             seedShop.Add("sellerEnvironmentSlot", environmentSlot);
             seedShop.Add("plantQuestId", amberRice["questId"]!);
 
+            var (valleySubmission, valleyReport) = ValleyTartpepperSubmission(tables, gameplay, valleyMission, registry, proxies, Graph("dlg_f1m10_2"));
             return new JObject
             {
                 ["seedShop"] = seedShop,
+                ["valleySubmission"] = valleySubmission,
                 ["valleyIntro"] = ValleyFarmingIntro(json, valleyMission, registry, Graph("dlg_f1m10_1")),
                 ["routes"] = new JArray
                 {
@@ -69,6 +71,7 @@ namespace AnimeStudio.CLI
                     {
                         ["missionId"] = valley,
                         ["backpack"] = new JArray(Backpack(valleyMission, valley, 8, 11)),
+                        ["dialogues"] = new JArray(valleyReport),
                     },
                     new JObject
                     {

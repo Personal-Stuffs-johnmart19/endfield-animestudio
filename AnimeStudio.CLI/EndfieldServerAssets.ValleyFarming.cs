@@ -79,6 +79,69 @@ namespace AnimeStudio.CLI
             return result;
         }
 
+        private static (JObject Submission, JObject Report) ValleyTartpepperSubmission(
+            string tables, string gameplay, JToken mission, JToken registry, JToken proxies, JObject graph)
+        {
+            const string id = "f1m10";
+            const string quest = "f1m10_q#19";
+            const string previous = "f1m10_q#8";
+            const string dialogue = "dlg_f1m10_2";
+            const string submitId = "submit_item_gm01m10_1";
+            const string proxyId = "weila_map01_f1m1001";
+            const string itemId = "item_plant_sp_2";
+            const int count = 5;
+            var condition = Condition(mission, id, 19, 8, "GameConditionServerPlaceHolder");
+            var report = Condition(mission, id, 13, 8, "CheckTalkOptionFinish");
+            var proxy = proxies[proxyId];
+            var nodes = (JArray)graph["nodes"]!;
+            var conditionNode = nodes.Single(row => (string?)row["$type"] == "Beyond.Gameplay.DialogTreeIfNode")["_dialogIfData"]?["condition"];
+            var ui = nodes.Single(row => (string?)row["$type"] == "Beyond.Gameplay.DialogTreeOpenUINode")["_actionData"];
+            var param = JObject.Parse((string)ui!["param"]!);
+            var finishIds = nodes.Where(row => (string?)row["$type"] == "Beyond.Gameplay.DialogTreeFinishNode")
+                .Select(row => (int?)row["finishId"] ?? 0).Order().ToArray();
+            var data = Read(Path.Combine(tables, "SubmitItem.json"))[submitId];
+            var bill = Only(data?["paramData"]);
+            var terms = bill?["paramList"] as JArray;
+            if ((string?)condition["uniqueId"] != "b1de761e" || (int?)Value(condition, "_comparer") != 0 ||
+                (int?)Value(condition, "_progressToCompare") != 1 ||
+                (string?)Value(report, "_dialogId") != dialogue || (int?)Value(report, "_finishId") != 1 ||
+                (int?)registry[dialogue] is not int dialogId || (int?)proxy?["proxyNumId"] is not int proxyNum ||
+                (string?)proxy["placement"]?["levelId"] != "map01_lv005" || (string?)proxy["dialogueVariants"]?[1]?["dialogId"] != dialogue ||
+                (string?)conditionNode?["$type"] != "Beyond.Gameplay.CheckQuestState" ||
+                (string?)conditionNode["_questId"]?["constValue"] != quest ||
+                (int?)conditionNode["_targetQuestState"]?["constValue"] != 3 ||
+                (int?)ui["actionEnum"] != 57 || (string?)param["submitId"] != submitId || (string?)param["questId"] != quest ||
+                !finishIds.SequenceEqual(new[] { 1, 2 }) || (int?)bill?["type"] != 1 ||
+                terms is not { Count: 2 } || (string?)Only(terms[0]["valueStringList"]) != itemId ||
+                (int?)Only(terms[1]["valueIntList"]) != count)
+                throw new InvalidDataException("Vera's story turn-in no longer matches five Tartpeppers and the authored quest branches.");
+
+            var proxyFile = Path.Combine(gameplay, "NpcProxyTable.json");
+            var placement = Pairs(Data(proxyFile)["dataTable"], proxyFile).Single(row => row.Key == proxyId).Value;
+            if ((bool?)placement["overrideInteractRange"] != false || (ulong?)placement["subDataParentId"] != 3400280000)
+                throw new InvalidDataException("Vera no longer uses the standard conversation range at the Eco-Farm.");
+            var at = new JArray(CommVector(placement["position"]));
+            var payment = Objective(id, 19, condition);
+            payment.Add("missionId", id);
+            payment.Add("previousQuestId", previous);
+            payment.Add("reportQuestId", "f1m10_q#13");
+            payment.Add("sceneId", 34);
+            payment.Add("dialogId", dialogId);
+            payment.Add("submitId", submitId);
+            payment.Add("itemId", itemId);
+            payment.Add("count", count);
+            payment.Add("position", at);
+
+            var finish = Objective(id, 13, report);
+            finish.Add("sceneId", 34);
+            finish.Add("dialogId", dialogId);
+            finish.Add("proxyId", proxyId);
+            finish.Add("proxyNumId", proxyNum);
+            finish.Add("slot", 2);
+            finish.Add("finishes", new JArray(1));
+            return (payment, finish);
+        }
+
         private static float Axis(JObject vector, string key) => (float?)vector[key] is float axis && float.IsFinite(axis)
             ? axis : throw new InvalidDataException($"Invalid Valley farming trigger axis {key}.");
     }
