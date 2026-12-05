@@ -48,7 +48,7 @@ namespace AnimeStudio.CLI
             var nextCondition = conditions[nextConditionId ?? ""];
             var reward = (string?)stage["firstPassRewardId"];
             var rewardRow = Read(Path.Combine(tables, "RewardTable.json"))[reward ?? ""];
-            if ((string?)ranks?.First != id || nextRank != "dung01_bossrush02_02" ||
+            if (ranks is not JArray { Count: 3 } || (string?)ranks.First != id || nextRank != "dung01_bossrush02_02" ||
                 (string?)nextCondition?["gameMechanicsId"] != nextRank || (int?)nextCondition?["conditionType"] != 5031 ||
                 (int?)nextCondition?["compareOperator"] != 3 || (int?)nextCondition?["progressToCompare"] != 1 ||
                 (string?)Only(Only(nextCondition?["parameter"])?["valueStringList"]) != id ||
@@ -134,7 +134,9 @@ namespace AnimeStudio.CLI
                     ["clearTask"] = mainTask, ["clearCondition"] = (string?)conditionPair?[0],
                     ["firstReward"] = reward, ["nextRank"] = nextRank, ["nextCondition"] = nextConditionId,
                     ["rankTwo"] = TriaggelosRankTwo(tables, scriptDir, instances, series, origin, arena, wallId,
-                        nextRank, (string?)ranks?[2], mechanics, conditions),
+                        nextRank, (string?)ranks[2], mechanics, conditions),
+                    ["rankThree"] = TriaggelosRankThree(tables, scriptDir, instances, series, origin, arena, wallId,
+                        (string?)ranks[2], mechanics),
                     ["wallId"] = wallId,
                     ["wall"] = new JObject
                     {
@@ -183,6 +185,55 @@ namespace AnimeStudio.CLI
                 (string?)Only(Only(nextCondition?["parameter"])?["valueStringList"]) != id)
                 throw new InvalidDataException("Triaggelos rank II changed its stage, timer, first reward or rank-III prerequisite.");
 
+            var entry = TriaggelosEncounter(scriptDir, instance, id, reward, wallId, scriptId, 80,
+                introEvent, finishAction, fightEvent, "10ff7a0f", "c0a88990");
+            entry.Property("enemy")!.AddBeforeSelf(new JProperty("nextRank", nextRank));
+            entry.Property("enemy")!.AddBeforeSelf(new JProperty("nextCondition", nextConditionId));
+            return entry;
+        }
+
+        private static JObject TriaggelosRankThree(string tables, string scriptDir, JToken? instances, string series,
+            string origin, string arena, ulong wallId, string? id, JToken mechanics)
+        {
+            const ulong scriptId = 20900000017;
+            const string template = "eny_0045_agtrinit";
+            const string hunterReward = "reward_dung01_bossrush02_03";
+            if (id != "dung01_bossrush02_03")
+                throw new InvalidDataException("The Triaggelos dungeon series changed its final rank.");
+            var stage = Read(Path.Combine(tables, "DungeonTable.json"))[id];
+            var instance = instances?[id];
+            var reward = (string?)stage?["firstPassRewardId"];
+            var rewardRow = Read(Path.Combine(tables, "RewardTable.json"))[reward ?? ""];
+            if ((string?)stage?["dungeonCategory"] != "dungeon_bossrush" || (string?)stage?["dungeonSeriesId"] != series ||
+                (string?)stage?["levelId"] != origin || (string?)stage?["sceneId"] != arena ||
+                (string?)Only(stage?["enemyIds"]) != template || (int?)Only(stage?["enemyLevels"]) != 90 ||
+                (int?)stage?["costStamina"] != 0 || (int?)stage?["hunterModeCostStamina"] != 120 ||
+                (string?)stage?["hunterModeRewardId"] != hunterReward || (string?)mechanics[id]?["hunterModeRewardId"] != hunterReward ||
+                !string.IsNullOrEmpty((string?)stage?["rewardId"]) || !string.IsNullOrEmpty((string?)stage?["extraRewardId"]) ||
+                !string.IsNullOrEmpty((string?)stage?["customRewardId"]) ||
+                (ulong?)instance?["subDataParentId"] != 20900000000 || (ulong?)instance?["bindScriptId"] != scriptId ||
+                (bool?)instance?["hasTimeLimit"] != false || (bool?)instance?["hasTimer"] != true ||
+                (bool?)instance?["allowReadProgressOnReenter"] != false ||
+                (string?)instance?["modeId"] != "dungeon_bossrush" || instance?["extraTasks"] is not JArray { Count: 0 } ||
+                instance?["failTasks"] is not JArray { Count: 0 } ||
+                reward != "reward_dung01_bossrush02_03_firstpass" || reward != (string?)mechanics[id]?["firstPassRewardId"] ||
+                rewardRow?["itemBundles"] is not JArray { Count: 3 } bundle ||
+                rewardRow["probItemBundles"] is not JArray { Count: 0 } ||
+                !bundle.Select(item => ((string?)item["id"], (int?)item["count"])).SequenceEqual(new (string?, int?)[]
+                {
+                    ("item_adventureexp", 200), ("item_diamond", 50), ("item_char_skill_specialize_2", 3),
+                }))
+                throw new InvalidDataException("Triaggelos rank III changed its ordinary encounter, first-pass or Hunter split.");
+
+            return TriaggelosEncounter(scriptDir, instance, id, reward, wallId, scriptId, 90,
+                "#380719ce", "aba2c6e3", "#33f6ec3e", "5a5c64ad", "7fffb1b0");
+        }
+
+        private static JObject TriaggelosEncounter(string scriptDir, JToken? instance, string id, string? reward,
+            ulong wallId, ulong scriptId, int level, string introEvent, string finishAction, string fightEvent,
+            string clearTask, string clearCondition)
+        {
+            const string template = "eny_0045_agtrinit";
             var script = Data(Path.Combine(scriptDir, scriptId + ".json"));
             var enemyPair = Only(script["enemies"]);
             var enemy = enemyPair?[1];
@@ -193,12 +244,12 @@ namespace AnimeStudio.CLI
             var target = Only(terminal?["_enemyIds"]?["constValue"]);
             if ((ulong?)script["scriptId"] != scriptId || (int?)enemyPair?[0] != 30001 ||
                 (ulong?)enemy?["belongLevelScriptId"] != scriptId || (ulong?)enemy?["levelLogicId"] != 0 ||
-                (int?)enemy?["entityType"] != 16 || (int?)enemy?["createState"] != 1 || (int?)enemy?["level"] != 80 ||
-                (string?)enemy?["entityDataIdKey"] != template || taskId != "10ff7a0f" ||
-                (string?)conditionPair?[0] != "c0a88990" || (string?)terminal?["$type"] != "Beyond_Gameplay_CheckMonsterKilled" ||
-                (bool?)target?["useSlotId"] != true || (int?)target?["slotId"] != 30001 ||
+                (int?)enemy?["entityType"] != 16 || (int?)enemy?["createState"] != 1 || (int?)enemy?["level"] != level ||
+                (string?)enemy?["entityDataIdKey"] != template || taskId != clearTask ||
+                (string?)conditionPair?[0] != clearCondition || (string?)terminal?["$type"] != "Beyond_Gameplay_CheckMonsterKilled" ||
+                (bool?)terminal?["needKillAll"] != true || (bool?)target?["useSlotId"] != true || (int?)target?["slotId"] != 30001 ||
                 (int?)terminal?["_targetValue"]?["constValue"] != 1)
-                throw new InvalidDataException("Triaggelos rank II changed its disabled slot actor or terminal objective.");
+                throw new InvalidDataException($"Triaggelos {id} changed its disabled slot actor or terminal objective.");
 
             ValidateTriaggelosOpening(script, wallId, introEvent, finishAction, fightEvent);
             return new JObject
@@ -206,11 +257,11 @@ namespace AnimeStudio.CLI
                 ["id"] = id, ["rankScript"] = scriptId,
                 ["rankVolume"] = TriaggelosVolume(script, 80001), ["introVolume"] = TriaggelosVolume(script, 80002),
                 ["introEvent"] = introEvent, ["finishAction"] = finishAction, ["fightEvent"] = fightEvent,
-                ["clearTask"] = taskId, ["clearCondition"] = (string?)conditionPair?[0],
-                ["firstReward"] = reward, ["nextRank"] = nextRank, ["nextCondition"] = nextConditionId,
+                ["clearTask"] = taskId, ["clearCondition"] = clearCondition,
+                ["firstReward"] = reward,
                 ["enemy"] = new JObject
                 {
-                    ["slotId"] = 30001, ["templateId"] = template, ["entityType"] = 16, ["createState"] = 1, ["level"] = 80,
+                    ["slotId"] = 30001, ["templateId"] = template, ["entityType"] = 16, ["createState"] = 1, ["level"] = level,
                     ["position"] = new JArray(CommVector(enemy!["position"])),
                     ["rotation"] = new JArray(CommVector(enemy["rotation"])),
                 },
