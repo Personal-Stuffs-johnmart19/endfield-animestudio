@@ -216,6 +216,8 @@ namespace AnimeStudio.CLI
                     var formulas = Table("FactoryMachineCraftTable");
                     var items = Table("FactoryItemTable");
                     var bottles = Table("FullBottleTable");
+                    var limitedReverse = Table("LimitedFormulaCraftIdReverseTable");
+                    var limitedActivities = Table("ActivityLimitedFormulaTable");
                     var period = (int)group["msPerRound"]!;
                     var formulaIds = Strings(group["craftList"]!);
                     Check((bool?)craftModes["modeUnlockDefaultMap"]?[mode] == true && (bool?)defaultMode["isEnvMode"] == false &&
@@ -243,6 +245,10 @@ namespace AnimeStudio.CLI
                         var outputCount = (int)solid["count"]!;
                         var liquidCount = (int)liquid["count"]!;
                         var rounds = (int)formula["progressRound"]!;
+                        var activity = (string?)limitedReverse[formulaId];
+                        if (activity != null)
+                            Check(Strings(limitedActivities[activity]!["timeLimitFormula"]!).Contains(formulaId),
+                                $"Wuling Dismantler activity owner {activity} for {formulaId}");
                         Check((string?)formula["id"] == formulaId && (string?)formula["machineId"] == template &&
                             (string?)formula["formulaGroupId"] == groupId && (int?)formula["gasEnv"] == 0 &&
                             (int?)formula["byproduct"]?["count"] == 0 && (int?)formula["totalProgress"] > 0 &&
@@ -258,6 +264,7 @@ namespace AnimeStudio.CLI
                             ["output"] = solid["id"], ["outputCount"] = outputCount,
                             ["liquid"] = liquidId, ["liquidCount"] = liquidCount,
                             ["durationMs"] = checked(period * rounds), ["totalProgress"] = formula["totalProgress"],
+                            ["limitedActivity"] = activity,
                         };
                     }
                 }
