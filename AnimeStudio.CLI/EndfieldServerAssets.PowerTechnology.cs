@@ -52,6 +52,25 @@ namespace AnimeStudio.CLI
             valleyPlan["quartz"] = Layer(quartz, valley, first);
             valleyPlan["prerequisites"] = new JArray(Node(diffuser, valley, first, true), row);
             valleyPlan["station"] = station;
+            const string boxNodeId = "tech_tundra_2_conditioner_1";
+            const string boxTemplate = "log_conditioner";
+            const string boxItem = "item_log_conditioner";
+            var boxNode = Node(boxNodeId, valley, first, true);
+            var boxTech = nodes[boxNodeId]!;
+            var boxReward = Only(boxTech["unlockReward"]);
+            var boxValve = Table("FactoryBoxValveTable")[boxTemplate];
+            Check(!boxTech["preNode"]!.Any() && !boxTech["costItems"]!.Any() &&
+                (int?)boxTech["action"]?["actionType"] == 2004 &&
+                (string?)Only(Only(boxTech["action"]?["parameters"])?["valueStringList"]) == "FacValve" &&
+                (string?)boxReward?["itemId"] == boxItem && (int?)boxReward?["count"] == 0 &&
+                (string?)machines[boxItem]?["techId"] == boxNodeId &&
+                (string?)Table("FactoryItem2LogisticIdTable")[boxItem]?["logisticId"] == boxTemplate &&
+                (int?)Table("ItemTable")[boxItem]?["maxBackpackStackCount"] == -1 &&
+                (string?)boxValve?["id"] == boxTemplate && (string?)boxValve?["gridUnitData"]?["itemId"] == boxItem &&
+                (int?)boxValve?["gridUnitData"]?["msPerRound"] > 0 &&
+                Only(boxValve?["inputPorts"]) != null && Only(boxValve?["outputPorts"]) != null,
+                "Valley Item Control Port");
+            valleyPlan["boxControl"] = boxNode;
 
             JObject? wulingPlan = null;
             const string wuling = "tech_group_jinlong";
