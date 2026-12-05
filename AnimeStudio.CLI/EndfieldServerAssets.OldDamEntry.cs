@@ -107,6 +107,7 @@ namespace AnimeStudio.CLI
                 ["rainbowMushroom"] = OldDamRainbowMushroom(jsonDir, destination, destinationScene, quests["c40m1_q#13"], quests["c40m1_q#10"]),
                 ["interiorApproach"] = OldDamInteriorApproach(jsonDir, storyDir, destination, destinationScene, quests["c40m1_q#10"], quests["c40m1_q#9"]),
                 ["sideDoor"] = OldDamSideDoor(jsonDir, destination, destinationScene, authored, quests["c40m1_q#9"]),
+                ["adventure"] = OldDamAdventure(jsonDir, destination, destinationScene),
             };
             return result;
 
