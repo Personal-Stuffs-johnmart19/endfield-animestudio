@@ -18,20 +18,22 @@ namespace AnimeStudio.CLI
                     "m0m3_q#2", "m0m3_q#3", "252e7dc7", "181ab84c", "84826e89", 50),
                 6 => ("indie_levelcheck003", "indie_group_levelcheck03", "m0m4", 10100030162UL, 0, 27000010002UL,
                     "m0m4_q#3", "m0m4_q#4", "d23757a0", "06f2e103", "285d56cd", 55),
+                7 => ("indie_levelcheck004", "indie_group_levelcheck04", "m0m5", 22800020014UL, 1, 27100010000UL,
+                    "m0m5_q#3", "m0m5_q#4", "80655ffb", "cb53e144", "af3efdf1", 60),
                 _ => throw new ArgumentOutOfRangeException(nameof(tier)),
             };
-            var origin = tier == 6 ? "map02_lv001" : "map01_lv001";
-            var originLayer = tier == 6 ? "_sub_02" : "_sub_levelcheck_v1d4";
+            var origin = tier switch { 6 => "map02_lv001", 7 => "map02_lv002", _ => "map01_lv001" };
+            var originLayer = tier >= 6 ? "_sub_02" : "_sub_levelcheck_v1d4";
             var expectedWave = tier == 6 ? 19 : 1;
             var startRadioId = $"radio_{mission}_{(tier == 4 ? 2 : 1)}";
             var finishRadioId = $"radio_{mission}_{(tier == 4 ? 3 : 2)}";
-            const string arena = "indie_check001";
-            const ulong exitId = 27000010000;
-            const ulong intro = 27000000001;
+            var arena = tier == 7 ? "indie_check002" : "indie_check001";
+            var exitId = tier == 7 ? 27100010000UL : 27000010000UL;
+            var intro = tier == 7 ? 27100000001UL : 27000000001UL;
             const string templatePath = "LevelScriptTemplateData/LST_Check_Battle_Graph.json";
             const string task = "86662e83";
             const string condition = "3de45afa";
-            const string approach = "#818ae5bf";
+            var approach = tier == 7 ? "#c67dbc16" : "#818ae5bf";
             const string introDone = "#c9d17177";
             const string openRadio = "#2cb0849f";
             const string finishRadio = "#00c700c4";
@@ -86,9 +88,30 @@ namespace AnimeStudio.CLI
                 return (string?)ResourceAtom(components.Single(row => (int?)row[0] == 243)[1], "system_inst_key")["valueString"];
             }
             var entryLock = entry["progressLockCondition"]!;
+            var entryMission = tier == 7 ? "e6m5" : mission;
+            var entryMissionState = tier == 7 ? 3 : 2;
             Check(EntrySeries(entry) == series && (string?)entryLock["$type"] == "Beyond_Gameplay_SimpleConditionCheckMissionState" &&
-                (string?)entryLock["missionId"] == mission && (int?)entryLock["compareOperator"] == 0 && (int?)entryLock["compareTarget"] == 2,
-                "entrance series and processing gate");
+                (string?)entryLock["missionId"] == entryMission && (int?)entryLock["compareOperator"] == 0 &&
+                (int?)entryLock["compareTarget"] == entryMissionState, "entrance series and mission lock");
+            if (tier == 7)
+            {
+                // The hidden availability condition is independent of the physical portal's mission lock.
+                var hidden = Source("MissionRuntimeAsset/hidden57_m0m5unlock.json");
+                var unlockQuest = Pairs(hidden["questDic"], "hidden57_m0m5unlock").Single().Value;
+                var offer = Only(unlockQuest["objectiveList"])?["condition"];
+                var clauses = offer?["subConditions"] as JArray;
+                string[] expectedMissions = { "e4m1d5", "e6m5", "c27m5" };
+                Check((string?)offer?["conditionEvalString"] == "{0} and (({1} and {2}) or {3})" &&
+                    clauses is { Count: 4 } &&
+                    (string?)clauses[0]["$type"] == "Beyond.Gameplay.CheckAdventureLevel, Gameplay.Beyond" &&
+                    (int?)clauses[0]["_comparer"]?["constValue"] == 3 && (int?)clauses[0]["_progressToCompare"]?["constValue"] == 44 &&
+                    clauses.Skip(1).Zip(expectedMissions, (clause, prerequisite) =>
+                        (string?)clause["$type"] == "Beyond.Gameplay.CheckMissionState, Gameplay.Beyond" &&
+                        (string?)clause["_missionId"]?["constValue"] == prerequisite &&
+                        (int?)clause["_comparer"]?["constValue"] == 0 && (int?)clause["_targetMissionState"]?["constValue"] == 3)
+                            .All(matches => matches) &&
+                    hidden["actionMapRaw"]?["dataMap"]?["actionList"] is JArray { Count: 0 }, "hidden mission offer");
+            }
             var laterEntrances = new JArray();
             foreach (var (map, layerSuffix, actorId, state, ordinal) in new[]
             {
@@ -149,16 +172,20 @@ namespace AnimeStudio.CLI
             int Property(string name) => (int)propertyNames.Single(row => (string?)row[1] == name)[0]!;
             var waves = ResourceDungeonWaves(Source($"SpawnerConfig/{arena}/{locator["configId"]}.json"), Table("EnemyTable"), Table("EnemyAttributeTemplateTable"));
             var wave = Only(waves)!;
+            int[] groupSizes = tier == 7 ? new[] { 3, 3, 2, 4, 2 } : new[] { 3, 3, 2, 2 };
+            int[] killThresholds = tier == 7 ? new[] { 0, 2, 2, 1, 0 } : new[] { 0, 2, 2, 1 };
+            string[] targetGroups = tier == 7 ? new[] { "101", "102", "103", "103" } : new[] { "101", "102", "103" };
             Check((int?)wave["id"] == expectedWave && (int?)wave["mode"] == 0 && (bool?)wave["hidden"] == false &&
-                wave["groups"] is JArray { Count: 4 } groups &&
-                groups.Select(row => ((JArray)row["enemies"]!).Count).SequenceEqual(new[] { 3, 3, 2, 2 }) &&
+                wave["groups"] is JArray groups &&
+                groups.Select(row => ((JArray)row["enemies"]!).Count).SequenceEqual(groupSizes) &&
                 groups.SelectMany(row => (JArray)row["enemies"]!).All(enemy => (int?)enemy["level"] == monsterLevel),
-                "combat wave and its four groups");
+                "combat wave and authored groups");
             var waveGroups = (JArray)wave["groups"]!;
-            Check(waveGroups.Select(row => (int)row["mode"]!).SequenceEqual(new[] { 1, 2, 2, 2 }) &&
-                waveGroups.Select(row => (int)row["priorKills"]!).SequenceEqual(new[] { 0, 2, 2, 1 }) &&
-                waveGroups.Skip(1).Select(row => (string?)row["targetKey"])
-                    .SequenceEqual(waveGroups.Take(3).Select(row => (string?)row["key"])), "spawn group kill gates");
+            Check((int?)waveGroups[0]["mode"] == 1 && waveGroups.Skip(1).All(row => (int?)row["mode"] == 2) &&
+                waveGroups.All(row => (float?)row["delay"] == 0) &&
+                waveGroups.Select(row => (int)row["priorKills"]!).SequenceEqual(killThresholds) &&
+                waveGroups.Take(3).Select(row => (string?)row["key"]).SequenceEqual(new[] { "101", "102", "103" }) &&
+                waveGroups.Skip(1).Select(row => (string?)row["targetKey"]).SequenceEqual(targetGroups), "spawn group kill gates");
 
             var originLevel = Source($"LevelConfig/{origin}.json");
             var arenaLevel = Source($"LevelConfig/{arena}.json");
@@ -168,13 +195,15 @@ namespace AnimeStudio.CLI
                 ["position"] = new JArray(CombatVector(row, "position")),
                 ["radius"] = radius,
             };
+            var entrance = Actor(entry, InteractionSphere(entry, entryDefinition));
+            if (tier == 7) entrance["requiredCompletedMissionId"] = entryMission;
             return new JObject
             {
                 ["id"] = id, ["series"] = series, ["mission"] = mission, ["tier"] = tier,
                 ["originScene"] = (int)originLevel["m_idNum"]!, ["arenaScene"] = (int)arenaLevel["m_idNum"]!, ["arenaKey"] = arena,
                 ["spawnPosition"] = new JArray(CommVector(arenaLevel["m_playerInitPos"])),
                 ["spawnRotation"] = new JArray(CommVector(arenaLevel["m_playerInitRot"])),
-                ["entrance"] = Actor(entry, InteractionSphere(entry, entryDefinition)),
+                ["entrance"] = entrance,
                 ["laterEntrances"] = laterEntrances,
                 ["exit"] = Actor(exit, InteractionSphere(exit, exitDefinition)),
                 ["introScript"] = intro, ["introSlot"] = (int)introVolume!["slotId"]!,
