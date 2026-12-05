@@ -103,6 +103,7 @@ namespace AnimeStudio.CLI
                 ["daPan"] = OldDamDaPan(jsonDir, storyDir, destination, destinationScene, quests["c40m1_q#6"]),
                 ["wakeDaPan"] = OldDamWakeDaPan(jsonDir, storyDir, destination, destinationScene, quests["c40m1_q#7"], quests["c40m1_q#8"]),
                 ["lookout"] = OldDamLookout(jsonDir, destination, destinationScene, quests["c40m1_q#8"], quests["c40m1_q#12"]),
+                ["rainbowApproach"] = OldDamRainbowApproach(jsonDir, storyDir, destination, destinationScene, quests["c40m1_q#12"], quests["c40m1_q#13"]),
             };
             return result;
 
