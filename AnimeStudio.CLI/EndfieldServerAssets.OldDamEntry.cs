@@ -99,6 +99,7 @@ namespace AnimeStudio.CLI
                 ["approach"] = OldDamApproach(jsonDir, source, sourceScene),
                 ["trail"] = OldDamTrail(jsonDir, storyDir, destination, destinationScene, quests[trail]),
                 ["cave"] = OldDamCave(jsonDir, destination, destinationScene, quests["c40m1_q#4"]),
+                ["encounter"] = OldDamEncounter(jsonDir, destination, destinationScene, quests["c40m1_q#5"]),
             };
             return result;
 
