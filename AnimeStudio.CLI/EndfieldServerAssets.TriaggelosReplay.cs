@@ -116,35 +116,7 @@ namespace AnimeStudio.CLI
             }
             var rankVolume = TriaggelosVolume(script, 80001);
             var introVolume = TriaggelosVolume(script, 80002);
-            var actions = script["actionMap"]?["dataMap"];
-            var nodes = ((JArray?)actions?["actionList"] ?? new JArray()).ToDictionary(row => (int)row["_ID"]!);
-            var headers = (JArray?)actions?["headerList"] ?? new JArray();
-            JToken? Node(int? id) => id is int key && nodes.TryGetValue(key, out var node) ? node : null;
-            JToken? Next(JToken? row) => Node((int?)row?["_nextID"]);
-            var intro = headers.SingleOrDefault(row => (string?)row["$type"] ==
-                "Beyond_Gameplay_Actions_ScriptEvent_OnLeaderEnterTriggerVolume" &&
-                (int?)row["_triggerSlotIdFilter"]?["constValue"] == 80002);
-            var introMovie = Next(intro);
-            var introCall = Next(Next(introMovie));
-            var arrived = headers.SingleOrDefault(row => (string?)row["$type"] ==
-                "Beyond_Gameplay_Actions_LevelEvent_OnTeleportFinish" && (string?)row["actionId"]?["constValue"] == "61ff74ef");
-            var branches = Next(Next(Next(arrived)))?["_idList"] as JArray;
-            var camera = branches?.Values<int>().Select(x => Node(x)).SingleOrDefault(row =>
-                (string?)row?["_eventKey"]?["constValue"] == "AgtrinitCamera");
-            var enableWall = Next(Next(camera));
-            var fightCall = branches?.Values<int>().Select(x => Node(x)).SingleOrDefault(row =>
-                (string?)row?["_eventName"]?["constValue"] == "#39091340");
-            bool Callback(JToken? row, string callback) =>
-                (string?)row?["$type"] == "Beyond_Gameplay_Actions_CallServer" &&
-                (string?)row?["_eventName"]?["constValue"] == callback &&
-                (bool?)row?["_waitForCallback"] == true && (bool?)row?["_withEventArgs"] == false;
-            if ((string?)introMovie?["_cutsceneId"]?["constValue"] != "cutscene_e2m8_1" ||
-                (bool?)introMovie?["_shouldWaitForFinish"]?["constValue"] != true ||
-                !Callback(introCall, "#0eaffbc2") || !Callback(fightCall, "#39091340") ||
-                (string?)enableWall?["$type"] != "Beyond_Gameplay_Actions_AirWallEnable" ||
-                (ulong?)enableWall?["_airWallPtr"]?["constValue"]?["logicId"] != wallId ||
-                (bool?)enableWall?["_enable"]?["constValue"] != true)
-                throw new InvalidDataException("Triaggelos changed its authored intro finish, boss callback or wall activation.");
+            ValidateTriaggelosOpening(script, wallId, "#0eaffbc2", "61ff74ef", "#39091340");
 
             return new JObject
             {
@@ -161,6 +133,8 @@ namespace AnimeStudio.CLI
                     ["introEvent"] = "#0eaffbc2", ["finishAction"] = "61ff74ef", ["fightEvent"] = "#39091340",
                     ["clearTask"] = mainTask, ["clearCondition"] = (string?)conditionPair?[0],
                     ["firstReward"] = reward, ["nextRank"] = nextRank, ["nextCondition"] = nextConditionId,
+                    ["rankTwo"] = TriaggelosRankTwo(tables, scriptDir, instances, series, origin, arena, wallId,
+                        nextRank, (string?)ranks?[2], mechanics, conditions),
                     ["wallId"] = wallId,
                     ["wall"] = new JObject
                     {
@@ -175,6 +149,106 @@ namespace AnimeStudio.CLI
                     },
                 },
             };
+        }
+
+        private static JObject TriaggelosRankTwo(string tables, string scriptDir, JToken? instances, string series,
+            string origin, string arena, ulong wallId, string id, string? nextRank, JToken mechanics, JToken conditions)
+        {
+            const ulong scriptId = 20900000009;
+            const string template = "eny_0045_agtrinit";
+            const string introEvent = "#8aee909c";
+            const string finishAction = "9e371bab";
+            const string fightEvent = "#7da72c48";
+
+            var stage = Read(Path.Combine(tables, "DungeonTable.json"))[id];
+            var instance = instances?[id];
+            var reward = (string?)stage?["firstPassRewardId"];
+            var rewardRow = Read(Path.Combine(tables, "RewardTable.json"))[reward ?? ""];
+            var nextConditionId = (string?)Only(mechanics[nextRank ?? ""]?["conditionIds"]);
+            var nextCondition = conditions[nextConditionId ?? ""];
+            if ((string?)stage?["dungeonCategory"] != "dungeon_bossrush" || (string?)stage?["dungeonSeriesId"] != series ||
+                (string?)stage?["levelId"] != origin || (string?)stage?["sceneId"] != arena ||
+                (string?)Only(stage?["enemyIds"]) != template || (int?)Only(stage?["enemyLevels"]) != 80 ||
+                (int?)stage?["costStamina"] != 0 || (int?)stage?["hunterModeCostStamina"] != 0 ||
+                !string.IsNullOrEmpty((string?)stage?["hunterModeRewardId"]) || !string.IsNullOrEmpty((string?)stage?["rewardId"]) ||
+                !string.IsNullOrEmpty((string?)stage?["extraRewardId"]) || !string.IsNullOrEmpty((string?)stage?["customRewardId"]) ||
+                (ulong?)instance?["subDataParentId"] != 20900000000 || (ulong?)instance?["bindScriptId"] != scriptId ||
+                (bool?)instance?["hasTimeLimit"] != false || (bool?)instance?["hasTimer"] != true ||
+                reward != (string?)mechanics[id]?["firstPassRewardId"] || rewardRow?["itemBundles"] is not JArray { Count: 6 } bundle ||
+                bundle.Any(row => (string?)row["id"] is not { Length: > 0 } || (int?)row["count"] is not > 0) ||
+                rewardRow["probItemBundles"] is not JArray { Count: 0 } ||
+                nextRank != "dung01_bossrush02_03" || (string?)nextCondition?["gameMechanicsId"] != nextRank ||
+                (int?)nextCondition?["conditionType"] != 5031 || (int?)nextCondition?["compareOperator"] != 3 ||
+                (int?)nextCondition?["progressToCompare"] != 1 ||
+                (string?)Only(Only(nextCondition?["parameter"])?["valueStringList"]) != id)
+                throw new InvalidDataException("Triaggelos rank II changed its stage, timer, first reward or rank-III prerequisite.");
+
+            var script = Data(Path.Combine(scriptDir, scriptId + ".json"));
+            var enemyPair = Only(script["enemies"]);
+            var enemy = enemyPair?[1];
+            var taskId = (string?)Only(instance?["mainTasks"])?["taskId"];
+            var task = Pairs(script["taskMap"], scriptDir).SingleOrDefault(row => row.Key == taskId).Value;
+            var conditionPair = Only(task?["conditionDict"]);
+            var terminal = conditionPair?[1]?["condition"];
+            var target = Only(terminal?["_enemyIds"]?["constValue"]);
+            if ((ulong?)script["scriptId"] != scriptId || (int?)enemyPair?[0] != 30001 ||
+                (ulong?)enemy?["belongLevelScriptId"] != scriptId || (ulong?)enemy?["levelLogicId"] != 0 ||
+                (int?)enemy?["entityType"] != 16 || (int?)enemy?["createState"] != 1 || (int?)enemy?["level"] != 80 ||
+                (string?)enemy?["entityDataIdKey"] != template || taskId != "10ff7a0f" ||
+                (string?)conditionPair?[0] != "c0a88990" || (string?)terminal?["$type"] != "Beyond_Gameplay_CheckMonsterKilled" ||
+                (bool?)target?["useSlotId"] != true || (int?)target?["slotId"] != 30001 ||
+                (int?)terminal?["_targetValue"]?["constValue"] != 1)
+                throw new InvalidDataException("Triaggelos rank II changed its disabled slot actor or terminal objective.");
+
+            ValidateTriaggelosOpening(script, wallId, introEvent, finishAction, fightEvent);
+            return new JObject
+            {
+                ["id"] = id, ["rankScript"] = scriptId,
+                ["rankVolume"] = TriaggelosVolume(script, 80001), ["introVolume"] = TriaggelosVolume(script, 80002),
+                ["introEvent"] = introEvent, ["finishAction"] = finishAction, ["fightEvent"] = fightEvent,
+                ["clearTask"] = taskId, ["clearCondition"] = (string?)conditionPair?[0],
+                ["firstReward"] = reward, ["nextRank"] = nextRank, ["nextCondition"] = nextConditionId,
+                ["enemy"] = new JObject
+                {
+                    ["slotId"] = 30001, ["templateId"] = template, ["entityType"] = 16, ["createState"] = 1, ["level"] = 80,
+                    ["position"] = new JArray(CommVector(enemy!["position"])),
+                    ["rotation"] = new JArray(CommVector(enemy["rotation"])),
+                },
+            };
+        }
+
+        private static void ValidateTriaggelosOpening(JToken script, ulong wallId, string introEvent,
+            string finishAction, string fightEvent)
+        {
+            var actions = script["actionMap"]?["dataMap"];
+            var nodes = ((JArray?)actions?["actionList"] ?? new JArray()).ToDictionary(row => (int)row["_ID"]!);
+            var headers = (JArray?)actions?["headerList"] ?? new JArray();
+            JToken? Node(int? id) => id is int key && nodes.TryGetValue(key, out var node) ? node : null;
+            JToken? Next(JToken? row) => Node((int?)row?["_nextID"]);
+            var intro = headers.SingleOrDefault(row => (string?)row["$type"] ==
+                "Beyond_Gameplay_Actions_ScriptEvent_OnLeaderEnterTriggerVolume" &&
+                (int?)row["_triggerSlotIdFilter"]?["constValue"] == 80002);
+            var introMovie = Next(intro);
+            var introCall = Next(Next(introMovie));
+            var arrived = headers.SingleOrDefault(row => (string?)row["$type"] ==
+                "Beyond_Gameplay_Actions_LevelEvent_OnTeleportFinish" && (string?)row["actionId"]?["constValue"] == finishAction);
+            var branches = Next(Next(Next(arrived)))?["_idList"] as JArray;
+            var camera = branches?.Values<int>().Select(x => Node(x)).SingleOrDefault(row =>
+                (string?)row?["_eventKey"]?["constValue"] == "AgtrinitCamera");
+            var enableWall = Next(Next(camera));
+            var fightCall = branches?.Values<int>().Select(x => Node(x)).SingleOrDefault(row =>
+                (string?)row?["_eventName"]?["constValue"] == fightEvent);
+            bool Callback(JToken? row, string callback) =>
+                (string?)row?["$type"] == "Beyond_Gameplay_Actions_CallServer" &&
+                (string?)row?["_eventName"]?["constValue"] == callback &&
+                (bool?)row?["_waitForCallback"] == true && (bool?)row?["_withEventArgs"] == false;
+            if ((string?)introMovie?["_cutsceneId"]?["constValue"] != "cutscene_e2m8_1" ||
+                (bool?)introMovie?["_shouldWaitForFinish"]?["constValue"] != true ||
+                !Callback(introCall, introEvent) || !Callback(fightCall, fightEvent) ||
+                (string?)enableWall?["$type"] != "Beyond_Gameplay_Actions_AirWallEnable" ||
+                (ulong?)enableWall?["_airWallPtr"]?["constValue"]?["logicId"] != wallId ||
+                (bool?)enableWall?["_enable"]?["constValue"] != true)
+                throw new InvalidDataException("Triaggelos changed its authored intro finish, boss callback or wall activation.");
         }
 
         private static JObject TriaggelosVolume(JToken script, int slot)
