@@ -117,6 +117,56 @@ namespace AnimeStudio.CLI
                 Vector(relayRange).All(n => n == 0) && relaySize.All(n => n > 0), "exterior Relay Tower");
             var relayWireRange = WireLimit(relayId, true);
 
+            const string xiraniteRelay = "power_pole_3";
+            const string xiranitePylon = "power_diffuser_2";
+            var buildings = Read(Path.Combine(tables, "FactoryBuildingTable.json"));
+            var poles = Read(Path.Combine(tables, "FactoryPowerPoleTable.json"));
+            JObject? automaticPower = null;
+            if (poles[xiraniteRelay] != null && poles[xiranitePylon] != null)
+            {
+                var buildingItems = Read(Path.Combine(tables, "FactoryBuildingItemTable.json"));
+                var recipes = Read(Path.Combine(tables, "FactoryHubCraftTable.json"));
+                var owners = Read(Path.Combine(tables, "MachineId2MachineTechIdTable.json"));
+                automaticPower = new JObject
+                {
+                    ["pylon"] = AutomaticPole(xiranitePylon, 23),
+                    ["relay"] = AutomaticPole(xiraniteRelay, 2),
+                };
+
+                JObject AutomaticPole(string id, int type)
+                {
+                    var row = buildings[id]!;
+                    var rule = poles[id]!;
+                    var recipe = recipes[id]!;
+                    var item = "item_port_" + id;
+                    var range = row["range"]!;
+                    var extent = Vector(rule["rangeExtend"]!);
+                    var footprint = new[] { (int)range["width"]!, (int)range["height"]!, (int)range["depth"]! };
+                    var wireRange = (float)rule["autoConnectLength"]!;
+                    var kit = Only(recipe["outcomes"]);
+                    Need((string?)row["id"] == id && (int?)row["type"] == type &&
+                        (bool?)row["allowPlayerMove"] == true && (bool?)row["canDelete"] == true &&
+                        (bool?)row["needPower"] == true && (long?)row["powerConsume"] == 0 &&
+                        row["placeDomains"]!.Values<string>().SequenceEqual(new[] { chapterId }) &&
+                        !row["placeLevels"]!.Any() && Vector(range).All(n => n == 0) && footprint.All(n => n > 0) &&
+                        (string?)rule["id"] == id && (bool?)rule["autoConnect"] == true &&
+                        (bool?)rule["defaultEnableDiffuser"] == true && extent.All(n => n > 0 && n == MathF.Truncate(n)) &&
+                        float.IsFinite(wireRange) && wireRange > 0, $"automatic pole {id}");
+                    Need((string?)buildingItems[item]?["buildingId"] == id &&
+                        (string?)owners[item]?["techId"] == "tech_jinlong_1_power_pole_3_diffuser_2" &&
+                        (string?)recipe["id"] == id && (bool?)recipe["defaultUnlock"] == false &&
+                        (int?)recipe["usableLevel"] == 1 && (string?)kit?["id"] == item && (int?)kit?["count"] == 1,
+                        $"automatic pole recipe {id}");
+                    return new JObject
+                    {
+                        ["templateId"] = id, ["itemId"] = item,
+                        ["size"] = new JArray(footprint),
+                        ["padding"] = new JArray(extent.Select(n => checked((int)n))),
+                        ["wireRange"] = wireRange,
+                    };
+                }
+            }
+
             return new JObject { ["placement"] = new JObject
             {
                 ["sceneId"] = scene,
@@ -138,6 +188,7 @@ namespace AnimeStudio.CLI
                 ["powerStorageCapacity"] = (long)h["powerStorageCapacity"]!,
                 ["inputPorts"] = PortIndices(b, "inputPorts"),
                 ["outputPorts"] = PortIndices(b, "outputPorts"),
+                ["automaticPower"] = automaticPower,
                 ["pylon"] = new JObject
                 {
                     ["templateId"] = pylonId,
