@@ -289,6 +289,31 @@ internal static class EndfieldServerAssetsTests
                 "both opening quest scopes retain exact predicates alongside a different Old Dam mission lock");
             File.Delete(valleyOpeningPath);
             File.Delete(oldDamPath);
+            var valleyPassPath = Path.Combine(levelData, "map01_lv006", "map01_lv006_lv_data_sub_01.json");
+            var valleyPassActors = new JArray();
+            foreach (var (id, questId, createState) in new[]
+            {
+                (3500021873L, "e2m5d5_q#13", 0),
+                (3500021874L, "e2m5d5_q#2", 0),
+                (3500021875L, "e2m5d5_q#13", 1),
+            })
+            {
+                var actor = (JObject)jingyuActors[0]!.DeepClone();
+                actor["levelLogicId"] = id;
+                actor["createState"] = createState;
+                actor["progressLockCondition"]!["questId"] = questId;
+                valleyPassActors.Add(actor);
+            }
+            Write(valleyPassPath, new JObject
+            {
+                ["$root"] = "Beyond_Gameplay_LevelData",
+                ["data"] = new JObject { ["interactives"] = valleyPassActors }
+            }.ToString());
+            var passQuests = (JObject)EndfieldServerAssets.InteractiveRewards(levelData)["questLocks"]!;
+            Expect(passQuests.Count == 1 && (string)passQuests["3500021873"]!["missionId"]! == "e2m5d5" &&
+                (string)passQuests["3500021873"]!["questId"]! == "e2m5d5_q#13",
+                "the audited Valley Pass quest is exported without other quests or disabled actors");
+            File.Delete(valleyPassPath);
             File.Delete(wulingPath);
             File.Delete(valleyPath);
             var missions = (JObject)EndfieldServerAssets.MissionDefinitions(Path.Combine(platform, "files", "JsonData", "Data", "Json", "MissionRuntimeAsset"))["missions"]!;

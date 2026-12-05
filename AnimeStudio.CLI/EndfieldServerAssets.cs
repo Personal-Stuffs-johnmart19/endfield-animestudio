@@ -713,8 +713,13 @@ namespace AnimeStudio.CLI
                 var questGate = levelId switch
                 {
                     "map01_lv001" => (Scene: 21UL, Mission: "e1m1", Quest: "e1m1_q#46"),
+                    "map01_lv005" => (Scene: 34UL, Mission: "e2m1", Quest: "e2m1_q#3"),
+                    "map01_lv006" => (Scene: 35UL, Mission: "e2m5d5", Quest: "e2m5d5_q#13"),
                     "map02_lv002" => (Scene: 228UL, Mission: "e5m3", Quest: "e5m3_q#3"),
                     "map02_lv008" => (Scene: 231UL, Mission: "e1m1", Quest: "e1m1_q#46"),
+                    "map02_lv004" => (Scene: 234UL, Mission: "e8m1", Quest: "e8m1_q#2"),
+                    "map02_lv009" => (Scene: 361UL, Mission: "c34m1", Quest: "c34m1_q#1"),
+                    "map02_lv011" => (Scene: 422UL, Mission: "c40m1", Quest: "c40m1_q#1"),
                     _ => (Scene: 0UL, Mission: "", Quest: "")
                 };
                 if (questGate.Scene != 0 || missionScene != 0)
@@ -755,7 +760,7 @@ namespace AnimeStudio.CLI
             }
             foreach (var actor in scriptActors)
             {
-                if (actor / 100_000_000 is 21 or 228 or 231)
+                if (actor / 100_000_000 != 101)
                     questLocks.Remove(actor);
                 missionLocks.Remove(actor);
             }
