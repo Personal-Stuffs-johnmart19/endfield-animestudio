@@ -10,11 +10,7 @@ namespace AnimeStudio.CLI
 {
     internal static partial class EndfieldServerAssets
     {
-        private const string ValleyLevel = "map01_lv001";
-        private const int ValleyLevelId = 21;
         private const string DoodadTemplate = "int_doodad_common";
-        private const string GatherMission = "e1m1";
-        private const string GatherQuest = "e1m1_q#46";
 
         private static readonly IReadOnlyDictionary<string, (string Doodad, string Reward, string Item)> ValleyOreVariants =
             new Dictionary<string, (string, string, string)>(StringComparer.Ordinal)
@@ -23,30 +19,59 @@ namespace AnimeStudio.CLI
                 ["int_doodad_ore_cluster_quartz"] = ("picks_quartz_sand_cluster_1", "reward_doodad_quartz_sand", "item_quartz_sand"),
             };
 
+        private static readonly IReadOnlyDictionary<string, (string Doodad, string Reward, string Item)> WulingOreVariants =
+            new Dictionary<string, (string, string, string)>(StringComparer.Ordinal)
+            {
+                ["int_doodad_ore_cluster_copper"] = ("picks_copper_ore_cluster_1", "reward_doodad_copper_ore", "item_copper_ore"),
+            };
+
+        private sealed record OreArea(string Scene, int Id, string Mission, string Quest,
+            IReadOnlyDictionary<string, (string Doodad, string Reward, string Item)> Variants);
+
+        private static readonly OreArea[] StandaloneOreAreas =
+        {
+            new("map01_lv001", 21, "e1m1", "e1m1_q#46", ValleyOreVariants),
+            new("map02_lv005", 232, "sm2l5m1", "sm2l5m1_q#1", WulingOreVariants),
+            new("map02_lv004", 234, "e8m1", "e8m1_q#2", WulingOreVariants),
+            new("map02_lv006", 250, "sm2l6m1", "sm2l6m1_q#1", WulingOreVariants),
+        };
+
         internal static JObject DoodadHarvest(string json, string tables)
         {
             var clusters = new JObject();
             var result = new JObject { ["clusters"] = clusters };
-            var valley = Path.Combine(json, "LevelData", ValleyLevel);
-            if (!Directory.Exists(valley))
+            var layers = new List<JToken>();
+            var candidates = new List<(OreArea Area, JToken Layer, JToken Actor)>();
+            foreach (var area in StandaloneOreAreas)
+            {
+                var directory = Path.Combine(json, "LevelData", area.Scene);
+                if (!Directory.Exists(directory))
+                    continue;
+                var areaLayers = Directory.EnumerateFiles(directory, "*.json").OrderBy(f => f, StringComparer.Ordinal)
+                    .Select(Data).ToArray();
+                var placed = areaLayers.SelectMany(layer => (layer["interactives"] as JArray ?? new JArray())
+                        .Where(actor => (string?)actor["entityDataIdKey"] is string template && area.Variants.ContainsKey(template))
+                        .Select(actor => (Area: area, Layer: (JToken)layer, Actor: actor))).ToArray();
+                if (placed.Length == 0)
+                    continue;
+                layers.AddRange(areaLayers);
+                candidates.AddRange(placed);
+            }
+            if (candidates.Count == 0)
                 return result;
 
-            var layers = Directory.EnumerateFiles(valley, "*.json").OrderBy(f => f, StringComparer.Ordinal)
-                .Select(Data).ToArray();
-            var candidates = layers.SelectMany(layer => (layer["interactives"] as JArray ?? new JArray())
-                .Where(actor => (string?)actor["entityDataIdKey"] is string template && ValleyOreVariants.ContainsKey(template))
-                .Select(actor => (Layer: layer, Actor: actor))).ToArray();
-            if (candidates.Length == 0)
-                return result;
-
-            var level = Data(Path.Combine(json, "LevelConfig", ValleyLevel + ".json"));
-            var mission = Data(Path.Combine(json, "MissionRuntimeAsset", GatherMission + ".json"));
-            if ((string?)level["m_id"] != ValleyLevel || (int?)level["m_idNum"] != ValleyLevelId ||
-                (int?)level["m_scope"] != 1 || (bool?)level["m_isDimensionLevel"] != false ||
-                (string?)mission["missionId"] != GatherMission || (string?)mission["levelId"] != ValleyLevel ||
-                !Pairs(mission["questDic"], GatherMission).Any(pair => pair.Key == GatherQuest && (string?)pair.Value["questId"] == GatherQuest) ||
-                mission["mainPathQuests"] is not JArray path || !path.Values<string>().Contains(GatherQuest, StringComparer.Ordinal))
-                throw new InvalidDataException("Valley ore requires the authored main-scene gathering quest.");
+            var areas = candidates.Select(candidate => candidate.Area).Distinct().ToArray();
+            foreach (var area in areas)
+            {
+                var level = Data(Path.Combine(json, "LevelConfig", area.Scene + ".json"));
+                var mission = Data(Path.Combine(json, "MissionRuntimeAsset", area.Mission + ".json"));
+                if ((string?)level["m_id"] != area.Scene || (int?)level["m_idNum"] != area.Id ||
+                    (int?)level["m_scope"] != 1 || (bool?)level["m_isDimensionLevel"] != false ||
+                    (string?)mission["missionId"] != area.Mission || (string?)mission["levelId"] != area.Scene ||
+                    !Pairs(mission["questDic"], area.Mission).Any(pair => pair.Key == area.Quest && (string?)pair.Value["questId"] == area.Quest) ||
+                    mission["mainPathQuests"] is not JArray path || !path.Values<string>().Contains(area.Quest, StringComparer.Ordinal))
+                    throw new InvalidDataException($"Ore in {area.Scene} requires the authored quest {area.Quest}.");
+            }
 
             var interactive = Path.Combine(json, "Interactive");
             var aliasesPath = Path.Combine(interactive, "InteractiveTable.json");
@@ -65,7 +90,7 @@ namespace AnimeStudio.CLI
             var variants = Pairs(core["templateVariant"], DoodadTemplate).ToDictionary(row => row.Key, row => row.Value, StringComparer.Ordinal);
             var doodads = Data(Path.Combine(tables, "DoodadGeneralTable.json"));
             var rewards = Data(Path.Combine(tables, "RewardTable.json"));
-            foreach (var (alias, binding) in ValleyOreVariants)
+            foreach (var (alias, binding) in areas.SelectMany(area => area.Variants).Distinct())
             {
                 var variant = variants.GetValueOrDefault(alias);
                 var diff = variant?["diffProperties"] as JArray;
@@ -104,14 +129,14 @@ namespace AnimeStudio.CLI
             var registry = Pairs(Data(registryPath)["worldEntityBriefInfos"], registryPath)
                 .ToDictionary(row => row.Key, row => row.Value, StringComparer.Ordinal);
             var ordered = new SortedDictionary<ulong, JObject>();
-            foreach (var (layer, actor) in candidates)
+            foreach (var (area, layer, actor) in candidates)
             {
                 var id = (ulong)actor["levelLogicId"]!;
                 var idText = id.ToString(CultureInfo.InvariantCulture);
                 var alias = (string)actor["entityDataIdKey"]!;
                 var gate = actor["progressLockCondition"];
-                if (grouped.Contains(id) || (int?)layer["levelIdNum"] != ValleyLevelId || (string?)layer["sceneId"] != ValleyLevel ||
-                    id / 100_000_000 != ValleyLevelId || (int?)actor["entityType"] != 32 || (int?)actor["createState"] != 0 ||
+                if (grouped.Contains(id) || (int?)layer["levelIdNum"] != area.Id || (string?)layer["sceneId"] != area.Scene ||
+                    id / 100_000_000 != (ulong)area.Id || (int?)actor["entityType"] != 32 || (int?)actor["createState"] != 0 ||
                     (int?)actor["belongLevelScriptId"] != 0 || (int?)actor["dependencyGroupId"] != 0 ||
                     (bool?)actor["isClientOnly"] != false || (bool?)actor["isLocked"] != false ||
                     !Empty(actor["properties"]) || !Empty(actor["globalProperties"]) || !Empty(actor["mapProperties"]) ||
@@ -119,30 +144,33 @@ namespace AnimeStudio.CLI
                     !HasKnownComponentProperties(actor["componentProperties"]) ||
                     (layer["interactiveLockData"] as JArray)?.Any(lockData => (ulong?)lockData["logicIdGlobal"] == id) == true ||
                     (string?)gate?["$type"] != "Beyond_Gameplay_SimpleConditionCheckQuestState" ||
-                    (int?)gate?["compareOperator"] != 0 || (int?)gate?["compareTarget"] != 3 || (string?)gate?["questId"] != GatherQuest)
+                    (int?)gate?["compareOperator"] != 0 || (int?)gate?["compareTarget"] != 3 || (string?)gate?["questId"] != area.Quest)
                     continue;
 
                 var entity = registry.GetValueOrDefault(idText);
                 if ((int?)entity?["entityType"] != 32 || (string?)entity?["detailId"] != alias ||
                     !PositionMatches(actor["position"], entity["position"]))
-                    throw new InvalidDataException($"Valley ore {id} disagrees with the world registry.");
+                    throw new InvalidDataException($"Ore {id} in {area.Scene} disagrees with the world registry.");
                 if (!ordered.TryAdd(id, new JObject
                 {
                     ["templateId"] = alias,
-                    ["rewardId"] = ValleyOreVariants[alias].Reward,
-                    ["missionId"] = GatherMission,
-                    ["questId"] = GatherQuest,
+                    ["rewardId"] = area.Variants[alias].Reward,
+                    ["missionId"] = area.Mission,
+                    ["questId"] = area.Quest,
                 }))
-                    throw new InvalidDataException($"Valley ore {id} is placed twice.");
+                    throw new InvalidDataException($"Ore {id} in {area.Scene} is placed twice.");
             }
             foreach (var (id, row) in ordered)
                 clusters.Add(id.ToString(CultureInfo.InvariantCulture), row);
-            AddStoryPlant(json, clusters, core, variants, doodads, rewards, registry, new(
-                "map01_lv005", 34, "f1m10", "int_doodad_corp_2", "picks_corp_2", "reward_doodad_corp_2",
-                "item_plant_sp_2", 2, "e2m1", "e2m1_q#3", 3));
-            AddStoryPlant(json, clusters, core, variants, doodads, rewards, registry, new(
-                "map01_lv001", 21, "02", "int_doodad_flower_story_1", "picks_moss_story_1", "reward_doodad_moss_story_1",
-                "item_plant_moss_1", 1, "e1m1", "e1m1_q#46", 6));
+            if (areas.Any(area => area.Id == 21))
+            {
+                AddStoryPlant(json, clusters, core, variants, doodads, rewards, registry, new(
+                    "map01_lv005", 34, "f1m10", "int_doodad_corp_2", "picks_corp_2", "reward_doodad_corp_2",
+                    "item_plant_sp_2", 2, "e2m1", "e2m1_q#3", 3));
+                AddStoryPlant(json, clusters, core, variants, doodads, rewards, registry, new(
+                    "map01_lv001", 21, "02", "int_doodad_flower_story_1", "picks_moss_story_1", "reward_doodad_moss_story_1",
+                    "item_plant_moss_1", 1, "e1m1", "e1m1_q#46", 6));
+            }
             return result;
 
             bool Saved(string key, int id, int type, int initial)

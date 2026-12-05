@@ -603,7 +603,7 @@ internal static class EndfieldServerAssetsTests
     {
         var json = Path.Combine(root, "harvest", "json");
         var tables = Path.Combine(root, "harvest", "tables");
-        Expect(EndfieldServerAssets.DoodadHarvest(json, tables)["clusters"] is JObject { Count: 0 }, "a corpus without the Valley exports no ore clusters");
+        Expect(EndfieldServerAssets.DoodadHarvest(json, tables)["clusters"] is JObject { Count: 0 }, "a corpus without authored ore locations exports no clusters");
 
         Write(Path.Combine(json, "LevelConfig/map01_lv001.json"),
             """{"m_id":"map01_lv001","m_idNum":21,"m_scope":1,"m_isDimensionLevel":false}""");
@@ -613,7 +613,8 @@ internal static class EndfieldServerAssetsTests
             {"coreTemplatePathDict":{"int_doodad_common":"Data/Json/Interactive/InteractiveData/data_int_doodad_common.json"},
              "interactiveDataDict":{
                  "int_doodad_ore_cluster_originium":{"templateId":"int_doodad_common"},
-                 "int_doodad_ore_cluster_quartz":{"templateId":"int_doodad_common"}}}
+                 "int_doodad_ore_cluster_quartz":{"templateId":"int_doodad_common"},
+                 "int_doodad_ore_cluster_copper":{"templateId":"int_doodad_common"}}}
             """);
         Write(Path.Combine(json, "Interactive/InteractiveData/data_int_doodad_common.json"), """
             {"id":"int_doodad_common","propertyKeyToIdMap":[["hp_ratio",2],["state",5],["next_refresh_time",9]],
@@ -623,17 +624,20 @@ internal static class EndfieldServerAssetsTests
                  {"key":"next_refresh_time","value":{"type":26,"valueArray":[{"valueBit64":0}]}}],
              "templateVariant":[
                  ["int_doodad_ore_cluster_originium",{"diffProperties":[{"key":"doodad_id","value":{"type":7,"valueArray":[{"valueString":"picks_originium_ore_cluster_1"}]}}]}],
-                 ["int_doodad_ore_cluster_quartz",{"diffProperties":[{"key":"doodad_id","value":{"type":7,"valueArray":[{"valueString":"picks_quartz_sand_cluster_1"}]}}]}]]}
+                 ["int_doodad_ore_cluster_quartz",{"diffProperties":[{"key":"doodad_id","value":{"type":7,"valueArray":[{"valueString":"picks_quartz_sand_cluster_1"}]}}]}],
+                 ["int_doodad_ore_cluster_copper",{"diffProperties":[{"key":"doodad_id","value":{"type":7,"valueArray":[{"valueString":"picks_copper_ore_cluster_1"}]}}]}]]}
             """);
 
         Write(Path.Combine(tables, "DoodadGeneralTable.json"), """
             {"picks_originium_ore_cluster_1":{"id":"picks_originium_ore_cluster_1","isBreakable":true,"isPickable":false,"breakCount":1,"upgradeSource":0,"maxHp":100,"breakedDropRewardId":["reward_doodad_originium_ore"]},
-             "picks_quartz_sand_cluster_1":{"id":"picks_quartz_sand_cluster_1","isBreakable":true,"isPickable":false,"breakCount":1,"upgradeSource":0,"maxHp":150,"breakedDropRewardId":["reward_doodad_quartz_sand"]}}
+             "picks_quartz_sand_cluster_1":{"id":"picks_quartz_sand_cluster_1","isBreakable":true,"isPickable":false,"breakCount":1,"upgradeSource":0,"maxHp":150,"breakedDropRewardId":["reward_doodad_quartz_sand"]},
+             "picks_copper_ore_cluster_1":{"id":"picks_copper_ore_cluster_1","isBreakable":true,"isPickable":false,"breakCount":1,"upgradeSource":0,"maxHp":300,"breakedDropRewardId":["reward_doodad_copper_ore"]}}
             """);
         var rewardPath = Path.Combine(tables, "RewardTable.json");
         const string rewards = """
             {"reward_doodad_originium_ore":{"rewardId":"reward_doodad_originium_ore","itemBundles":[{"id":"item_originium_ore","count":2}],"probItemBundles":[]},
-             "reward_doodad_quartz_sand":{"rewardId":"reward_doodad_quartz_sand","itemBundles":[{"id":"item_quartz_sand","count":2}],"probItemBundles":[]}}
+             "reward_doodad_quartz_sand":{"rewardId":"reward_doodad_quartz_sand","itemBundles":[{"id":"item_quartz_sand","count":2}],"probItemBundles":[]},
+             "reward_doodad_copper_ore":{"rewardId":"reward_doodad_copper_ore","itemBundles":[{"id":"item_copper_ore","count":2}],"probItemBundles":[]}}
             """;
         Write(rewardPath, rewards);
         Write(Path.Combine(json, "LevelGenForRuntime/DoodadGroupTable.json"),
@@ -652,20 +656,43 @@ internal static class EndfieldServerAssetsTests
         {
             ["levelIdNum"] = 21, ["sceneId"] = "map01_lv001", ["interactives"] = actors,
         }.ToString());
+        const string copper = "int_doodad_ore_cluster_copper";
+        var standalone = Actor(23400070271, copper);
+        standalone["progressLockCondition"]!["questId"] = "e8m1_q#2";
+        var grouped = Actor(23400070272, copper);
+        grouped["progressLockCondition"]!["questId"] = "e8m1_q#2";
+        var wrongQuest = Actor(23400070273, copper);
+        wrongQuest["progressLockCondition"]!["questId"] = "e8m1_q#3";
+        Write(Path.Combine(json, "LevelConfig/map02_lv004.json"),
+            """{"m_id":"map02_lv004","m_idNum":234,"m_scope":1,"m_isDimensionLevel":false}""");
+        Write(Path.Combine(json, "MissionRuntimeAsset/e8m1.json"),
+            """{"missionId":"e8m1","levelId":"map02_lv004","questDic":{"e8m1_q#2":{"questId":"e8m1_q#2"}},"mainPathQuests":["e8m1_q#2"]}""");
+        Write(Path.Combine(json, "LevelData/map02_lv004/actors.json"), new JObject
+        {
+            ["levelIdNum"] = 234, ["sceneId"] = "map02_lv004",
+            ["interactives"] = new JArray(standalone, grouped, wrongQuest),
+        }.ToString());
+        Write(Path.Combine(json, "LevelData/map02_lv004/groups.json"),
+            """{"doodadGroup":[{"centerId":23400070270,"outerId":[23400070272]}]}""");
         Write(Path.Combine(json, "GameplayConfig/WorldEntityRegistry.json"), """
             {"worldEntityBriefInfos":{
                 "2100030023":{"entityType":32,"detailId":"int_doodad_ore_cluster_originium","position":{"x":1,"y":2,"z":3.0002}},
-                "2100020024":{"entityType":32,"detailId":"int_doodad_ore_cluster_quartz","position":{"x":1,"y":2,"z":3}}}}
+                "2100020024":{"entityType":32,"detailId":"int_doodad_ore_cluster_quartz","position":{"x":1,"y":2,"z":3}},
+                "23400070271":{"entityType":32,"detailId":"int_doodad_ore_cluster_copper","position":{"x":1,"y":2,"z":3}}}}
             """);
 
         var clusters = (JObject)EndfieldServerAssets.DoodadHarvest(json, tables)["clusters"]!;
-        Expect(clusters.Properties().Select(p => p.Name).SequenceEqual(new[] { "2100020024", "2100030023" }),
+        Expect(clusters.Properties().Select(p => p.Name).SequenceEqual(new[] { "2100020024", "2100030023", "23400070271" }),
             "ore export excludes group members, instance overrides and unsupported quest gates");
         Expect((string?)clusters["2100030023"]?["rewardId"] == "reward_doodad_originium_ore" &&
             (string?)clusters["2100020024"]?["rewardId"] == "reward_doodad_quartz_sand" &&
             (string?)clusters["2100020024"]?["templateId"] == quartz &&
             (string?)clusters["2100030023"]?["missionId"] == "e1m1" &&
             (string?)clusters["2100030023"]?["questId"] == "e1m1_q#46", "ore export keeps the verified reward chain and quest");
+        Expect((string?)clusters["23400070271"]?["rewardId"] == "reward_doodad_copper_ore" &&
+            (string?)clusters["23400070271"]?["missionId"] == "e8m1" &&
+            (string?)clusters["23400070271"]?["questId"] == "e8m1_q#2",
+            "Wuling copper keeps its authored quest and reward and excludes a group in another layer");
         Write(rewardPath, rewards.Replace("\"count\":2", "\"count\":1", StringComparison.Ordinal));
         Expect(Throws(() => EndfieldServerAssets.DoodadHarvest(json, tables)), "a changed fixed reward fails preflight");
 

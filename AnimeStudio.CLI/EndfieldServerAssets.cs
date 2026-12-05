@@ -44,7 +44,7 @@ namespace AnimeStudio.CLI
             ["AuthorityLevelRewards.json"] = "Permanent Authority Level Rewards calendar, stages, thresholds and fixed rewards",
             ["InteractiveTemplates.json"] = "Interactive/InteractiveData/*.json: each template's (and variant's) saved properties",
             ["InteractiveRewards.json"] = "LevelData/**/*.json: each placed interactive's reward_id property (chests, collectibles)",
-            ["DoodadHarvest.json"] = "Valley placements, interactive variants, doodad groups and rewards: standalone ore clusters",
+            ["DoodadHarvest.json"] = "Valley and Wuling placements, interactive variants, doodad groups and rewards: standalone ore clusters",
             ["MissionDefinitions.json"] = "MissionRuntimeAsset/*.json and *_meta.json: each mission's accept mode, rewards and quest graph",
             ["QuestArrivals.json"] = "MissionRuntimeAsset and MissionAreaTable: verified server-owned arrival areas",
             ["MissionGuideBindings.json"] = "MissionRuntimeAsset/*.json: guide actions on quest hooks and guide completion conditions",
@@ -121,7 +121,7 @@ namespace AnimeStudio.CLI
                                             InteractiveTemplates (each interactive
                                             template's and variant's saved properties: name, id, type, default),
                                             InteractiveRewards (each placed interactive's reward_id, from LevelData),
-                                            DoodadHarvest (standalone Valley ore clusters, rewards and quest gates),
+                                            DoodadHarvest (standalone Valley and Wuling ore clusters, rewards and quest gates),
                                             MissionDefinitions (each mission's accept mode and level, rewards, main
                                             path and quests with predecessors and objectives), QuestArrivals (server-owned arrival areas), DialogIds (dialog and
                                             dialog option numbers, from DialogIdTable), DialogContracts (authored
