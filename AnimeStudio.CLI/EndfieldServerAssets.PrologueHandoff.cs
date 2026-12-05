@@ -161,20 +161,112 @@ namespace AnimeStudio.CLI
                 throw Invalid("Dijiang progression scope");
 
             var ids = Path.Combine(json, "GameplayConfig", "DialogIdTable.json");
-            var dialogNumber = (int?)DialogIds(ids)["dialogs"]?[arrivalDialogue] ?? throw Invalid("Dijiang dialogue identity");
-            var dialogBrief = Pairs(Data(ids)["dialogBriefInfo"], ids).SingleOrDefault(row => row.Key == arrivalDialogue).Value;
-            var dialogSource = File.ReadLines(Path.Combine(story, EndfieldStoryGraphs.IndexFile))
-                .Where(line => line.Contains(arrivalDialogue, StringComparison.Ordinal)).Select(JObject.Parse)
-                .SingleOrDefault(row => (string?)row["asset_name"] == arrivalDialogue);
-            if (dialogSource == null || (int?)dialogBrief?["dialogType"] != 2)
-                throw Invalid("Dijiang scripted dialogue graph");
-            var dialogueData = ReadDialogueGraph(story, dialogSource);
-            var dialogueNodes = (dialogueData["nodes"] as JArray ?? throw Invalid("Dijiang dialogue nodes")).OfType<JObject>().ToArray();
-            var finishes = dialogueNodes.Where(node => (string?)node["$type"] == "Beyond.Gameplay.DialogTreeFinishNode").ToArray();
-            if ((int?)dialogueData["derivedData"]?["_dialogType"] != 2 ||
-                finishes.Length != 1 || ((int?)finishes[0]["finishId"] ?? 0) != 0 || ((int?)finishes[0]["dialogFinishType"] ?? 0) != 0 ||
-                dialogueNodes.Any(node => (string?)node["$type"] == "Beyond.Gameplay.DialogTreeOptionNode"))
-                throw Invalid("Dijiang arrival dialogue finish");
+            var (dialogNumber, arrivalFinish) = CinematicDialogue(arrivalDialogue);
+            var departure = Departure();
+
+            (int Id, int Finish) CinematicDialogue(string name)
+            {
+                var id = (int?)DialogIds(ids)["dialogs"]?[name] ?? throw Invalid($"dialogue {name} identity");
+                var briefRow = Pairs(Data(ids)["dialogBriefInfo"], ids).SingleOrDefault(row => row.Key == name).Value;
+                var sourceRow = File.ReadLines(Path.Combine(story, EndfieldStoryGraphs.IndexFile))
+                    .Where(line => line.Contains(name, StringComparison.Ordinal)).Select(JObject.Parse)
+                    .SingleOrDefault(row => (string?)row["asset_name"] == name);
+                if (sourceRow == null || (int?)briefRow?["dialogType"] != 2)
+                    throw Invalid($"dialogue {name} graph");
+                var data = ReadDialogueGraph(story, sourceRow);
+                var nodes = (data["nodes"] as JArray ?? throw Invalid($"dialogue {name} nodes")).OfType<JObject>().ToArray();
+                var ends = nodes.Where(node => (string?)node["$type"] == "Beyond.Gameplay.DialogTreeFinishNode").ToArray();
+                if ((int?)data["derivedData"]?["_dialogType"] != 2 ||
+                    ends.Length != 1 || ((int?)ends[0]["finishId"] ?? 0) != 0 || ((int?)ends[0]["dialogFinishType"] ?? 0) != 0 ||
+                    nodes.Any(node => (string?)node["$type"] == "Beyond.Gameplay.DialogTreeOptionNode"))
+                    throw Invalid($"dialogue {name} finish");
+                return (id, (int?)ends[0]["finishId"] ?? 0);
+            }
+
+            JObject Departure()
+            {
+                const ulong slot = 80001, area = 9800000001;
+                const string firstDialogue = "dlg_e0m2_5", secondDialogue = "dlg_e0m2_6";
+                var script = Script(destination, cinemaScript);
+                var cinemaBrief = (level["levelScriptBriefDataDict"] as JArray)?.SingleOrDefault(pair =>
+                    pair is JArray { Count: 2 } && (ulong?)pair[0] == cinemaScript)?[1];
+                var trigger = (script["triggerVolumes"] as JArray)?.SingleOrDefault(pair =>
+                    pair is JArray { Count: 2 } && (ulong?)pair[0] == slot)?[1];
+                var box = Single(trigger?["shapeList"]);
+                var center = Vector(box?["position"]);
+                var rotation = Vector(box?["rotation"]);
+                var half = Vector(box?["size"]).Values<float>().Select(value => value * 0.5f).ToArray();
+                var action = Node(script, "actionList", 9, "CallServer", -1);
+                var entryHeader = Node(script, "headerList", 0, "ScriptEvent_OnLeaderEnterTriggerVolume", 1);
+                if ((int?)script["startType"] != 1 || (int?)cinemaBrief?["levelScriptType"] != 1 ||
+                    (int?)entryHeader["_triggerActiveDuring"] != 0 ||
+                    (ulong?)BppcScriptConstant(entryHeader, "_triggerSlotIdFilter") != slot ||
+                    (ulong?)trigger?["slotId"] != slot || (int?)trigger?["triggerCountLimit"] != 1 ||
+                    (bool?)trigger?["waitSrvRes"] != false || (bool?)trigger?["triggerOnPole"] != false ||
+                    (int?)box?["shapeType"] != 1 || half.Any(value => !float.IsFinite(value) || value <= 0) ||
+                    center.Values<float>().Any(value => !float.IsFinite(value)) ||
+                    rotation.Values<float>().Any(value => !float.IsFinite(value)) ||
+                    !CheckArea(1, 2, false) || !CheckArea(8, 9, true) ||
+                    (int?)Single(Node(script, "actionList", 2, "Split", -1)["_idList"]) != 3 ||
+                    !CheckWait(3, "PlayCutsceneAction", "_cutsceneId", "cutscene_e0m2_4") ||
+                    !CheckWait(4, "StartDialogAction", "_dialogId", firstDialogue) ||
+                    !CheckWait(5, "PlayFmvAction", "_moviePath", "cs_video_e0m2_6") ||
+                    !CheckWait(6, "StartDialogAction", "_dialogId", secondDialogue) ||
+                    !CheckFade() || (string?)BppcScriptConstant(action, "_eventName") != "#c71a6ee4" ||
+                    (bool?)action["_waitForCallback"] != true || (bool?)action["_withEventArgs"] != false ||
+                    (bool?)action["_useCustomEvent"] != false)
+                    throw Invalid("Dijiang departure performance");
+
+                const string finalQuest = "e0m2_q#4", successor = "e1m1", valley = "map01_lv001";
+                var wrapper = dijiangMission["questDic"]?[finalQuest];
+                var condition = Single(wrapper?["objectiveList"])?["condition"];
+                var successorMeta = Data(Path.Combine(json, "MissionRuntimeAsset", successor + "_meta.json"));
+                var successorStory = Data(Path.Combine(json, "MissionRuntimeAsset", successor + ".json"));
+                var valleyLevel = Data(Path.Combine(json, "LevelConfig", valley + ".json"));
+                if ((string?)Single(dijiangMission["mainPathQuests"]) != finalQuest ||
+                    wrapper?["prevQuestIdList"] is not JArray { Count: 0 } || (string?)wrapper?["rewardId"] != "" ||
+                    (string?)condition?["$type"] != "Beyond.Gameplay.CheckMissionState, Gameplay.Beyond" ||
+                    (string?)condition?["_missionId"]?["constValue"] != nextMission ||
+                    (int?)condition?["_targetMissionState"]?["constValue"] != 3 || (int?)condition?["_comparer"]?["constValue"] != 0 ||
+                    (int?)successorMeta["acceptMode"]?["mode"] != 2 || (string?)successorMeta["acceptMode"]?["levelId"] != valley ||
+                    (string?)successorStory["levelId"] != valley || (int?)valleyLevel["m_idNum"] != 21 ||
+                    (int?)valleyLevel["m_scope"] != 1 || (bool?)valleyLevel["m_isDimensionLevel"] != false)
+                    throw Invalid("Dijiang successor admission");
+
+                var (firstId, firstFinish) = CinematicDialogue(firstDialogue);
+                var (secondId, secondFinish) = CinematicDialogue(secondDialogue);
+                return new JObject
+                {
+                    ["slot"] = slot, ["center"] = center, ["rotation"] = rotation, ["half"] = new JArray(half), ["eventName"] = (string?)BppcScriptConstant(action, "_eventName"),
+                    ["firstDialog"] = firstId, ["firstFinish"] = firstFinish, ["secondDialog"] = secondId, ["secondFinish"] = secondFinish,
+                    ["questCondition"] = (string?)bridgeObjective!["condition"]!["uniqueId"],
+                    ["wrapperQuest"] = finalQuest, ["wrapperCondition"] = (string?)condition!["uniqueId"],
+                    ["destinationScene"] = (int)valleyLevel["m_idNum"]!, ["destinationKey"] = valley, ["nextMission"] = successor,
+                };
+
+                bool CheckArea(int id, int nextId, bool enabled)
+                {
+                    var node = Node(script, "actionList", id, "SetFunctionAreaEnable", nextId);
+                    return (ulong?)BppcScriptConstant(node, "_functionAreaPtr")?["id"] == area &&
+                        (bool?)BppcScriptConstant(node, "_enable") == enabled;
+                }
+
+                bool CheckWait(int id, string kind, string field, string value)
+                {
+                    var node = Node(script, "actionList", id, kind, id + 1);
+                    return (string?)BppcScriptConstant(node, field) == value &&
+                        (bool?)BppcScriptConstant(node, "_shouldWaitForFinish") == true;
+                }
+
+                bool CheckFade()
+                {
+                    var node = Node(script, "actionList", 7, "BlackScreenFadeIn", 8);
+                    return (bool?)BppcScriptConstant(node, "_black") == true &&
+                        (bool?)BppcScriptConstant(node, "_blockInput") == true &&
+                        (int?)BppcScriptConstant(node, "_transitionStyle") == 0 &&
+                        (float?)BppcScriptConstant(node, "_duration") == 0;
+                }
+            }
 
             return new JObject
             {
@@ -191,13 +283,14 @@ namespace AnimeStudio.CLI
                 ["nextMission"] = nextMission, ["entryQuest"] = entryQuest,
                 ["dijiang"] = new JObject
                 {
-                    ["dialog"] = dialogNumber, ["finish"] = (int?)finishes[0]["finishId"] ?? 0, ["entryCondition"] = (string?)entryGoal!["uniqueId"],
+                    ["dialog"] = dialogNumber, ["finish"] = arrivalFinish, ["entryCondition"] = (string?)entryGoal!["uniqueId"],
                     ["arrivalCenter"] = new JArray(center), ["arrivalRadius"] = radius, ["bridgeSlot"] = bridgeSlot,
                     ["bridgeCenter"] = new JArray(approachCenter), ["bridgeRotation"] = Vector(approachBox?["rotation"]),
                     ["bridgeHalf"] = new JArray(approachHalf), ["bridgeEvent"] = (string?)BppcScriptConstant(approach, "_eventName"),
                     ["bridgeQuest"] = bridgeQuest, ["cinemaScript"] = cinemaScript,
                     ["task"] = taskId, ["talkCondition"] = talkCondition, ["stageCondition"] = stageCondition,
                     ["arrivalStage"] = (int?)BppcScriptConstant(gate, "_valueB"),
+                    ["departure"] = departure,
                 },
             };
 
