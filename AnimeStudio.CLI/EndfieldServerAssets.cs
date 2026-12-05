@@ -33,7 +33,7 @@ namespace AnimeStudio.CLI
             ["MapMarkDataTable.json"] = "GameplayConfig/LevelMapMark.json",
             ["TeleportValidationDataTable.json"] = "GameplayConfig/*TeleportValidationDataTable.json, merged",
             ["WorldEntityRegistry.json"] = "GameplayConfig/WorldEntityRegistry.json",
-            ["ValleyPressurePlate.json"] = "Valley IV crate plate, telescopic target and authored mission gate",
+            ["ValleyPressurePlate.json"] = "Valley IV crate plate and manual switch with their telescopic targets and mission gates",
             ["MiasmaCheckpoints.json"] = "North Wuling safe-zone return poses and mission gate from the authored placements",
             ["WulingWaterBridge.json"] = "Wuling water switch, its authored bridge target and the linked map state",
             ["EnemyPlacements.json"] = "LevelData/**/*.json and WorldEntityRegistry: placed enemy levels and initial create states",
