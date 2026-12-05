@@ -74,6 +74,7 @@ namespace AnimeStudio.CLI
                     ["center"] = new JArray(position),
                     ["bounds"] = new JObject { ["orientedBox"] = new JObject { ["half"] = new JArray(half), ["yaw"] = angles[1] } },
                 },
+                ["patrol"] = WulingBambooPatrol(json, mission, variants),
                 ["dialogue"] = new JObject
                 {
                     ["questId"] = talkQuest, ["conditionId"] = talkCondition, ["dialogId"] = wire,
