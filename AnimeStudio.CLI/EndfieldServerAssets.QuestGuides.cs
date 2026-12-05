@@ -22,6 +22,10 @@ namespace AnimeStudio.CLI
 
         private const string ValleySoilCraftGuide = "guide_group_farm_formulaUnlock";
         private const string ValleySoilCraftQuest = "f1m10_q#6";
+        private const string ValleyPlotGuide = "guide_group_farm_intro";
+        private const string ValleyMissingPlotKitGuide = "guide_group_farm_intro_1";
+        private const string ValleyPlotGuideQuest = "f1m10_q#9";
+        private const string ValleyPlotKit = "item_port_soil_sp_2";
         private const string WulingSoilGuide = "guide_group_soil_liquid_plant";
         private const string WulingSoilGuideQuest = "f1m10d1_q#9";
 
@@ -40,6 +44,8 @@ namespace AnimeStudio.CLI
             AddRoute(routes, missions, guideAssets, BridgeMission, BridgeAdventureQuest, BridgeAdventureGuide);
             AddRoute(routes, missions, guideAssets, ValleyCampMission, SubPacLoaderQuest, SubPacLoaderGuide);
             AddRoute(routes, missions, guideAssets, "f1m10", ValleySoilCraftQuest, ValleySoilCraftGuide);
+            AddRoute(routes, missions, guideAssets, "f1m10", ValleyPlotGuideQuest, ValleyPlotGuide);
+            AddRoute(routes, missions, guideAssets, "f1m10", ValleyPlotGuideQuest, ValleyMissingPlotKitGuide);
             AddRoute(routes, missions, guideAssets, "f1m10d1", WulingSoilGuideQuest, WulingSoilGuide);
             return new JObject { ["routes"] = routes };
         }
@@ -47,7 +53,8 @@ namespace AnimeStudio.CLI
         private static void AddRoute(JObject routes, string missions, string guideAssets, string missionId, string questId,
             string groupId)
         {
-            var needsMobile = groupId is TeamGuide or ValleyMapGuide or CharacterLevelGuide or GrinderGuideGroup or SemyonWeaponGuide or BridgeAdventureGuide or ValleySoilCraftGuide;
+            var valleyPlot = groupId is ValleyPlotGuide or ValleyMissingPlotKitGuide;
+            var needsMobile = valleyPlot || groupId is TeamGuide or ValleyMapGuide or CharacterLevelGuide or GrinderGuideGroup or SemyonWeaponGuide or BridgeAdventureGuide or ValleySoilCraftGuide;
             var keyedGuide = groupId is SubPacLoaderGuide or TeamGuide or ValleyMapGuide or RefiningGuide or MiningGuide or SemyonWeaponGuide;
             var keyCount = groupId switch { RefiningGuide => 3, SemyonWeaponGuide => 2, _ => keyedGuide ? 1 : 0 };
             var missionFile = Path.Combine(missions, missionId + ".json");
@@ -68,10 +75,23 @@ namespace AnimeStudio.CLI
                 throw new InvalidDataException($"{groupId} needs one authored predecessor and one unrewarded objective.");
             var condition = objectives[0]["condition"];
             if (groupId == GrinderGuideGroup) condition = GrinderGuideObjective(condition);
+            var objective = condition;
+            if (valleyPlot)
+            {
+                if (!MainCondition(objective, "a2c6934c", "Beyond.Gameplay.CombineCondition, Gameplay.Beyond") ||
+                    (string?)objective?["conditionEvalString"] != "{0} or {1}" ||
+                    objective?["subConditions"] is not JArray { Count: 2 } branches ||
+                    !MainCondition(branches[0], "92fedfa6", "Beyond.Gameplay.CheckGuideGroupComplete, Gameplay.Beyond") ||
+                    !MainCondition(branches[1], "038cac87", "Beyond.Gameplay.CheckFacSoilPlacedInPanel, Gameplay.Beyond") ||
+                    (string?)predecessors[0] != "f1m10_q#7" || (string?)mission["levelId"] != "map01_lv005" ||
+                    (int?)mission["scope"] != 0)
+                    throw new InvalidDataException("The Valley planting guide is no longer an alternative to a placed crop.");
+                condition = branches[0];
+            }
             if ((string?)condition?["$type"] != "Beyond.Gameplay.CheckGuideGroupComplete, Gameplay.Beyond" ||
-                (string?)condition?["_guideGroupId"]?["constValue"] != groupId ||
+                (string?)condition?["_guideGroupId"]?["constValue"] != (valleyPlot ? ValleyPlotGuide : groupId) ||
                 (int?)condition?["_completeType"]?["constValue"] != 0 ||
-                (string?)condition?["uniqueId"] is not { Length: > 0 } conditionId ||
+                (string?)objective?["uniqueId"] is not { Length: > 0 } conditionId ||
                 (string?)mission["missionId"] != missionId || (string?)mission["levelId"] is not { Length: > 0 } levelId ||
                 (bool?)quest["overrideLevelId"] == true)
                 throw new InvalidDataException($"{groupId} no longer matches its quest completion contract.");
@@ -255,6 +275,11 @@ namespace AnimeStudio.CLI
                     if (!HasValleySoilCraftPath(asset, name, steps, startId))
                         throw new InvalidDataException($"Guide asset {file} no longer has the authored Tartpepper Plot crafting path.");
                 }
+                else if (valleyPlot)
+                {
+                    if (!HasValleyPlotGuidePath(asset, groupId, name, steps, startId))
+                        throw new InvalidDataException($"Guide asset {file} no longer has the authored Valley plot and backpack rules.");
+                }
                 else if (groupId == WulingSoilGuide)
                 {
                     if (name != WulingSoilGuide || !IsWulingSoilGuide(asset, steps, start, closeRid))
@@ -292,6 +317,7 @@ namespace AnimeStudio.CLI
                     ValleyMapGuide => new JArray(0, 2),
                     BridgeAdventureGuide => new JArray(652),
                     ValleySoilCraftGuide => new JArray(1, 201, 205),
+                    ValleyPlotGuide or ValleyMissingPlotKitGuide => new JArray(1),
                     RefiningGuide or CharacterLevelGuide or MiningGuide or GrinderGuideGroup or OpenGrinderGuide or SemyonWeaponGuide or SubPacLoaderGuide or WulingSoilGuide => new JArray(),
                     _ => new JArray(67, 253),
                 },
@@ -300,8 +326,78 @@ namespace AnimeStudio.CLI
             };
             if (closeMissionId != null)
                 route["closeMissionId"] = closeMissionId;
+            if (valleyPlot)
+                route["valleyPlot"] = new JObject
+                {
+                    ["kitId"] = ValleyPlotKit,
+                    ["count"] = 1,
+                    ["requiresKit"] = groupId == ValleyPlotGuide,
+                    ["closeAfterGuide"] = groupId == ValleyPlotGuide ? ValleyMissingPlotKitGuide : ValleyPlotGuide,
+                    ["closeAfterQuest"] = "f1m10_q#12",
+                };
             if (groupId == SubPacLoaderGuide) route["selectorItemId"] = "item_originium_ore";
             routes.Add(groupId, route);
+        }
+
+        private static bool HasValleyPlotGuidePath(JToken asset, string groupId, string name, JArray steps, int? start)
+        {
+            const string gameplay = "Beyond.Gameplay";
+            var primary = groupId == ValleyPlotGuide;
+            var controller = name == groupId + "_ct";
+            var missionClose = !primary && name != groupId + "_mb";
+            var origin = asset["$animestudio"];
+            var info = asset["groupInfo"];
+            if ((int?)origin?["classId"] != 114 || (string?)origin?["name"] != name ||
+                (bool?)origin?["managedReferencesRegistryFullyDecoded"] != true || start != 3 ||
+                (int?)info?["clientEndActionId"] != -1 || (int?)info?["needFlushSync"] != 0 ||
+                asset["references"]?["RefIds"] is not JArray references)
+                return false;
+            var indexed = references.ToDictionary(row => (long)row["rid"]!);
+            var begin = Ref(info?["startCondition"]);
+            var close = Ref(info?["closeCondition"]);
+            if (!Combined(begin, "{0}and{1}", 2, out var startRules) ||
+                !Backpack(Ref(startRules[0]), primary ? 3 : 4) ||
+                !MainGuideRule(Ref(startRules[1]), "InMainHud", gameplay) ||
+                !Combined(close, missionClose ? "{0}or{1}or{2}" : "{0}or{1}", missionClose ? 3 : 2, out var closeRules))
+                return false;
+            var other = Ref(closeRules[0]);
+            var quest = Ref(closeRules[1]);
+            if (!MainGuideRule(other, "CheckGuideGroupComplete", gameplay) || (int?)Constant(other, "_completeType") != 0 ||
+                (string?)Constant(other, "_guideGroupId") != (primary ? ValleyMissingPlotKitGuide : ValleyPlotGuide) ||
+                !MainGuideRule(quest, "CheckQuestState", gameplay) || (string?)Constant(quest, "_questId") != "f1m10_q#12" ||
+                (int?)Constant(quest, "_comparer") != 0 || (int?)Constant(quest, "_targetQuestState") != 3)
+                return false;
+            if (!primary)
+            {
+                if (missionClose)
+                {
+                    var mission = Ref(closeRules[2]);
+                    if (!MainGuideRule(mission, "CheckMissionState", gameplay) || (string?)Constant(mission, "_missionId") != "f1m10" ||
+                        (int?)Constant(mission, "_comparer") != 0 || (int?)Constant(mission, "_targetMissionState") != 3)
+                        return false;
+                }
+                return steps.Count == (controller ? 3 : 2) && (int?)steps.Last?["nextStepId"] == -1;
+            }
+
+            return steps.Count == (controller ? 6 : 5) &&
+                asset["branchInfos"]?["_valueData"] is JArray { Count: 1 } branches &&
+                (int?)branches[0]["id"] == (controller ? 11 : 7) &&
+                (int?)branches[0]["nextStepIfTrueId"] == (controller ? 12 : 8) &&
+                (int?)branches[0]["nextStepIfFalseId"] == (controller ? 16 : 12) &&
+                Backpack(Ref(branches[0]["branchCondition"]), 3);
+
+            JToken? Ref(JToken? handle) => (long?)handle?["rid"] is long id ? indexed.GetValueOrDefault(id) : null;
+            static bool Combined(JToken? row, string expression, int count, out JArray conditions)
+            {
+                conditions = (row?["data"]?["subConditions"] as JArray)!;
+                return MainGuideRule(row, "CombineCondition", gameplay) &&
+                    (string?)row?["data"]?["conditionEvalString"] == expression && conditions?.Count == count;
+            }
+            static bool Backpack(JToken? row, int comparison) =>
+                MainGuideRule(row, "PlayerHasItemInItemBag", gameplay) &&
+                (string?)Constant(row, "_itemId") == ValleyPlotKit &&
+                (int?)Constant(row, "_compareOperator") == comparison &&
+                (int?)Constant(row, "_targetItemCount") == 1;
         }
 
         private static bool HasValleySoilCraftPath(JToken asset, string name, JArray steps, int? start)
