@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -28,12 +28,12 @@ namespace AnimeStudio.CLI
     internal static class EndfieldDecompileGame
     {
         internal const string Command = "decompile-game";
-        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "release", "memorypack", "flatbuffers", "placements", "terrain", "iv", "ifix", "story", "tables", "features", "protocol", "cabmaps", "assets", "loose", "unity", "report", "resources" };
+        internal static readonly string[] Steps = { "il2cpp", "vfs", "index", "release", "memorypack", "flatbuffers", "placements", "terrain", "iv", "ifix", "story", "server-configs", "tables", "features", "protocol", "cabmaps", "assets", "loose", "unity", "report", "resources" };
         internal const string UnityProjectFolder = "unity-project";
 
         /// <summary>VFS blocks whose files are FlatBuffers (plain or LZ4Inv-compressed).</summary>
         internal static readonly string[] FlatBufferBlocks = { "DynamicStreaming", "Streaming" };
-        private static readonly string[] DefaultSteps = Steps.Where(step => step is not ("loose" or "unity" or "resources")).ToArray();
+        private static readonly string[] DefaultSteps = Steps.Where(step => step is not ("loose" or "unity" or "resources" or "server-configs")).ToArray();
 
         /// <summary>
         /// Named step sets (--profile). server: what the local server and its research tools read (managed dump with the
@@ -42,7 +42,7 @@ namespace AnimeStudio.CLI
         /// </summary>
         internal static readonly IReadOnlyDictionary<string, string[]> Profiles = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
-            ["server"] = new[] { "il2cpp", "vfs", "index", "release", "memorypack", "placements", "ifix", "story", "tables", "features", "protocol" },
+            ["server"] = new[] { "il2cpp", "vfs", "index", "release", "memorypack", "placements", "ifix", "story", "server-configs", "tables", "features", "protocol" },
             ["research"] = DefaultSteps,
             ["full"] = Steps.Where(step => step != "resources").ToArray(),
         };
@@ -76,6 +76,8 @@ namespace AnimeStudio.CLI
                           matched to managed and native code, per-method listings  -> ifix/
               story       dialogue graphs (TextAssets declaring Beyond.Gameplay.DialogTree), GBK JSON
                           TextAssets, InitBundle boot configs and the named network mask     -> story/
+              server-configs  named Unity configurations used by the offline server, read from their exact bundle slots
+                                                                                          -> server-configs/
               tables      declared schema of every config table (SparkBuffer type definitions:
                           root, beans, fields, enums)        -> tables/table-schemas.sqlite, tables/schemas/
               features    the client's feature catalogue: every UnlockSystemType system with its id,
@@ -99,7 +101,7 @@ namespace AnimeStudio.CLI
                   --resume <OUTPUT>    Resume a saved task using the options from its output folder.
                   --steps <LIST>       Comma list of steps. Defaults to decoding; loose copies and the Unity project are opt-in.
                   --profile <NAME>     A named step set instead of --steps (the last of the two wins): server (il2cpp, vfs, index, release, memorypack,
-                                       placements, ifix, story, tables, features, protocol: what the local server reads, no bundle asset export), research (the
+                                       placements, ifix, story, server-configs, tables, features, protocol: what the local server reads, no bundle asset export), research (the
                                        default) or full (every step, also loose copies and the Unity project). server also limits
                                    the vfs step to the blocks its steps read (see --vfs-blocks).
               --vfs-blocks <LIST>  Comma list of VFS block types the vfs step writes (Table, JsonData, Lua, IFixPatch, ...), or
@@ -164,6 +166,7 @@ namespace AnimeStudio.CLI
             ["ifix"] = new[] { "IFixPatchOut" },
             ["cabmaps"] = new[] { "Bundle", "InitBundle" },
             ["story"] = new[] { "Bundle", "InitBundle" },
+            ["server-configs"] = new[] { "BundleManifest", "Bundle", "InitBundle" },
             ["tables"] = new[] { "Table" },
         };
 
@@ -833,6 +836,29 @@ namespace AnimeStudio.CLI
                     Console.WriteLine($"[story] {counts.DialogueGraphs} dialogue graphs, {counts.GbkPayloads} GBK JSON payloads, {counts.OtherJson} other JSON and {counts.NotJson} non-JSON TextAssets; " +
                         $"{counts.Unresolved} malformed JSON-like TextAssets (see story/{EndfieldStoryGraphs.SummaryFile}).");
                     WriteNetworkMask(storyDir, Path.Combine(il2cppDir, "protocol", "schema.json"));
+                });
+
+            var serverConfigsPath = Path.Combine(output, EndfieldCommonSkillConfig.Folder, EndfieldCommonSkillConfig.FileName);
+            if (Should("server-configs", File.Exists(serverConfigsPath)))
+                RunStep("server-configs", () =>
+                {
+                    File.Delete(serverConfigsPath);
+                    var scratch = Path.Combine(stateDir, "server-configs-" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(scratch);
+                    try
+                    {
+                        EndfieldCommonSkillConfig.Extract(loader, catalog, bundleBlocks, scratch, serverConfigsPath, verify,
+                            args =>
+                            {
+                                var child = RunChild(args, "[server-configs] CommonSkillConfig");
+                                if (!child.Complete)
+                                    throw new InvalidDataException(child.Diagnostic);
+                            });
+                    }
+                    finally
+                    {
+                        DeleteChunkStaging(stateDir, scratch);
+                    }
                 });
 
             // Table schemas: the Table block's SparkBuffer files declare their types; read in memory from the VFS.

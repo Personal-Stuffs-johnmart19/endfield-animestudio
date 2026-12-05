@@ -28,6 +28,7 @@ namespace AnimeStudio.CLI
         /// <summary>Server configs this command builds and the JSON data they come from (paths under files/JsonData/Data/Json).</summary>
         internal static readonly IReadOnlyDictionary<string, string> Configs = new Dictionary<string, string>(StringComparer.Ordinal)
         {
+            [EndfieldCommonSkillConfig.FileName] = "The Character dictionary in the authored CommonSkillConfig ScriptableObject",
             ["LevelConfigTable.json"] = "LevelConfig/*.json, keyed by m_id",
             ["MapMarkDataTable.json"] = "GameplayConfig/LevelMapMark.json",
             ["TeleportValidationDataTable.json"] = "GameplayConfig/*TeleportValidationDataTable.json, merged",
@@ -276,6 +277,7 @@ namespace AnimeStudio.CLI
                 var guideFolder = guideAssets ?? Path.Combine(platform, "guides");
                 var value = name switch
                 {
+                    "CommonSkillConfig" => EndfieldCommonSkillConfig.Runtime(platform),
                     "QuestGuideRoutes" => QuestGuideRoutes(Path.Combine(jsonDir, "MissionRuntimeAsset"), guideFolder),
                     "ValleyRelayTutorial" => ValleyRelayTutorial(jsonDir, tableDir, guideFolder),
                     "ValleySubPac" => ValleySubPac(tableDir, jsonDir, Path.Combine(platform, "story"), guideFolder),

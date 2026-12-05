@@ -44,6 +44,15 @@ static class ResourceExportTests
             Expect(File.Exists(Path.Combine(pc, "il2cpp", "memorypack-schema.json")), "MemoryPack schema is committed");
             Expect(File.Exists(Path.Combine(pc, "release", "release.json")) && File.Exists(Path.Combine(pc, "story", "network-mask.json")),
                 "the server's step outputs are committed");
+            var skillSource = Path.Combine(source, "server-configs", "CommonSkillConfig.json");
+            var skills = EndfieldCommonSkillConfig.Runtime(pc);
+            Expect((string?)skills["config"]?["Character"]?["skillConfigs"]?[0]?["skillId"] == "authored_skill",
+                "server configurations follow the Character key in the original Unity dictionary");
+            Expect(JToken.DeepEquals(JToken.Parse(File.ReadAllText(skillSource)),
+                JToken.Parse(File.ReadAllText(Path.Combine(pc, "server-configs", "CommonSkillConfig.json")))),
+                "the CommonSkillConfig source and provenance survive resource export");
+            ExpectThrows<InvalidDataException>(() => EndfieldCommonSkillConfig.Project(JObject.Parse("""{"_keyData":[8,8],"_valueData":[{},{}]}""")),
+                "duplicate Character dictionary keys fail the projection");
             Expect(File.ReadAllBytes(Path.Combine(pc, "protocol", "protocol.sqlite")).Length == 5, "a small step database is committed byte for byte");
             Expect(File.ReadAllBytes(Path.Combine(pc, "story", "decoded-dialogue", "x", "dlg.json")).Length == 4, "story TextAssets keep their bytes (their manifests hash them)");
             var manifest = JObject.Parse(File.ReadAllText(Path.Combine(pc, EndfieldResourceExport.ManifestName)));
@@ -124,6 +133,7 @@ static class ResourceExportTests
         Write("release/release.json", "{\"format\":\"x\"}");
         WriteBytes("protocol/protocol.sqlite", new byte[] { 0x53, 0x51, 0x4C, 0x00, 0x01 });
         Write("story/network-mask.json", "{}");
+        Write("server-configs/CommonSkillConfig.json", """{"assetPath":"assets/beyond/dynamicassets/gamedata/gameplayconfig/commonskillconfig.asset","config":{"_keyData":[16,8],"_valueData":[{},{"skillConfigs":[{"skillId":"authored_skill","skillType":3}]}]}}""");
         WriteBytes("story/decoded-dialogue/x/dlg.json", new byte[] { 0x7B, 0x0D, 0x0A, 0x7D });
         Write("_decompile/state.json", "{\"InputIdentity\":\"identity-1\"}");
         Write("decompile-report.json", "{}");

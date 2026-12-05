@@ -383,7 +383,11 @@ namespace AnimeStudio.CLI
         private static bool IsBundle(EndfieldVfsCatalogEntry entry) =>
             entry.CanonicalInfo?.BlockType is EndfieldVfsBlockType.Bundle or EndfieldVfsBlockType.InitialBundle;
 
-        private static HashSet<string> ResolveBundlePaths(EndfieldVfsLoader loader, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, Options options, TextWriter log)
+        private static HashSet<string> ResolveBundlePaths(EndfieldVfsLoader loader, IReadOnlyList<EndfieldVfsCatalogEntry> catalog, Options options, TextWriter log) =>
+            ResolveBundlePaths(loader, catalog, path => options.AssetPatterns.Any(pattern => pattern.IsMatch(path)), options.VerifyMd5, log);
+
+        internal static HashSet<string> ResolveBundlePaths(EndfieldVfsLoader loader, IReadOnlyList<EndfieldVfsCatalogEntry> catalog,
+            Func<string, bool> matches, bool verify, TextWriter log)
         {
             var manifests = catalog.Where(entry => entry.CanonicalInfo?.BlockType == EndfieldVfsBlockType.BundleManifest)
                 .SelectMany(entry => entry.CanonicalInfo.Chunks.SelectMany(chunk => chunk.Files
@@ -395,8 +399,8 @@ namespace AnimeStudio.CLI
             if (manifestFile.Length <= 0 || manifestFile.Length > int.MaxValue)
                 throw new InvalidDataException("The bundle manifest length is outside the supported range.");
             using var bytes = new MemoryStream((int)manifestFile.Length);
-            loader.ExtractFileFromPath(loader.ResolveChunkPath(entry, manifestChunk), manifestChunk, manifestFile, bytes, options.VerifyMd5);
-            var (bundles, count) = EndfieldBundleManifest.FindBundles(bytes.ToArray(), path => options.AssetPatterns.Any(pattern => pattern.IsMatch(path)));
+            loader.ExtractFileFromPath(loader.ResolveChunkPath(entry, manifestChunk), manifestChunk, manifestFile, bytes, verify);
+            var (bundles, count) = EndfieldBundleManifest.FindBundles(bytes.ToArray(), matches);
             if (count == 0)
                 throw new InvalidDataException("No Unity asset paths matched the requested expressions in manifest.hgmmap.");
 

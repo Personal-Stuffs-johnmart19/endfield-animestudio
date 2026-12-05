@@ -35,7 +35,7 @@ namespace AnimeStudio.CLI
         /// database, table schemas, feature catalogue, release identity, InjectFix patches, story (dialogue graphs,
         /// boot configs, network mask) and DynamicStreaming tree placements. SQLite databases are committed like text when under the size limit.
         /// </summary>
-        internal static readonly string[] StepFolders = { "protocol", "tables", "features", "release", "ifix", "story", "placements" };
+        internal static readonly string[] StepFolders = { "protocol", "tables", "features", "release", "ifix", "story", "server-configs", "placements" };
         private static readonly string[] BinaryJsonBlocks = { "JsonData", "JsonLipChinese", "JsonLipEnglish", "JsonLipJapanese", "JsonLipKorean" };
         private static readonly Dictionary<string, string> BundleBlocks = new(StringComparer.Ordinal)
         {

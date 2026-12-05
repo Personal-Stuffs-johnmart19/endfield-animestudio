@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -29,6 +29,7 @@ namespace AnimeStudio.GUI
             ["iv"] = "Irradiance volumes",
             ["ifix"] = "Gameplay hot patches (iFix)",
             ["story"] = "Story dialogue graphs",
+            ["server-configs"] = "Server Unity configurations",
             ["tables"] = "Config tables",
             ["features"] = "Feature catalogue",
             ["protocol"] = "Protocol database",
@@ -66,6 +67,7 @@ namespace AnimeStudio.GUI
         private readonly CheckBox _iv = new() { Text = "Irradiance volumes", Checked = true, AutoSize = true };
         private readonly CheckBox _ifix = new() { Text = "Gameplay hot patches (iFix)", Checked = true, AutoSize = true };
         private readonly CheckBox _story = new() { Text = "Story dialogue graphs", Checked = true, AutoSize = true };
+        private readonly CheckBox _serverConfigs = new() { Text = "Server Unity configurations", AutoSize = true };
         private readonly CheckBox _cabmaps = new() { Text = "CAB maps", Checked = true, AutoSize = true };
         private readonly CheckBox _assets = new() { Text = "Unity assets", Checked = true, AutoSize = true };
         private readonly CheckBox _cs = new() { Text = "C# declarations", AutoSize = true };
@@ -129,7 +131,7 @@ namespace AnimeStudio.GUI
             layout.Controls.Add(RowLabel("Repository"), 0, 3);
             layout.Controls.Add(_repository, 1, 3);
             layout.Controls.Add(_chooseRepository, 2, 3);
-            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _index, _json, _flatBuffers, _placements, _terrain, _iv, _ifix, _story, _cabmaps, _assets, _cs, _isil, _loose, _unity, _strict, _serverBlocks, _resources, _serverPreset });
+            _selection.Controls.AddRange(new Control[] { _managed, _vfs, _index, _json, _flatBuffers, _placements, _terrain, _iv, _ifix, _story, _serverConfigs, _cabmaps, _assets, _cs, _isil, _loose, _unity, _strict, _serverBlocks, _resources, _serverPreset });
             layout.Controls.Add(RowLabel("Extract"), 0, 4);
             layout.Controls.Add(_selection, 1, 4);
             layout.SetColumnSpan(_selection, 2);
@@ -304,6 +306,8 @@ namespace AnimeStudio.GUI
                 selected.Add("ifix");
             if (_story.Checked)
                 selected.Add("story");
+            if (_serverConfigs.Checked)
+                selected.Add("server-configs");
             // Table schemas are read from the Table block's own type definitions (seconds), with the decoded tables.
             if (_vfs.Checked)
             {
@@ -398,6 +402,7 @@ namespace AnimeStudio.GUI
                 _iv.Checked = task.Steps.Contains("iv");
                 _ifix.Checked = task.Steps.Contains("ifix");
                 _story.Checked = task.Steps.Contains("story");
+                _serverConfigs.Checked = task.Steps.Contains("server-configs");
                 _cabmaps.Checked = task.Steps.Contains("cabmaps");
                 _assets.Checked = task.Steps.Contains("assets");
                 _loose.Checked = task.Steps.Contains("loose");
@@ -523,7 +528,7 @@ namespace AnimeStudio.GUI
         /// </summary>
         private void ApplyServerPreset()
         {
-            foreach (var box in new[] { _managed, _vfs, _index, _json, _placements, _ifix, _story, _serverBlocks })
+            foreach (var box in new[] { _managed, _vfs, _index, _json, _placements, _ifix, _story, _serverConfigs, _serverBlocks })
                 box.Checked = box.Enabled;
             foreach (var box in new[] { _flatBuffers, _terrain, _iv, _cabmaps, _assets, _loose, _unity, _cs, _isil })
                 box.Checked = false;
