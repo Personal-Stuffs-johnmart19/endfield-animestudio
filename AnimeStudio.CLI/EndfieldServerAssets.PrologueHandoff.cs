@@ -8,7 +8,7 @@ namespace AnimeStudio.CLI
 {
     internal static partial class EndfieldServerAssets
     {
-        internal static JObject PrologueHandoff(string json)
+        internal static JObject PrologueHandoff(string json, string story)
         {
             const string source = "indie_dg002", destination = "base01_lv001";
             const string missionId = "e0m0", clearQuest = "e0m0_q#12", exitQuest = "e0m0_q#13";
@@ -21,7 +21,8 @@ namespace AnimeStudio.CLI
             var clearStep = mission["questDic"]?[clearQuest];
             var clear = Single(clearStep?["objectiveList"])?["condition"];
             var next = Data(Path.Combine(json, "MissionRuntimeAsset", nextMission + "_meta.json"));
-            var entry = Data(Path.Combine(json, "MissionRuntimeAsset", nextMission + ".json"))["questDic"]?[entryQuest];
+            var dijiangMission = Data(Path.Combine(json, "MissionRuntimeAsset", nextMission + ".json"));
+            var entry = dijiangMission["questDic"]?[entryQuest];
             var entryGoal = Single(entry?["objectiveList"])?["condition"];
             const string serverGoal = "Beyond.Gameplay.GameConditionServerPlaceHolder, Gameplay.Beyond";
             if ((string?)mission["levelId"] != source || (string?)mission["mainPathQuests"]?.Last != exitQuest ||
@@ -113,6 +114,68 @@ namespace AnimeStudio.CLI
                 position.Zip(center).Sum(pair => (pair.First - pair.Second) * (pair.First - pair.Second)) > radius * radius)
                 throw Invalid("Dijiang arrival performance or landing sphere");
 
+            const string arrivalDialogue = "dlg_e0m2_4", bridgeQuest = "e0m2_q#3";
+            const string taskId = "df321470", talkCondition = "0ed7b6b1", stageCondition = "3770fe20";
+            const ulong bridgeSlot = 80002, cinemaScript = 9800010006;
+            var bridge = dijiangMission["questDic"]?[bridgeQuest];
+            var bridgeObjective = Single(bridge?["objectiveList"]);
+            var approach = Node(arrival, "actionList", 10, "CallServer", -1);
+            var approachTrigger = (arrival["triggerVolumes"] as JArray)?.SingleOrDefault(pair =>
+                pair is JArray { Count: 2 } && (ulong?)pair[0] == bridgeSlot)?[1];
+            var approachBox = Single(approachTrigger?["shapeList"]);
+            var approachHalf = Vector(approachBox?["size"]).Values<float>().Select(value => value * 0.5f).ToArray();
+            var approachCenter = Vector(approachBox?["position"]).Values<float>().ToArray();
+            var tracking = Vector(Single(bridgeObjective?["trackingInfoList"])?["trackingPos"]).Values<float>().ToArray();
+            var task = (arrival["taskMap"] as JArray)?.SingleOrDefault(pair =>
+                pair is JArray { Count: 2 } && (string?)pair[0] == taskId)?[1];
+            JToken? TaskCondition(string id) => (task?["conditionDict"] as JArray)?.SingleOrDefault(pair =>
+                pair is JArray { Count: 2 } && (string?)pair[0] == id)?[1]?["condition"];
+            var talk = TaskCondition(talkCondition);
+            var stage = TaskCondition(stageCondition);
+            var gate = Node(arrival, "getterList", 19, "IntCompare", -1);
+            var stageGetter = Node(arrival, "getterList", 18, "GetLevelScriptStage", -1);
+            if ((int?)arrival["startType"] != 0 || (int?)brief["maxStage"] != 2 ||
+                (string?)entry?["rewardId"] != "" || (string?)bridge?["rewardId"] != "" ||
+                (string?)Single(bridge?["prevQuestIdList"]) != entryQuest ||
+                (string?)bridgeObjective?["condition"]?["$type"] != serverGoal ||
+                (string?)bridgeObjective?["condition"]?["uniqueId"] != "f1203a5f" ||
+                (int?)bridgeObjective?["condition"]?["_progressToCompare"]?["constValue"] != 1 ||
+                (ulong?)BppcScriptConstant(Node(arrival, "headerList", 9, "ScriptEvent_OnLeaderEnterTriggerVolume", 10), "_triggerSlotIdFilter") != bridgeSlot ||
+                (string?)BppcScriptConstant(approach, "_eventName") != "#722a655d" || (bool?)approach["_waitForCallback"] != true ||
+                (bool?)approach["_withEventArgs"] != false || (bool?)approach["_useCustomEvent"] != false ||
+                (ulong?)approachTrigger?["slotId"] != bridgeSlot || (int?)approachTrigger?["triggerCountLimit"] != 1 ||
+                (bool?)approachTrigger?["waitSrvRes"] != false || (bool?)approachTrigger?["triggerOnPole"] != false ||
+                (int?)approachBox?["shapeType"] != 1 || approachHalf.Any(value => !float.IsFinite(value) || value <= 0) ||
+                tracking.Zip(approachCenter, (a, b) => Math.Abs(a - b)).Where((offset, index) => offset > approachHalf[index]).Any() ||
+                (int?)Node(arrival, "headerList", 20, "ScriptEvent_OnLeaderEnterTriggerVolume", 21)["_validate"]?["idRef"] != 19 ||
+                (int?)BppcScriptConstant(gate, "_comparer") != 4 || (int?)BppcScriptConstant(gate, "_valueB") != 1 ||
+                (int?)gate["_valueA"]?["idRef"] != 18 || (int?)stageGetter["_scriptPtr"]?["paramSource"] != 1002 ||
+                (string?)talk?["$type"] != "Beyond_Gameplay_CheckTalkOptionFinish" ||
+                (string?)BppcScriptConstant(talk!, "_dialogId") != arrivalDialogue ||
+                (int?)BppcScriptConstant(talk!, "_finishId") != -1 ||
+                (string?)stage?["$type"] != "Beyond_Gameplay_CheckLevelScriptStage" ||
+                (int?)BppcScriptConstant(stage!, "_compareOperator") != 4 || (int?)BppcScriptConstant(stage!, "_progressToCompare") != 1 ||
+                (int?)stage?["scriptId"]?["paramSource"] != 1002 ||
+                !(level["levelScriptBriefDataDict"] as JArray ?? new JArray()).Any(pair =>
+                    pair is JArray { Count: 2 } && (ulong?)pair[0] == cinemaScript))
+                throw Invalid("Dijiang progression scope");
+
+            var ids = Path.Combine(json, "GameplayConfig", "DialogIdTable.json");
+            var dialogNumber = (int?)DialogIds(ids)["dialogs"]?[arrivalDialogue] ?? throw Invalid("Dijiang dialogue identity");
+            var dialogBrief = Pairs(Data(ids)["dialogBriefInfo"], ids).SingleOrDefault(row => row.Key == arrivalDialogue).Value;
+            var dialogSource = File.ReadLines(Path.Combine(story, EndfieldStoryGraphs.IndexFile))
+                .Where(line => line.Contains(arrivalDialogue, StringComparison.Ordinal)).Select(JObject.Parse)
+                .SingleOrDefault(row => (string?)row["asset_name"] == arrivalDialogue);
+            if (dialogSource == null || (int?)dialogBrief?["dialogType"] != 2)
+                throw Invalid("Dijiang scripted dialogue graph");
+            var dialogueData = ReadDialogueGraph(story, dialogSource);
+            var dialogueNodes = (dialogueData["nodes"] as JArray ?? throw Invalid("Dijiang dialogue nodes")).OfType<JObject>().ToArray();
+            var finishes = dialogueNodes.Where(node => (string?)node["$type"] == "Beyond.Gameplay.DialogTreeFinishNode").ToArray();
+            if ((int?)dialogueData["derivedData"]?["_dialogType"] != 2 ||
+                finishes.Length != 1 || ((int?)finishes[0]["finishId"] ?? 0) != 0 || ((int?)finishes[0]["dialogFinishType"] ?? 0) != 0 ||
+                dialogueNodes.Any(node => (string?)node["$type"] == "Beyond.Gameplay.DialogTreeOptionNode"))
+                throw Invalid("Dijiang arrival dialogue finish");
+
             return new JObject
             {
                 ["originScene"] = 87, ["scriptId"] = bossScript, ["eventName"] = (string?)BppcScriptConstant(terminal, "_eventName"),
@@ -126,6 +189,16 @@ namespace AnimeStudio.CLI
                 ["destinationScene"] = (int)level["levelIdNum"]!, ["destinationKey"] = destination,
                 ["position"] = new JArray(position), ["rotation"] = new JArray(rotation), ["arrivalScript"] = arrivalScript, ["arrivalSlot"] = 80001,
                 ["nextMission"] = nextMission, ["entryQuest"] = entryQuest,
+                ["dijiang"] = new JObject
+                {
+                    ["dialog"] = dialogNumber, ["finish"] = (int?)finishes[0]["finishId"] ?? 0, ["entryCondition"] = (string?)entryGoal!["uniqueId"],
+                    ["arrivalCenter"] = new JArray(center), ["arrivalRadius"] = radius, ["bridgeSlot"] = bridgeSlot,
+                    ["bridgeCenter"] = new JArray(approachCenter), ["bridgeRotation"] = Vector(approachBox?["rotation"]),
+                    ["bridgeHalf"] = new JArray(approachHalf), ["bridgeEvent"] = (string?)BppcScriptConstant(approach, "_eventName"),
+                    ["bridgeQuest"] = bridgeQuest, ["cinemaScript"] = cinemaScript,
+                    ["task"] = taskId, ["talkCondition"] = talkCondition, ["stageCondition"] = stageCondition,
+                    ["arrivalStage"] = (int?)BppcScriptConstant(gate, "_valueB"),
+                },
             };
 
             JToken Script(string levelName, ulong id)
@@ -136,7 +209,7 @@ namespace AnimeStudio.CLI
             static JToken Node(JToken script, string collection, int id, string kind, int nextId)
             {
                 var node = (script["actionMap"]?["dataMap"]?[collection] as JArray)?.SingleOrDefault(x => (int?)x["_ID"] == id);
-                return (string?)node?["$type"] == "Beyond_Gameplay_Actions_" + kind && (int?)node["_nextID"] == nextId
+                return (string?)node?["$type"] == "Beyond_Gameplay_Actions_" + kind && ((int?)node["_nextID"] ?? -1) == nextId
                     ? node : throw Invalid($"action {id}");
             }
             static JToken? Single(JToken? array) => array is JArray { Count: 1 } ? array[0] : null;

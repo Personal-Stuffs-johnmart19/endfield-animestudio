@@ -286,7 +286,7 @@ namespace AnimeStudio.CLI
                     "PrologueCombat" => PrologueCombat(tableDir, jsonDir),
                     "PrologueEreignisApproach" => PrologueEreignisApproach(jsonDir),
                     "PrologueSkills" => PrologueSkills(tableDir, jsonDir),
-                    "PrologueHandoff" => PrologueHandoff(jsonDir),
+                    "PrologueHandoff" => PrologueHandoff(jsonDir, Path.Combine(platform, "story")),
                     "PrologueTravel" => PrologueTravel(jsonDir),
                     "FarmingLessons" => FarmingLessons(tableDir, jsonDir, Path.Combine(platform, "story")),
                     "FactoryPlots" => FactoryPlots(tableDir, jsonDir),
