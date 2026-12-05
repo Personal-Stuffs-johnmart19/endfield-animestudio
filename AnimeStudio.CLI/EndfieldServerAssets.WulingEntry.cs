@@ -138,6 +138,7 @@ namespace AnimeStudio.CLI
                     },
                     ["firstWalk"] = firstWalk,
                     ["city"] = WulingCity(json, tables, story, mission, dialogs),
+                    ["bamboo"] = WulingBamboo(json, story, mission, registry),
                 },
             };
 
