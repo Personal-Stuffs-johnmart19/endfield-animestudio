@@ -126,27 +126,31 @@ namespace AnimeStudio.CLI
                     ["human"] = NefarithActor(region, humanId, humanTemplate, 70), ["dragon"] = NefarithActor(region, dragonId, dragonTemplate, 70),
                     ["clearTask"] = clearTask, ["clearCondition"] = clearCondition, ["firstReward"] = firstReward,
                     ["nextRank"] = nextRank, ["nextCondition"] = nextCondition,
-                    ["rankTwo"] = NefarithRankTwo(tables, json, origin, arena, series, sharedGraph, region, guideOne, guideTwo, filmFinished),
+                    ["rankTwo"] = NefarithLaterRank(tables, json, origin, arena, series, sharedGraph, region, guideOne, guideTwo, filmFinished, false),
+                    ["rankThree"] = NefarithLaterRank(tables, json, origin, arena, series, sharedGraph, region, guideOne, guideTwo, filmFinished, true),
                 },
             };
         }
 
-        private static JObject NefarithRankTwo(string tables, string json, string origin, string arena, string series,
-            JToken sharedGraph, JToken region, string guideOne, string guideTwo, string filmFinished)
+        private static JObject NefarithLaterRank(string tables, string json, string origin, string arena, string series,
+            JToken sharedGraph, JToken region, string guideOne, string guideTwo, string filmFinished, bool finalRank)
         {
-            const string id = "dung02_bossrush02_02";
             const string nextRank = "dung02_bossrush02_03";
             const string nextCondition = nextRank + "_cond_1";
-            const string firstReward = "reward_dung02_bossrush02_02_firstpass";
             const string humanTemplate = "eny_0078_nefarp1";
             const string dragonTemplate = "eny_0079_nefarp2";
-            const string entranceEvent = "#c2c032af";
             const string startEvent = "#3a69ba65";
-            const ulong rankScript = 41100000006;
-            const ulong human = 41100000007;
-            const ulong dragon = 41100000008;
-            const string clearTask = "dfb08def";
             const string clearCondition = "4ebcd56b";
+            var id = finalRank ? nextRank : "dung02_bossrush02_02";
+            var firstReward = "reward_" + id + "_firstpass";
+            var hunterReward = finalRank ? "reward_" + id : "";
+            var entranceEvent = finalRank ? "#56a47ca4" : "#c2c032af";
+            var startTrigger = finalRank ? "BOSSRUSH_lv90" : "BOSSRUSH_lv80";
+            var level = finalRank ? 90 : 80;
+            ulong rankScript = finalRank ? 41100000007UL : 41100000006UL;
+            ulong human = finalRank ? 41100000009UL : 41100000007UL;
+            ulong dragon = finalRank ? 41100000010UL : 41100000008UL;
+            var clearTask = finalRank ? "45bda136" : "dfb08def";
 
             var stage = Read(Path.Combine(tables, "DungeonTable.json"))[id];
             var mechanics = Read(Path.Combine(tables, "GameMechanicTable.json"));
@@ -156,18 +160,24 @@ namespace AnimeStudio.CLI
             var instance = Read(Path.Combine(json, "GameplayConfig", "SubGameInstanceDataTable.json"))["dataTable"]?[id];
             if ((string?)stage?["dungeonCategory"] != "dungeon_bossrush" || (string?)stage?["dungeonSeriesId"] != series ||
                 (string?)stage?["levelId"] != origin || (string?)stage?["sceneId"] != arena ||
-                (string?)Only(stage?["enemyIds"]) != humanTemplate || (int?)Only(stage?["enemyLevels"]) != 80 ||
-                (int?)stage?["costStamina"] != 0 || (int?)stage?["hunterModeCostStamina"] != 0 ||
-                !string.IsNullOrEmpty((string?)stage?["rewardId"]) || !string.IsNullOrEmpty((string?)stage?["hunterModeRewardId"]) ||
+                (string?)Only(stage?["enemyIds"]) != humanTemplate || (int?)Only(stage?["enemyLevels"]) != level ||
+                (int?)stage?["costStamina"] != 0 || (int?)stage?["hunterModeCostStamina"] != (finalRank ? 120 : 0) ||
+                !string.IsNullOrEmpty((string?)stage?["rewardId"]) ||
+                (string?)stage?["hunterModeRewardId"] != hunterReward || (string?)mechanics[id]?["hunterModeRewardId"] != hunterReward ||
                 (string?)stage?["firstPassRewardId"] != firstReward || (string?)mechanics[id]?["firstPassRewardId"] != firstReward ||
-                reward?["itemBundles"] is not JArray { Count: 6 } || reward["probItemBundles"] is not JArray { Count: 0 } ||
-                (string?)Only(mechanics[nextRank]?["conditionIds"]) != nextCondition ||
-                (int?)next?["conditionType"] != 5031 || (int?)next?["compareOperator"] != 3 ||
-                (int?)next?["progressToCompare"] != 1 || (string?)Only(Only(next?["parameter"])?["valueStringList"]) != id ||
+                reward?["itemBundles"] is not JArray bundle || bundle.Count != (finalRank ? 3 : 6) ||
+                reward["probItemBundles"] is not JArray { Count: 0 } ||
                 (ulong?)instance?["subDataParentId"] != 41100000000 || (ulong?)instance?["bindScriptId"] != rankScript ||
                 (string?)Only(instance?["mainTasks"])?["taskId"] != clearTask || (bool?)instance?["hasTimer"] != true ||
                 (bool?)instance?["hasTimeLimit"] != false || (bool?)instance?["allowReadProgressOnReenter"] != false)
-                throw new InvalidDataException("Nefarith rank II changed its dungeon, next prerequisite or first reward.");
+                throw new InvalidDataException($"Nefarith {id} changed its dungeon, timer or first reward.");
+            if (!finalRank && ((string?)Only(mechanics[nextRank]?["conditionIds"]) != nextCondition ||
+                (int?)next?["conditionType"] != 5031 || (int?)next?["compareOperator"] != 3 ||
+                (int?)next?["progressToCompare"] != 1 || (string?)Only(Only(next?["parameter"])?["valueStringList"]) != id))
+                throw new InvalidDataException("Nefarith rank III changed its prior clear prerequisite.");
+            if (finalRank && !bundle.Select(row => ((string?)row["id"], (int?)row["count"])).SequenceEqual(new (string?, int?)[]
+                { ("item_adventureexp", 200), ("item_diamond", 50), ("item_char_skill_specialize_5", 3) }))
+                throw new InvalidDataException("Nefarith rank III changed its ordinary first-clear bundle.");
 
             var bound = Data(Path.Combine(json, "LevelScriptData", arena, rankScript + ".json"));
             var objective = Pairs(bound["taskMap"], arena).SingleOrDefault(row => row.Key == clearTask).Value;
@@ -177,17 +187,22 @@ namespace AnimeStudio.CLI
                 condition?["_enemyIds"]?["constValue"] is not JArray { Count: 2 } targets ||
                 targets.Any(row => (bool?)row["useSlotId"] != false) ||
                 !targets.Select(row => (ulong?)row["logicId"]).SequenceEqual(new ulong?[] { human, dragon }))
-                throw new InvalidDataException("Nefarith rank II changed the two terminal actors.");
+                throw new InvalidDataException($"Nefarith {id} changed the two terminal actors.");
 
-            ValidateNefarithGraph(sharedGraph, bound, id, "BOSSRUSH_lv80", entranceEvent, startEvent, guideOne, guideTwo, filmFinished);
-            return new JObject
+            ValidateNefarithGraph(sharedGraph, bound, id, startTrigger, entranceEvent, startEvent, guideOne, guideTwo, filmFinished);
+            var entry = new JObject
             {
                 ["id"] = id, ["rankScript"] = rankScript, ["entranceEvent"] = entranceEvent, ["startEvent"] = startEvent,
-                ["human"] = NefarithActor(region, human, humanTemplate, 80),
-                ["dragon"] = NefarithActor(region, dragon, dragonTemplate, 80),
+                ["human"] = NefarithActor(region, human, humanTemplate, level),
+                ["dragon"] = NefarithActor(region, dragon, dragonTemplate, level),
                 ["clearTask"] = clearTask, ["clearCondition"] = clearCondition, ["firstReward"] = firstReward,
-                ["nextRank"] = nextRank, ["nextCondition"] = nextCondition,
             };
+            if (!finalRank)
+            {
+                entry["nextRank"] = nextRank;
+                entry["nextCondition"] = nextCondition;
+            }
+            return entry;
         }
 
         private static JObject NefarithActor(JToken region, ulong id, string template, int level)
