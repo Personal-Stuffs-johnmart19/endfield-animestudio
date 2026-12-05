@@ -39,6 +39,7 @@ namespace AnimeStudio.CLI
             ["WulingMiasmaRock.json"] = "North Wuling bomb-only Miasma rock and authored throw bounds",
             ["WulingWaterBridge.json"] = "Wuling water switch, its authored bridge target and the linked map state",
             ["EnemyPlacements.json"] = "LevelData/**/*.json and WorldEntityRegistry: placed enemy levels and initial create states",
+            ["ButterflyTreasure.json"] = "Authored Guide Butterfly owner, spline, v1 spawn graph and treasure reward",
             ["ValleyNidwyrmDrops.json"] = "Fixed physical Nidwyrm material drops, native interactive variant and regional rewards",
             ["ValleyEnemyStockBills.json"] = "Direct non-respawning Valley enemies and their fixed Stock Bill brackets",
             ["WulingEnemyStockBills.json"] = "Direct non-respawning Wuling enemies and their fixed Stock Bill brackets",
@@ -515,6 +516,8 @@ namespace AnimeStudio.CLI
                     return WulingWaterBridge(jsonDir);
                 case "EnemyPlacements":
                     return EnemyPlacements(jsonDir);
+                case "ButterflyTreasure":
+                    return ButterflyTreasure(tableDir, jsonDir);
                 case "ValleyNidwyrmDrops":
                     return ValleyNidwyrmDrops(tableDir, jsonDir);
                 case "ValleyEnemyStockBills":
