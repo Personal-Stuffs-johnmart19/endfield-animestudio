@@ -15,6 +15,7 @@ namespace AnimeStudio.CLI
             const string upperQuest = "e1m1_q#04", upperCondition = "69b3eff8", upperAreaId = "e1m1_04";
             const string baseQuest = "e1m1_q#25", baseCondition = "61d4c6e1", baseAreaId = "e1m1_003";
             const string innerQuest = "e1m1_q#05", innerCondition = "fe89cd1e", innerAreaId = "e1m1_05";
+            const string passageQuest = "e1m1_q#31", passageCondition = "2c9a647a", passageAreaId = "e1m1_008";
             const int scene = 21;
             const ulong lowerId = 2100021147, upperId = 2100021148;
             var story = Data(Path.Combine(json, "MissionRuntimeAsset", "e1m1.json"));
@@ -51,18 +52,8 @@ namespace AnimeStudio.CLI
                 !MainCondition(Only(switchQuest?["objectiveList"])?["condition"], "bd63f63a", ServerPlaceholder))
                 throw Changed("base arrival and switch prerequisite");
 
-            var inner = quests?[innerQuest];
-            var innerObjective = Only(inner?["objectiveList"]);
-            var innerGoal = innerObjective?["condition"];
-            var innerTracking = Only(innerObjective?["trackingInfoList"]);
-            var nextSwitch = quests?["e1m1_q#47"];
-            var nextSwitchGoal = Only(nextSwitch?["objectiveList"])?["condition"];
-            if ((string?)inner?["rewardId"] != "" || (int?)inner?["objectiveConditionNum"] != 1 ||
-                (string?)Only(inner?["prevQuestIdList"]) != "e1m1_q#26" || !MainCondition(innerGoal, innerCondition, reach) ||
-                (string?)innerGoal?["_areaId"]?["constValue"] != innerAreaId || (string?)innerGoal?["_mapId"]?["constValue"] != level ||
-                (string?)innerTracking?["sceneId"] != level || (string?)innerTracking?["missionAreaId"] != innerAreaId ||
-                (string?)Only(nextSwitch?["prevQuestIdList"]) != innerQuest || !MainCondition(nextSwitchGoal, "e9236266", ServerPlaceholder))
-                throw Changed("inner arrival after the first switch and its next handoff");
+            GatedArrival(innerQuest, innerCondition, innerAreaId, "e1m1_q#26", "e1m1_q#47", "e9236266");
+            GatedArrival(passageQuest, passageCondition, passageAreaId, "e1m1_q#47", "e1m1_q#61", "4c45c893");
 
             var areas = Data(Path.Combine(json, "GameplayConfig", "MissionAreaTable.json"))["m_areas"]?[scene.ToString()];
             var area = areas?[areaId];
@@ -72,6 +63,7 @@ namespace AnimeStudio.CLI
             var (upperCenter, upperHalf, upperYaw) = WalkBox(upperAreaId);
             var (baseCenter, baseHalf, baseYaw) = WalkBox(baseAreaId);
             var (innerCenter, innerHalf, innerYaw) = WalkBox(innerAreaId);
+            var (passageCenter, passageHalf, passageYaw) = WalkBox(passageAreaId);
             if ((string?)area?["missionAreaId"] != areaId || (ulong?)area?["subDataParentId"] != 2100050000 ||
                 (bool?)area?["activeOnTravelLine"] != false || (int?)shape?["type"] != 2 ||
                 !(radius > 0 && float.IsFinite(radius)))
@@ -108,7 +100,28 @@ namespace AnimeStudio.CLI
                     ["questId"] = innerQuest, ["conditionId"] = innerCondition, ["center"] = new JArray(innerCenter),
                     ["half"] = new JArray(innerHalf), ["yaw"] = innerYaw,
                 },
+                ["passage"] = new JObject
+                {
+                    ["questId"] = passageQuest, ["conditionId"] = passageCondition, ["center"] = new JArray(passageCenter),
+                    ["half"] = new JArray(passageHalf), ["yaw"] = passageYaw,
+                },
             };
+
+            void GatedArrival(string id, string goalId, string targetArea, string predecessor, string successor, string successorCondition)
+            {
+                var row = quests?[id];
+                var goal = Only(row?["objectiveList"]);
+                var arrivalCondition = goal?["condition"];
+                var tracker = Only(goal?["trackingInfoList"]);
+                var next = quests?[successor];
+                var nextGoal = Only(next?["objectiveList"])?["condition"];
+                if ((string?)row?["rewardId"] != "" || (int?)row?["objectiveConditionNum"] != 1 ||
+                    (string?)Only(row?["prevQuestIdList"]) != predecessor || !MainCondition(arrivalCondition, goalId, reach) ||
+                    (string?)arrivalCondition?["_areaId"]?["constValue"] != targetArea || (string?)arrivalCondition?["_mapId"]?["constValue"] != level ||
+                    (string?)tracker?["sceneId"] != level || (string?)tracker?["missionAreaId"] != targetArea ||
+                    (string?)Only(next?["prevQuestIdList"]) != id || !MainCondition(nextGoal, successorCondition, ServerPlaceholder))
+                    throw Changed($"arrival {id} and its following objective");
+            }
 
             (float[] Center, float[] Half, float Yaw) WalkBox(string id)
             {
