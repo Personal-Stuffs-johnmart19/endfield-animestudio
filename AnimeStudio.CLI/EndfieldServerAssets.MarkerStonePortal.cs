@@ -76,7 +76,49 @@ namespace AnimeStudio.CLI
                 ["center"] = Vector(actor["position"]), ["yaw"] = sourceRotation[1], ["half"] = new JArray(half),
                 ["entry"] = OutdoorEntry(),
                 ["camps"] = InteriorCamps(),
+                ["waterSwitch"] = WaterSwitch(),
             };
+
+            JObject WaterSwitch()
+            {
+                const string levelId = "map02_lv004", template = "int_switch_wuling_base";
+                const string mission = "e8m1", quest = "e8m1_q#2";
+                const ulong actor = 23400133101, scriptId = 23400130002;
+                var placementPath = Path.Combine(json, "LevelData", levelId, $"{levelId}_lv_data_sub_02.json");
+                var placement = Data(placementPath);
+                var row = (placement["interactives"] as JArray)?.SingleOrDefault(node => (ulong?)node["levelLogicId"] == actor);
+                var gate = row?["progressLockCondition"];
+                if ((string?)placement["sceneId"] != levelId || (int?)placement["levelIdNum"] != 234 ||
+                    (string?)row?["entityDataIdKey"] != template || (int?)row?["entityType"] != 32 ||
+                    (int?)row?["createState"] != 0 || (ulong?)row?["belongLevelScriptId"] != 0 ||
+                    (bool?)row?["isLocked"] != false || (bool?)row?["isClientOnly"] != false ||
+                    (string?)gate?["$type"] != "Beyond_Gameplay_SimpleConditionCheckQuestState" ||
+                    (string?)gate?["questId"] != quest || (int?)gate?["compareOperator"] != 0 || (int?)gate?["compareTarget"] != 3)
+                    throw Invalid("water switch placement and quest gate");
+
+                var switchPath = Path.Combine(json, "Interactive", "InteractiveData", "data_int_switch_wuling.json");
+                var definition = Data(switchPath);
+                var propertyId = Pairs(definition["propertyKeyToIdMap"], switchPath)
+                    .SingleOrDefault(pair => pair.Key == "state").Value;
+                if (!(definition["templateVariant"] as JArray ?? new JArray()).Any(pair => (string?)pair[0] == template) ||
+                    (int?)propertyId != 2 ||
+                    (int?)Scalar(definition["saveProperties"], "state", 3)?["valueBit64"] != 0)
+                    throw Invalid("water switch save property");
+
+                var waterScript = Data(Path.Combine(json, "LevelScriptData", levelId, $"{scriptId}.json"));
+                var headers = waterScript["actionMap"]?["dataMap"]?["headerList"] as JArray;
+                if ((ulong?)waterScript["scriptId"] != scriptId ||
+                    headers?.Count(node => (string?)node["$type"] == "Beyond_Gameplay_Actions_EntityEvent_OnSavePropertyChanged" &&
+                        (ulong?)node["_targetEntity"]?["constValue"]?["logicId"] == actor &&
+                        (string?)node["_propertyKey"]?["constValue"] == "state") != 1)
+                    throw Invalid("water switch script observer");
+
+                return new JObject
+                {
+                    ["scene"] = 234, ["actor"] = actor, ["template"] = template, ["propertyId"] = (int)propertyId!,
+                    ["mission"] = mission, ["quest"] = quest,
+                };
+            }
 
             JObject InteriorCamps()
             {
