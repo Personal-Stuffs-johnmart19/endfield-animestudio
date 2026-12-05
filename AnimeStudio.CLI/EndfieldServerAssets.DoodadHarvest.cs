@@ -137,6 +137,7 @@ namespace AnimeStudio.CLI
             }
             foreach (var (id, row) in ordered)
                 clusters.Add(id.ToString(CultureInfo.InvariantCulture), row);
+            AddValleyTartpeppers(json, clusters, core, variants, doodads, rewards, registry);
             return result;
 
             bool Saved(string key, int id, int type, int initial)
