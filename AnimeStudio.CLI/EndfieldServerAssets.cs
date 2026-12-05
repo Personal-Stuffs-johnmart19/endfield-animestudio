@@ -33,6 +33,7 @@ namespace AnimeStudio.CLI
             ["MapMarkDataTable.json"] = "GameplayConfig/LevelMapMark.json",
             ["TeleportValidationDataTable.json"] = "GameplayConfig/*TeleportValidationDataTable.json, merged",
             ["WorldEntityRegistry.json"] = "GameplayConfig/WorldEntityRegistry.json",
+            ["ValleyPressurePlate.json"] = "Valley IV crate plate, telescopic target and authored mission gate",
             ["MiasmaCheckpoints.json"] = "North Wuling safe-zone return poses and mission gate from the authored placements",
             ["WulingWaterBridge.json"] = "Wuling water switch, its authored bridge target and the linked map state",
             ["EnemyPlacements.json"] = "LevelData/**/*.json and WorldEntityRegistry: placed enemy levels and initial create states",
@@ -497,6 +498,8 @@ namespace AnimeStudio.CLI
                     return Data(Path.Combine(jsonDir, "GameplayConfig", "LevelMapMark.json"));
                 case "WorldEntityRegistry":
                     return Data(Path.Combine(jsonDir, "GameplayConfig", "WorldEntityRegistry.json"));
+                case "ValleyPressurePlate":
+                    return ValleyPressurePlate(jsonDir);
                 case "MiasmaCheckpoints":
                     return MiasmaCheckpoints(jsonDir);
                 case "WulingWaterBridge":
