@@ -67,6 +67,7 @@ namespace AnimeStudio.CLI
             ["ValleyBridgeInspection.json"] = "Valley bridge switch inspection, repair bill identity and authored survey",
             ["ValleyBridgePower.json"] = "Valley bridge radio relay, Electric Nexus and pending power objectives",
             ["ValleyPassEntry.json"] = "Valley Pass scene boundary, authored leader volume and entry dialogue",
+            ["OldDamEntry.json"] = "PC Old Dam character-guide prerequisite and walking boundary",
             ["ValleyPassRoad.json"] = "Valley Pass road encounters, shelter and Valley Camp outpost travel",
             ["ValleyCampBriefing.json"] = "Valley Camp briefing leader volumes, dialogue and seven fixed enemy placements",
             ["ValleySubPac.json"] = "Valley Sub-PAC beacon, reveal and bounded local tutorial deployment",
@@ -126,6 +127,7 @@ namespace AnimeStudio.CLI
                                             ValleyBridgeReturn (bridge dialogue and validated stage-three travel),
                                             ValleyBridgeInspection (bridge switch inspection, repair bill, repair objective and survey),
                                             ValleyPassEntry (Valley Pass boundary and entry dialogue),
+                                            OldDamEntry (Old Dam prerequisite and authored walking boundary),
                                             ValleyPassRoad (Valley Pass road encounters, shelter and Valley Camp outpost),
                                             ValleyCampBriefing (Valley Camp leader briefing and fixed battle),
                                             ValleySubPac (Sub-PAC beacon, cinematic and local deployment),
@@ -505,6 +507,8 @@ namespace AnimeStudio.CLI
                     return ValleyBridgeReturn(jsonDir, storyDir);
                 case "ValleyBridgeInspection":
                     return ValleyBridgeInspection(tableDir, jsonDir, storyDir);
+                case "OldDamEntry":
+                    return OldDamEntry(tableDir, jsonDir);
                 case "ValleyPassEntry":
                     return ValleyPassEntry(jsonDir, storyDir);
                 case "ValleyPassRoad":
