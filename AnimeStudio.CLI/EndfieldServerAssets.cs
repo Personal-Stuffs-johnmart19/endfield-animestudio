@@ -74,7 +74,7 @@ namespace AnimeStudio.CLI
             ["WulingSubPacPlacement.json"] = "Qingbo Stockade Sub-PAC beacon, commissioning condition and plot",
             ["FactoryPowerTechnology.json"] = "AIC Plan power conditions and Thermal Bank technology prerequisites",
             ["PrologueCombat.json"] = "Cold Start first combat arena, camera, wave, and post-fight objective",
-            ["PrologueTravel.json"] = "Cold Start debris volumes, movement tutorials, and the first Travel Pole",
+            ["PrologueTravel.json"] = "Cold Start debris volumes, movement tutorials, and the first two Travel Pole routes",
             ["FarmingLessons.json"] = "MissionRuntimeAsset, MissionAreaTable and factory regions: farming objectives proven by placed soil and backpack stock",
             ["FactoryPlots.json"] = "Authored open-world factory regions, hub requirements and bounds by tier",
             ["FactoryGasMines.json"] = "Authored gas mining points and their factory coordinates",

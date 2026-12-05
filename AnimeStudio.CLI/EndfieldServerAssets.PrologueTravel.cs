@@ -34,8 +34,8 @@ namespace AnimeStudio.CLI
             var debris = Script(debrisId, startType: 0);
             var controls = Script(controlsId, startType: 1);
             var pole = Script(poleId, startType: 1);
-            var begin = Pole(startSlot, finishSlot);
-            var finish = Pole(finishSlot, null);
+            var begin = Pole(pole, poleId, startSlot, finishSlot);
+            var finish = Pole(pole, poleId, finishSlot, null);
             return new JObject
             {
                 ["missionId"] = mission, ["sceneId"] = sceneId, ["crossedProperty"] = 1,
@@ -63,6 +63,7 @@ namespace AnimeStudio.CLI
                     ["reachEvent"] = PoleEvent(67, 77, 74, "Reach", finishSlot, "#fc935e68"),
                     ["exitEvent"] = PoleEvent(0, 11, 8, "Exit", finishSlot, "#4c76ec3c"),
                 },
+                ["secondPole"] = SecondPole(),
             };
 
             JObject Quest(int step, string id, string? predecessor)
@@ -91,19 +92,60 @@ namespace AnimeStudio.CLI
                 return data;
             }
 
-            JObject Pole(int slot, int? next)
+            JObject SecondPole()
             {
-                var entry = (pole["interactives"] as JArray)?.Single(pair => pair is JArray { Count: 2 } && (int?)pair[0] == slot)?[1]
-                    ?? throw new InvalidDataException($"Cold Start pole {slot} is missing.");
-                var links = entry["properties"]!.Single(prop => (string?)prop["key"] == "target_list")["value"]!;
-                if ((ulong?)entry["belongLevelScriptId"] != poleId || (string?)entry["entityDataIdKey"] != "int_simple_travel_pole" ||
-                    (bool?)entry["isClientOnly"] != false || links["valueArray"] is not JArray values ||
-                    (next.HasValue ? (int?)links["type"] != 61 || values.Count != 1 || (int?)values[0]["valueBit64"] != next : values.Count != 0))
-                    throw new InvalidDataException($"Cold Start pole {slot} has changed its authored connection.");
+                const ulong scriptId = 8700040013;
+                const int triggerSlot = 80002;
+                var graph = Script(scriptId, startType: 1);
+                var route = new[] { 40007, 40006, 40005, 40004 };
+                var approach = Node(graph, "headerList", 2);
+                var entry = Node(graph, "actionList", Next(approach));
+                var visible = Node(graph, "actionList", 16);
+                if (!Action(approach, "ScriptEvent_OnLeaderEnterTriggerVolume") ||
+                    (int?)BppcScriptConstant(approach, "_triggerSlotIdFilter") != triggerSlot ||
+                    !Action(entry, "Split") || entry["_idList"] is not JArray branches ||
+                    !branches.Any(branch => (int?)branch == 8))
+                    throw new InvalidDataException("Cold Start second Travel Pole changed its authored approach.");
+                for (var id = 8; id < 16; id++)
+                {
+                    if (Next(Node(graph, "actionList", id)) != id + 1)
+                        throw new InvalidDataException("Cold Start second Travel Pole no longer reveals its actors after the approach.");
+                }
+                foreach (var slot in route.Reverse())
+                {
+                    if (!Visibility(visible, slot, true))
+                        throw new InvalidDataException("Cold Start second Travel Pole no longer reveals the full authored chain.");
+                    visible = Node(graph, "actionList", Next(visible));
+                }
+
+                var exit = Node(graph, "headerList", 59);
+                var branch = Node(graph, "actionList", Next(exit));
+                var comparator = Node(graph, "getterList", 74);
+                var targetPole = BppcScriptConstant(comparator, "_valueB");
+                if (!Action(exit, "LevelEvent_OnTravelPoleExit") || !Action(branch, "IfElseAction") ||
+                    (int?)branch["_condition"]?["idRef"] != 74 || !Action(comparator, "EntityCompare") ||
+                    (int?)targetPole?["slotId"] != route[^1] || (bool?)targetPole["useSlotId"] != true ||
+                    (int?)branch["_onTrueID"] != 63 ||
+                    Next(Node(graph, "actionList", 63)) != 64 || Next(Node(graph, "actionList", 64)) != 65)
+                    throw new InvalidDataException("Cold Start second Travel Pole changed its terminal exit actor.");
+                var hidden = Node(graph, "actionList", 65);
+                foreach (var slot in route)
+                {
+                    if (!Visibility(hidden, slot, false))
+                        throw new InvalidDataException("Cold Start second Travel Pole no longer retires its four actors at the landing.");
+                    hidden = Node(graph, "actionList", Next(hidden));
+                }
+                const string callback = "#620ec674";
+                RequireCallback(graph, (int)branch["_onTrueID"]!, 70, callback);
+                var (center, yaw, shape) = BppcLeaderGeometry(graph, triggerSlot, expectedShape: 1);
                 return new JObject
                 {
-                    ["slot"] = slot, ["template"] = (string)entry["entityDataIdKey"]!,
-                    ["position"] = Vector(entry["position"]), ["rotation"] = Vector(entry["rotation"]),
+                    ["scriptId"] = scriptId, ["objective"] = Quest(4, "9fc6092a", "e0m0_q#3"), ["exitEvent"] = callback,
+                    ["approach"] = new JObject { ["slot"] = triggerSlot, ["center"] = new JArray(center),
+                        ["yaw"] = yaw, ["half"] = shape["box"]!.DeepClone() },
+                    ["poles"] = new JArray(route.Select((slot, index) =>
+                        Pole(graph, scriptId, slot, index < route.Length - 1 ? route[index + 1] : null, automatic: index is 1 or 2))),
+                    ["markers"] = new JArray(Actor(graph, scriptId, 40001, "int_empty"), Actor(graph, scriptId, 40002, "int_empty")),
                 };
             }
 
@@ -130,6 +172,46 @@ namespace AnimeStudio.CLI
                 RequireCallback(pole, (int)branch["_onTrueID"]!, call, callback);
                 return callback;
             }
+        }
+
+        private static bool Visibility(JToken action, int slot, bool visible)
+        {
+            var target = BppcScriptConstant(action, "_entity");
+            return Action(action, "InteractiveSetVisible") && (int?)target?["slotId"] == slot &&
+                (bool?)target["useSlotId"] == true && (bool?)BppcScriptConstant(action, "_value") == visible;
+        }
+
+        private static JToken Slot(JToken script, int slot) =>
+            (script["interactives"] as JArray)?.SingleOrDefault(pair => pair is JArray { Count: 2 } && (int?)pair[0] == slot)?[1]
+                ?? throw new InvalidDataException($"Cold Start interactive {slot} is missing.");
+
+        private static JObject Actor(JToken script, ulong scriptId, int slot, string template)
+        {
+            var entry = Slot(script, slot);
+            if ((ulong?)entry["belongLevelScriptId"] != scriptId || (string?)entry["entityDataIdKey"] != template ||
+                (int?)entry["createState"] != 0 || (bool?)entry["isClientOnly"] != false)
+                throw new InvalidDataException($"Cold Start interactive {slot} has changed its authored owner.");
+            return new JObject
+            {
+                ["slot"] = slot, ["template"] = template,
+                ["position"] = Vector(entry["position"]), ["rotation"] = Vector(entry["rotation"]),
+            };
+        }
+
+        private static JObject Pole(JToken script, ulong scriptId, int slot, int? next, bool automatic = false)
+        {
+            var entry = Slot(script, slot);
+            JToken? Property(string key) => (entry["properties"] as JArray)?.SingleOrDefault(row => (string?)row["key"] == key)?["value"];
+            var links = Property("target_list");
+            var nextLink = Property("target_default_next");
+            if (links?["valueArray"] is not JArray values ||
+                (next.HasValue ? (int?)links["type"] != 61 || values.Count != 1 || (int?)values[0]["valueBit64"] != next : values.Count != 0) ||
+                (automatic && ((int?)nextLink?["type"] != 60 || (int?)Only(nextLink["valueArray"])?["valueBit64"] != next ||
+                    (int?)Only(Property("allow_leave")?["valueArray"])?["valueBit64"] != 0 ||
+                    (int?)Only(Property("qte_auto_triggered")?["valueArray"])?["valueBit64"] != 1)) ||
+                (!next.HasValue && (int?)Only(Property("allow_leave")?["valueArray"])?["valueBit64"] != 1))
+                throw new InvalidDataException($"Cold Start pole {slot} has changed its authored connection or departure rule.");
+            return Actor(script, scriptId, slot, "int_simple_travel_pole");
         }
 
         private static JObject Volume(JToken script, int slot, int headerId, int call, string callback, string? sequenceAction = null, string? sequence = null)
