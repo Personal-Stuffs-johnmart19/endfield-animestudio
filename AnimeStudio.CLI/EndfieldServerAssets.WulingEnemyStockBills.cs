@@ -1,0 +1,86 @@
+#nullable enable
+using System;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using Newtonsoft.Json.Linq;
+
+namespace AnimeStudio.CLI
+{
+    internal static partial class EndfieldServerAssets
+    {
+        private static JObject WulingEnemyStockBills(string tableDir, string jsonDir)
+        {
+            const string levelId = "map02_lv001";
+            const string coupon = "item_domain_jinlong_coupon";
+            JToken Table(string name) => Read(Path.Combine(tableDir, name + ".json"));
+            JToken Source(string name) => Data(Path.Combine(jsonDir, name));
+            var level = Source($"LevelConfig/{levelId}.json");
+            var layer = Source($"LevelData/{levelId}/{levelId}_lv_data_sub_01.json");
+            var region = (string?)level["m_mapIdStr"];
+            var scene = (int?)level["m_idNum"];
+            if (scene != 101 || region != "map02" || (int?)level["m_scope"] != 1 || (bool?)level["m_isSeamless"] != true ||
+                (bool?)level["m_isDimensionLevel"] != false ||
+                !Table("DomainDataTable").Children<JProperty>().Any(domain => domain.Value["levelGroup"]!.Any(id => (string?)id == levelId)))
+                throw new InvalidDataException("Wuling Stock Bill enemies lost their outdoor domain binding.");
+
+            var enemies = Table("EnemyTable");
+            var drops = Table("WikiEnemyDropTable");
+            var attributes = Table("EnemyAttributeTemplateTable");
+            var authoredRewards = Table("RewardTable");
+            var worldLevels = Table("AdventureWorldLevelTable").Children<JProperty>().Select(row => (int)row.Value["monsterBaseLv"]!).ToArray();
+            var profiles = new JArray();
+            foreach (var enemyId in new[] { "eny_0087_wgslime", "eny_0094_hsfly" })
+            {
+                var definition = enemies[enemyId]!;
+                var template = (string)definition["templateId"]!;
+                var drop = (string?)Only(drops[template]?["dropItemIds"]);
+                var attr = (string?)definition["attrTemplateId"];
+                if ((bool?)definition["serverDeathCheck"] != false || definition["attrModifiers"] is not JArray { Count: 0 } ||
+                    drop == null || !drop.StartsWith("item_drop_", StringComparison.Ordinal) || attr == null ||
+                    attributes[attr]?["levelDependentAttributes"] is not JArray levels)
+                    throw new InvalidDataException($"Unsupported Wuling Stock Bill enemy {enemyId}.");
+
+                var actors = ((JArray)layer["enemies"]!).Where(actor =>
+                    (string?)actor["entityDataIdKey"] == enemyId && (int?)actor["level"] == 15 &&
+                    (int?)actor["createState"] == 0 && (ulong?)actor["belongLevelScriptId"] == 0 &&
+                    (ulong?)actor["enemyGroupId"] == 0 &&
+                    (bool?)actor["respawnable"] == false && (bool?)actor["sendDieEvent"] == false &&
+                    (bool?)actor["overrideSendDieEvent"] == false && (bool?)actor["isDangerousEnemy"] == false &&
+                    (bool?)actor["isClientOnly"] != true)
+                    .Select(actor => (ulong)actor["levelLogicId"]!).OrderBy(actor => actor).ToArray();
+                if (actors.Length == 0 || actors.Any(actor => actor / 100000000 != (ulong)scene.Value))
+                    throw new InvalidDataException($"No authored one-time Wuling actors for {enemyId}.");
+
+                var prefix = $"reward_mon_{drop["item_drop_".Length..]}_{region}_";
+                var routes = new JArray();
+                foreach (var projected in worldLevels.Select(floor => Math.Max(floor, 15)).Distinct().OrderBy(x => x))
+                {
+                    var source = authoredRewards.Children<JProperty>().Where(row => row.Name.StartsWith(prefix, StringComparison.Ordinal))
+                        .Where(row => InBracket(row.Name[prefix.Length..], projected)).Single();
+                    var fixedItem = Only(source.Value["itemBundles"]);
+                    if ((string?)fixedItem?["id"] != coupon || (int?)fixedItem["count"] is not > 0 || projected > levels.Count ||
+                        (string?)source.Value["rewardId"] != source.Name)
+                        throw new InvalidDataException($"Wuling Stock Bill reward changed: {source.Name}.");
+                    routes.Add(new JObject { ["level"] = projected, ["rewardId"] = source.Name });
+                }
+                profiles.Add(new JObject
+                {
+                    ["enemyId"] = enemyId,
+                    ["actors"] = new JArray(actors),
+                    ["rewards"] = routes,
+                });
+            }
+            if (profiles.Sum(profile => ((JArray)profile["actors"]!).Count) != 22)
+                throw new InvalidDataException("The audited Wuling Stock Bill cohort changed.");
+            return new JObject { ["sceneId"] = scene, ["mapId"] = region, ["profiles"] = profiles };
+        }
+
+        private static bool InBracket(string suffix, int level)
+        {
+            var parts = suffix.Split('_');
+            return parts.Length == 3 && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var low) &&
+                int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var high) && low <= level && level <= high;
+        }
+    }
+}

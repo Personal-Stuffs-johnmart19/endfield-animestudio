@@ -33,6 +33,7 @@ namespace AnimeStudio.CLI
             ["TeleportValidationDataTable.json"] = "GameplayConfig/*TeleportValidationDataTable.json, merged",
             ["WorldEntityRegistry.json"] = "GameplayConfig/WorldEntityRegistry.json",
             ["EnemyPlacements.json"] = "LevelData/**/*.json and WorldEntityRegistry: placed enemy levels and initial create states",
+            ["WulingEnemyStockBills.json"] = "Direct non-respawning Wuling enemies and their fixed Stock Bill brackets",
             ["ExplorationTrial.json"] = "First Exploration Level trial mission, dungeon, entrance, scripts and authored spawner groups",
             ["ExplorationTrialTwo.json"] = "Second Exploration Level trial mission, dungeon, entrance, scripts and authored spawner groups",
             ["ExplorationTrialThree.json"] = "Third Exploration Level trial mission, dungeon, entrance, scripts and authored spawner groups",
@@ -468,6 +469,8 @@ namespace AnimeStudio.CLI
                     return Data(Path.Combine(jsonDir, "GameplayConfig", "WorldEntityRegistry.json"));
                 case "EnemyPlacements":
                     return EnemyPlacements(jsonDir);
+                case "WulingEnemyStockBills":
+                    return WulingEnemyStockBills(tableDir, jsonDir);
                 case "ExplorationTrial":
                     return ExplorationTrial(tableDir, jsonDir, 4);
                 case "ExplorationTrialTwo":
