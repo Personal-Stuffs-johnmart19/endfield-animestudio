@@ -72,6 +72,37 @@ namespace AnimeStudio.CLI
                 wulingPlan["liquidDefaults"] = new JArray(liquidDefaults);
                 Check((string?)machines["item_port_power_pole_3"]?["techId"] == automatic &&
                     (string?)machines["item_port_power_diffuser_2"]?["techId"] == automatic, "Wuling automatic power technology");
+
+                var pump = FluidRecipe("pump_1", "tech_jinlong_1_pump_1", true);
+                var dumper = FluidRecipe("dumper_1", "tech_jinlong_1_dumper_1", true);
+                const string tankId = "tech_jinlong_1_liquid_storager_1";
+                const string pipeId = "tech_jinlong_1_pipe_1";
+                var tank = FluidRecipe("liquid_storager_1", tankId, false);
+                var tankRow = nodes[tankId]!;
+                var tankKit = ((JArray)tankRow["unlockReward"]!).Where(row => (int?)row["count"] > 0).Single();
+                Check(liquidDefaults.Contains(pipeId) && Strings(tankRow["preNode"]!).SequenceEqual(new[] { pipeId }) &&
+                    (int?)tankRow["costPointCount"] > 0 && (string?)tankKit["itemId"] == (string?)tank["kit"],
+                    "fluid Tank prerequisites and grant");
+                tank["id"] = tankId;
+                tank["pointCost"] = (int)tankRow["costPointCount"]!;
+                tank["kitCount"] = (int)tankKit["count"]!;
+                wulingPlan["fluids"] = new JObject { ["pump"] = pump, ["dumper"] = dumper, ["tank"] = tank };
+
+                JObject FluidRecipe(string recipeId, string nodeId, bool defaultNode)
+                {
+                    _ = Node(nodeId, wuling, liquid, defaultNode);
+                    var node = nodes[nodeId]!;
+                    var recipe = craft[recipeId]!;
+                    string item = "item_port_" + recipeId;
+                    var output = Only(recipe["outcomes"]);
+                    Check((string?)machines[item]?["techId"] == nodeId &&
+                        (string?)recipe["id"] == recipeId && (bool?)recipe["defaultUnlock"] == false &&
+                        (int?)recipe["usableLevel"] == 1 && (string?)output?["id"] == item && (int?)output?["count"] == 1 &&
+                        !node["costItems"]!.Any() && (int?)node["action"]?["actionType"] == 501 &&
+                        (string?)Only(Only(node["action"]?["parameters"])?["valueStringList"]) == "item_bp_" + recipeId,
+                        $"fluid Workshop recipe {recipeId}");
+                    return new JObject { ["recipe"] = recipeId, ["kit"] = item };
+                }
             }
             return new JObject { ["valley"] = valleyPlan, ["wuling"] = wulingPlan };
 
