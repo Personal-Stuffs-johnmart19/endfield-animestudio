@@ -333,6 +333,8 @@ Use `--config NpcProxyDefinitions` or enter `NpcProxyDefinitions` in **Add confi
 
 Use `--config EnemyPlacements` or add `EnemyPlacements` in the server export window to recover enemy levels and initial create states from the main and sub-level data. The recipe checks each placement's scene and template against the world registry and reports incomplete or duplicate placements.
 
+Use `--config ExplorationTrial` or add it in the server export window for the first Exploration Level trial. The recipe checks its mission and dungeon requirements, entrance and exit actors, intro and finish callbacks, inherited battle task, and the forty-level enemy placements and group kill thresholds.
+
 Use `--config MissionGuideBindings` or add `MissionGuideBindings` in the same window to export quest hooks that start or accept guide groups and objectives that check guide completion. The file includes the authored group ID, quest and action trigger, action-chain IDs, and the objective and condition IDs. Guide actions with a broken chain or a group ID that the exporter cannot resolve fail the export with the source file in the error.
 
 Use `--config LevelScriptVolumes` or add `LevelScriptVolumes` in the server export window to export trigger volumes from concrete `LevelScriptData` payloads. The file maps script and slot IDs to entry limits. A limit of zero allows repeat entries.
