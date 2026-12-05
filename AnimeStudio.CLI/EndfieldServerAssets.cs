@@ -85,6 +85,7 @@ namespace AnimeStudio.CLI
             ["ValleyPassRoad.json"] = "Valley Pass road encounters, shelter and Valley Camp outpost travel",
             ["ValleyCampBriefing.json"] = "Valley Camp briefing leader volumes, dialogue and seven fixed enemy placements",
             ["ValleySubPac.json"] = "Valley Sub-PAC beacon, reveal and bounded local tutorial deployment",
+            ["ValleyDepotNode.json"] = "Valley Depot Node Operations prices, quest objectives and Bonnie performances",
             ["ValleyResourceDungeon.json"] = "Valley EXP dungeon story objectives, arena, stage gates and waves",
             ["WulingEntry.json"] = "Dijiang Pelica and Wuling landing leader volumes, dialogues, and first-entry mission",
             ["WulingPacPlacement.json"] = "Wuling main hub marker, factory plot, footprint and power data",
@@ -537,6 +538,8 @@ namespace AnimeStudio.CLI
                     return MissionDefinitions(Path.Combine(jsonDir, "MissionRuntimeAsset"));
                 case "QuestArrivals":
                     return QuestArrivals(jsonDir);
+                case "ValleyDepotNode":
+                    return ValleyDepotNode(tableDir, jsonDir, storyDir);
                 case "MissionGuideBindings":
                     return MissionGuideBindings(Path.Combine(jsonDir, "MissionRuntimeAsset"));
                 case "SnsDialogGraph":
