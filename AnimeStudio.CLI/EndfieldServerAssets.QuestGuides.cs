@@ -20,6 +20,9 @@ namespace AnimeStudio.CLI
         private const string BridgeAdventureGuide = "guide_group_adventure_book";
         private const string BridgeAdventureQuest = "e1m4_q#18";
 
+        private const string WulingSoilGuide = "guide_group_soil_liquid_plant";
+        private const string WulingSoilGuideQuest = "f1m10d1_q#9";
+
         internal static JObject QuestGuideRoutes(string missions, string guideAssets)
         {
             var routes = new JObject();
@@ -34,6 +37,7 @@ namespace AnimeStudio.CLI
             AddRoute(routes, missions, guideAssets, "e1m3", SemyonWeaponQuest, SemyonWeaponGuide);
             AddRoute(routes, missions, guideAssets, BridgeMission, BridgeAdventureQuest, BridgeAdventureGuide);
             AddRoute(routes, missions, guideAssets, ValleyCampMission, SubPacLoaderQuest, SubPacLoaderGuide);
+            AddRoute(routes, missions, guideAssets, "f1m10d1", WulingSoilGuideQuest, WulingSoilGuide);
             return new JObject { ["routes"] = routes };
         }
 
@@ -114,6 +118,13 @@ namespace AnimeStudio.CLI
                 !BridgeChainQuest(mission["questDic"]?["e1m4_q#20"], "e1m4_q#20", BridgeAdventureQuest, 0) ||
                 mainPath == null || !mainPath.Values<string>().TakeLast(3).SequenceEqual(new[] { BridgeRepairFollowUp, BridgeAdventureQuest, "e1m4_q#20" })))
                 throw new InvalidDataException($"{groupId} must follow the Valley bridge lowering and precede the last bridge quest.");
+
+            if (groupId == WulingSoilGuide && ((string?)predecessors[0] != "f1m10d1_q#8" ||
+                conditionId != "10e75a19" || levelId != "map02_lv002" ||
+                (int?)condition["scopeMask"] != 1 || (bool?)condition["useGraphScope"] != true ||
+                (bool?)condition["useCurrentScope"] != false ||
+                (string?)mainPath?.Last != WulingSoilGuideQuest))
+                throw new InvalidDataException("The Wuling Soil guide must remain the final authored farming objective.");
 
             if (!Directory.Exists(guideAssets))
                 throw new DirectoryNotFoundException($"QuestGuideRoutes needs the converted guide assets in {guideAssets}. Use --guide-assets to select that folder.");
@@ -229,6 +240,11 @@ namespace AnimeStudio.CLI
                         throw new InvalidDataException($"Guide asset {file} no longer follows the authored Adventure Book panels and mission close.");
                     closeMissionId = missionId;
                 }
+                else if (groupId == WulingSoilGuide)
+                {
+                    if (name != WulingSoilGuide || !IsWulingSoilGuide(asset, steps, start, closeRid))
+                        throw new InvalidDataException($"Guide asset {file} no longer has the authored soil planting slides and manual finish.");
+                }
                 else if (groupId == SubPacLoaderGuide)
                 {
                     if (closeRid != -2 || references == null || !HasSubPacLoaderPath(asset, name, steps, references, startId, rule))
@@ -242,7 +258,8 @@ namespace AnimeStudio.CLI
                     throw new InvalidDataException($"Guide asset {file} no longer starts in the Equipment Technology panel.");
                 }
             }
-            if (!variants.Contains(groupId) || !variants.Contains(groupId + "_ct") ||
+            if (groupId == WulingSoilGuide ? variants.Count != 1 :
+                !variants.Contains(groupId) || !variants.Contains(groupId + "_ct") ||
                 (needsMobile && !variants.Contains(groupId + "_mb")) || ((groupId is RefiningGuide or MiningGuide or OpenGrinderGuide or SubPacLoaderGuide) && variants.Count != 2))
                 throw new InvalidDataException($"The configured device variants of {groupId} are needed in {guideAssets}.");
 
@@ -259,7 +276,7 @@ namespace AnimeStudio.CLI
                     TeamGuide => new JArray(5),
                     ValleyMapGuide => new JArray(0, 2),
                     BridgeAdventureGuide => new JArray(652),
-                    RefiningGuide or CharacterLevelGuide or MiningGuide or GrinderGuideGroup or OpenGrinderGuide or SemyonWeaponGuide or SubPacLoaderGuide => new JArray(),
+                    RefiningGuide or CharacterLevelGuide or MiningGuide or GrinderGuideGroup or OpenGrinderGuide or SemyonWeaponGuide or SubPacLoaderGuide or WulingSoilGuide => new JArray(),
                     _ => new JArray(67, 253),
                 },
                 ["keyStep"] = keyedGuide,
@@ -269,6 +286,25 @@ namespace AnimeStudio.CLI
                 route["closeMissionId"] = closeMissionId;
             if (groupId == SubPacLoaderGuide) route["selectorItemId"] = "item_originium_ore";
             routes.Add(groupId, route);
+        }
+
+        private static bool IsWulingSoilGuide(JToken asset, JArray steps, JToken? step, long? closeRid)
+        {
+            var origin = asset["$animestudio"];
+            var group = asset["groupInfo"];
+            return (long?)origin?["pathId"] == -5591479189357288872L &&
+                (int?)origin["classId"] == 114 && (bool?)origin["managedReferencesRegistryFullyDecoded"] == true &&
+                (long?)group?["startCondition"]?["rid"] == -2 && closeRid == -2 &&
+                (int?)group["clientEndActionId"] == -1 && (int?)group["needFlushSync"] == 0 &&
+                asset["branchInfos"]?["_keyData"] is JArray { Count: 0 } &&
+                asset["branchInfos"]?["_valueData"] is JArray { Count: 0 } &&
+                steps.Count == 1 && (int?)step?["id"] == 1 && (int?)step["nextStepId"] == -1 &&
+                (int?)step["type"] == 2 && (long?)step["startCondition"]?["rid"] == -2 &&
+                (long?)step["finishCondition"]?["rid"] == -2 &&
+                (int?)step["startActionId"] == -1 && (int?)step["endActionId"] == -1 &&
+                (string?)step["waitPanelOpenName"] == "" && step["mediaInfos"] is JArray { Count: 2 } media &&
+                (string?)media[0]["titleTxtId"] == "guide_text_soil_liquid_plant_title_1" &&
+                (string?)media[1]["titleTxtId"] == "guide_text_soil_liquid_plant_title_2";
         }
 
         private static bool HasSubPacLoaderPath(JToken asset, string name, JArray steps, JArray references, int? start, JToken? rule)
