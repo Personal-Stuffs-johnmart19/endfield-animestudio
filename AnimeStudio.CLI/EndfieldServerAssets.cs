@@ -78,6 +78,7 @@ namespace AnimeStudio.CLI
             ["ValleyCampBriefing.json"] = "Valley Camp briefing leader volumes, dialogue and seven fixed enemy placements",
             ["ValleySubPac.json"] = "Valley Sub-PAC beacon, reveal and bounded local tutorial deployment",
             ["ValleyResourceDungeon.json"] = "Valley EXP dungeon story objectives, arena, stage gates and waves",
+            ["WulingEntry.json"] = "Dijiang Pelica and Wuling landing leader volumes, dialogues, and first-entry mission",
             ["WulingPacPlacement.json"] = "Wuling main hub marker, factory plot, footprint and power data",
             ["WulingSubPacPlacement.json"] = "Qingbo Stockade Sub-PAC beacon, commissioning condition and plot",
             ["FactoryPowerTechnology.json"] = "AIC Plan power conditions and Thermal Bank technology prerequisites",
@@ -519,6 +520,8 @@ namespace AnimeStudio.CLI
                     return ValleySemyon(tableDir, jsonDir, storyDir);
                 case "ValleyAndreHandoff":
                     return ValleyAndreHandoff(tableDir, jsonDir, storyDir);
+                case "WulingEntry":
+                    return WulingEntry(jsonDir, storyDir);
                 case "ValleyQinHandoff":
                     return ValleyQinHandoff(jsonDir, storyDir);
                 case "ValleyCommRepair":
