@@ -43,7 +43,7 @@ namespace AnimeStudio.CLI
             ["ExplorationTrialFour.json"] = "Fourth Exploration Level trial, independent portal requirement and authored spawner groups",
             ["AuthorityLevelRewards.json"] = "Permanent Authority Level Rewards calendar, stages, thresholds and fixed rewards",
             ["InteractiveTemplates.json"] = "Interactive/InteractiveData/*.json: each template's (and variant's) saved properties",
-            ["InteractiveRewards.json"] = "LevelData/**/*.json: reward_id and Wuling Core gear chest progression locks",
+            ["InteractiveRewards.json"] = "LevelData/**/*.json: reward_id and audited Wuling Core and Jingyu chest progression locks",
             ["DoodadHarvest.json"] = "Valley and Wuling placements, interactive variants, doodad groups and rewards: standalone ore clusters",
             ["MissionDefinitions.json"] = "MissionRuntimeAsset/*.json and *_meta.json: each mission's accept mode, rewards and quest graph",
             ["QuestArrivals.json"] = "MissionRuntimeAsset and MissionAreaTable: verified server-owned arrival areas",
@@ -655,16 +655,28 @@ namespace AnimeStudio.CLI
         /// <summary>
         /// The <c>reward_id</c> property of every interactive placed in the levels (treasure chests, collectibles),
         /// keyed by the instance's <c>levelLogicId</c>: <c>{"rewardIds": {"2100010036": "reward_eco_…"}}</c>. An
-        /// instance placed twice must name the same reward. The Wuling Core gear chest
-        /// cohort also retains its authored progression lock.
+        /// instance placed twice must name the same reward. The audited direct Wuling Core
+        /// gear chests and Jingyu treasure chests retain their required quest locks.
         /// </summary>
         internal static JObject InteractiveRewards(string levelDataDir)
         {
             var rewards = new SortedDictionary<ulong, string>();
-            var gearChestQuestLocks = new SortedDictionary<ulong, string>();
+            var questLocks = new SortedDictionary<ulong, JObject>();
+            var jingyuScriptActors = new HashSet<ulong>();
+            static bool RequiresCompletedQuest(JToken? condition, string quest) =>
+                (string?)condition?["$type"] == "Beyond_Gameplay_SimpleConditionCheckQuestState" &&
+                (int?)condition?["compareOperator"] == 0 && (int?)condition?["compareTarget"] == 3 &&
+                (string?)condition?["questId"] == quest;
+            static bool DirectPlacement(JToken interactive) =>
+                (int?)interactive["createState"] == 0 && (ulong?)interactive["belongLevelScriptId"] == 0 &&
+                (ulong?)interactive["dependencyGroupId"] == 0 && (bool?)interactive["isClientOnly"] == false;
+            static JObject QuestLock(string mission, string quest) => new() { ["missionId"] = mission, ["questId"] = quest };
             foreach (var file in Directory.EnumerateFiles(levelDataDir, "*.json", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal))
             {
                 var level = Data(file) as JObject ?? throw new InvalidDataException($"{file} is not a level.");
+                var jingyu = Path.GetFileName(Path.GetDirectoryName(file)) == "map02_lv002";
+                if (jingyu)
+                    jingyuScriptActors.UnionWith(level.SelectTokens("$..refWorldEntityIdList[*]").Select(id => (ulong)id));
                 foreach (var interactive in (JArray?)level["interactives"] ?? new JArray())
                 {
                     foreach (var property in (JArray?)interactive["properties"] ?? new JArray())
@@ -679,23 +691,30 @@ namespace AnimeStudio.CLI
                         if (rewards.TryGetValue(id, out var known) && known != reward)
                             throw new InvalidDataException($"Interactive {id} names both {known} and {reward}.");
                         rewards[id] = reward;
-                        if (id / 100_000_000 == 101 && (string?)interactive["entityDataIdKey"] == "int_trchest_equip")
+                        var template = (string?)interactive["entityDataIdKey"];
+                        var condition = interactive["progressLockCondition"];
+                        if (id / 100_000_000 == 101 && template == "int_trchest_equip")
                         {
-                            var condition = interactive["progressLockCondition"];
-                            if ((string?)condition?["$type"] != "Beyond_Gameplay_SimpleConditionCheckQuestState" ||
-                                (int?)condition?["compareOperator"] != 0 || (int?)condition?["compareTarget"] != 3 ||
-                                (string?)condition?["questId"] != "e5m1_q#4" ||
-                                (int?)interactive["createState"] != 0 || (ulong?)interactive["belongLevelScriptId"] != 0 ||
-                                (ulong?)interactive["dependencyGroupId"] != 0 || (bool?)interactive["isClientOnly"] != false)
+                            if (!RequiresCompletedQuest(condition, "e5m1_q#4") || !DirectPlacement(interactive))
                                 throw new InvalidDataException($"{file}: the Wuling Core gear chest admission changed for actor {id}.");
-                            gearChestQuestLocks[id] = (string)condition!["questId"]!;
+                            questLocks[id] = QuestLock("e5m1", "e5m1_q#4");
                         }
+                        else if (jingyu && id / 100_000_000 == 228 &&
+                            template is ("int_trchest_common" or "int_trchest_common_normal" or "int_trchest_common_high" or "int_trchest_common_gorgeous") &&
+                            RequiresCompletedQuest(condition, "e5m3_q#3") && DirectPlacement(interactive) &&
+                            (bool?)interactive["isLocked"] == false)
+                            questLocks[id] = QuestLock("e5m3", "e5m3_q#3");
                     }
                 }
             }
-            JObject ByActor(SortedDictionary<ulong, string> rows) =>
-                new JObject(rows.Select(row => new JProperty(row.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), row.Value)));
-            return new JObject { ["rewardIds"] = ByActor(rewards), ["gearChestQuestLocks"] = ByActor(gearChestQuestLocks) };
+            foreach (var actor in jingyuScriptActors.Where(id => id / 100_000_000 == 228))
+                questLocks.Remove(actor);
+            string ActorKey(ulong actor) => actor.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return new JObject
+            {
+                ["rewardIds"] = new JObject(rewards.Select(row => new JProperty(ActorKey(row.Key), row.Value))),
+                ["questLocks"] = new JObject(questLocks.Select(row => new JProperty(ActorKey(row.Key), row.Value))),
+            };
         }
 
         private const string ServerPlaceholder = "Beyond.Gameplay.GameConditionServerPlaceHolder, Gameplay.Beyond";

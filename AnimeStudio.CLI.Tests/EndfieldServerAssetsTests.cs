@@ -161,11 +161,41 @@ internal static class EndfieldServerAssetsTests
                 """);
             Write(chestPath, chestLevel.ToString());
             var chestRewards = EndfieldServerAssets.InteractiveRewards(levelData);
-            Expect((string)chestRewards["gearChestQuestLocks"]!["10100023213"]! == "e5m1_q#4", "gear chest retains its authored quest lock");
+            Expect((string)chestRewards["questLocks"]!["10100023213"]!["questId"]! == "e5m1_q#4", "gear chest retains its authored quest lock");
             chestLevel["data"]!["interactives"]![0]!["progressLockCondition"]!["compareOperator"] = 1;
             Write(chestPath, chestLevel.ToString());
             Expect(Throws(() => EndfieldServerAssets.InteractiveRewards(levelData)), "changed gear chest admission fails export");
             File.Delete(chestPath);
+            var jingyuPath = Path.Combine(levelData, "map02_lv002", "map02_lv002_lv_data_sub_01.json");
+            var jingyuActors = new JArray();
+            foreach (var fixture in new[]
+            {
+                (22800010001L, "int_trchest_common", 0, 0),
+                (22800010002L, "int_trchest_common_high", 0, 0),
+                (22800010003L, "int_trchest_common_gorgeous", 1, 0),
+                (22800010004L, "int_collection_common", 0, 0),
+                (22800010005L, "int_trchest_common_high", 0, 1),
+            })
+            {
+                var actor = (JObject)chestLevel["data"]!["interactives"]![0]!.DeepClone();
+                actor["levelLogicId"] = fixture.Item1;
+                actor["entityDataIdKey"] = fixture.Item2;
+                actor["createState"] = fixture.Item3;
+                actor["isLocked"] = false;
+                actor["progressLockCondition"]!["compareOperator"] = fixture.Item4;
+                actor["progressLockCondition"]!["questId"] = "e5m3_q#3";
+                jingyuActors.Add(actor);
+            }
+            Write(jingyuPath, new JObject { ["$root"] = "Beyond_Gameplay_LevelData", ["data"] = new JObject { ["interactives"] = jingyuActors } }.ToString());
+            var scriptPath = Path.Combine(levelData, "map02_lv002", "map02_lv002_lv_data_sub_02.json");
+            Write(scriptPath, """{"$root":"Beyond_Gameplay_LevelData","data":{"levelScripts":[{"refWorldEntityIdList":[22800010002]}]}}""");
+            var jingyuRewards = EndfieldServerAssets.InteractiveRewards(levelData);
+            var locks = (JObject)jingyuRewards["questLocks"]!;
+            Expect(locks.Count == 1 && (string)locks["22800010001"]!["missionId"]! == "e5m3" &&
+                (string)locks["22800010001"]!["questId"]! == "e5m3_q#3", "only direct ordinary Jingyu chests get the authored gate");
+            Expect(((JObject)jingyuRewards["rewardIds"]!).Count == 6, "excluded actors retain their existing reward bindings");
+            File.Delete(jingyuPath);
+            File.Delete(scriptPath);
             var missions = (JObject)EndfieldServerAssets.MissionDefinitions(Path.Combine(platform, "files", "JsonData", "Data", "Json", "MissionRuntimeAsset"))["missions"]!;
             var mission = (JObject)missions["x1m1"]!;
             Expect(missions.Count == 1 && (int)mission["acceptMode"]! == 3 && (string)mission["acceptLevelId"]! == "map02" && (string)mission["rewardId"]! == "reward_mission_x1m1",
