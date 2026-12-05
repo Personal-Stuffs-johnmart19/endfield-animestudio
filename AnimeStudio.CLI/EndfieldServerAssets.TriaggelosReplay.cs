@@ -26,8 +26,10 @@ namespace AnimeStudio.CLI
 
             var stage = Read(Path.Combine(tables, "DungeonTable.json"))[id];
             if (stage == null || stage.Type == JTokenType.Null) return new JObject { ["route"] = null };
-            var mechanic = Read(Path.Combine(tables, "GameMechanicTable.json"))[id];
-            var requirement = Read(Path.Combine(tables, "GameMechanicConditionTable.json"))[condition];
+            var mechanics = Read(Path.Combine(tables, "GameMechanicTable.json"));
+            var mechanic = mechanics[id];
+            var conditions = Read(Path.Combine(tables, "GameMechanicConditionTable.json"));
+            var requirement = conditions[condition];
             var instances = Read(Path.Combine(json, "GameplayConfig", "SubGameInstanceDataTable.json"))["dataTable"];
             var instance = instances?[id];
             if ((string?)stage["dungeonCategory"] != "dungeon_bossrush" || (string?)stage["dungeonSeriesId"] != series ||
@@ -39,6 +41,24 @@ namespace AnimeStudio.CLI
                 (ulong?)instance?["subDataParentId"] != parentId || (ulong?)instance?["bindScriptId"] != scriptId ||
                 (bool?)instance?["hasTimeLimit"] != false || (bool?)instance?["hasTimer"] != true)
                 throw new InvalidDataException("Triaggelos rank I changed its placement, quest admission or replay graph.");
+
+            var ranks = Read(Path.Combine(tables, "DungeonSeriesTable.json"))[series]?["includeDungeonIds"];
+            var nextRank = (string?)ranks?[1];
+            var nextConditionId = (string?)Only(mechanics[nextRank ?? ""]?["conditionIds"]);
+            var nextCondition = conditions[nextConditionId ?? ""];
+            var reward = (string?)stage["firstPassRewardId"];
+            var rewardRow = Read(Path.Combine(tables, "RewardTable.json"))[reward ?? ""];
+            if ((string?)ranks?.First != id || nextRank != "dung01_bossrush02_02" ||
+                (string?)nextCondition?["gameMechanicsId"] != nextRank || (int?)nextCondition?["conditionType"] != 5031 ||
+                (int?)nextCondition?["compareOperator"] != 3 || (int?)nextCondition?["progressToCompare"] != 1 ||
+                (string?)Only(Only(nextCondition?["parameter"])?["valueStringList"]) != id ||
+                (int?)stage["hunterModeCostStamina"] != 0 || !string.IsNullOrEmpty((string?)stage["hunterModeRewardId"]) ||
+                !string.IsNullOrEmpty((string?)stage["rewardId"]) || !string.IsNullOrEmpty((string?)stage["extraRewardId"]) ||
+                !string.IsNullOrEmpty((string?)stage["customRewardId"]) ||
+                reward != (string?)mechanic?["firstPassRewardId"] || rewardRow?["itemBundles"] is not JArray { Count: 6 } bundle ||
+                bundle.Any(row => (string?)row["id"] is not { Length: > 0 } || (int?)row["count"] is not > 0) ||
+                rewardRow["probItemBundles"] is not JArray { Count: 0 })
+                throw new InvalidDataException("Triaggelos rank I changed its first-pass reward or rank-II prerequisite.");
 
             var rankStory = Data(Path.Combine(json, "MissionRuntimeAsset", rankMission + ".json"));
             if ((string?)rankStory["missionId"] != rankMission ||
@@ -140,6 +160,7 @@ namespace AnimeStudio.CLI
                     ["rankVolume"] = rankVolume, ["introVolume"] = introVolume,
                     ["introEvent"] = "#0eaffbc2", ["finishAction"] = "61ff74ef", ["fightEvent"] = "#39091340",
                     ["clearTask"] = mainTask, ["clearCondition"] = (string?)conditionPair?[0],
+                    ["firstReward"] = reward, ["nextRank"] = nextRank, ["nextCondition"] = nextConditionId,
                     ["wallId"] = wallId,
                     ["wall"] = new JObject
                     {
