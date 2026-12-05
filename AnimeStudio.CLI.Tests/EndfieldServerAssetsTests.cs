@@ -314,6 +314,35 @@ internal static class EndfieldServerAssetsTests
                 (string)passQuests["3500021873"]!["questId"]! == "e2m5d5_q#13",
                 "the audited Valley Pass quest is exported without other quests or disabled actors");
             File.Delete(valleyPassPath);
+            var levelJsonDir = Path.GetDirectoryName(levelData)!;
+            var coreScopePath = Path.Combine(levelJsonDir, "LevelConfig", "map02_lv001.json");
+            var coreOwnerPath = Path.Combine(levelJsonDir, "MissionRuntimeAsset", "e5m1.json");
+            Write(coreScopePath, """{"m_idNum":101,"m_scope":1,"m_isSeamless":true,"m_isDimensionLevel":false}""");
+            Write(coreOwnerPath, """{"missionId":"e5m1","questDic":{"e5m1_q#4":{}}}""");
+            var coreActors = new JArray();
+            foreach (var (actorId, questName) in new[] { (10100020762UL, "e5m1_q#4"), (10100020763UL, "e5m1_q#4"), (10100020764UL, "e5m1_q#missing") })
+            {
+                var actor = (JObject)jingyuActors[0]!.DeepClone();
+                actor["levelLogicId"] = actorId;
+                actor["progressLockCondition"]!["questId"] = questName;
+                coreActors.Add(actor);
+            }
+            Write(chestPath, new JObject { ["data"] = new JObject { ["interactives"] = coreActors }, ["$root"] = "Beyond_Gameplay_LevelData" }.ToString());
+            var crossScopeScriptPath = Path.Combine(levelData, "map01", "map01_lv_data_sub_02.json");
+            Write(crossScopeScriptPath, """{"levelScripts":[{"refWorldEntityIdList":[10100020763]}]}""");
+            var coreExport = EndfieldServerAssets.InteractiveRewards(levelData);
+            var coreLocks = (JObject)coreExport["questLocks"]!;
+            Expect(coreLocks.Count == 1 && (string)coreLocks["10100020762"]!["missionId"]! == "e5m1" &&
+                (string)coreLocks["10100020762"]!["questId"]! == "e5m1_q#4",
+                "bulk quest placement export requires the actual authored owner and excludes cross-level script references");
+            var coreRewardIds = (JObject)coreExport["rewardIds"]!;
+            Expect((string?)coreRewardIds["10100020762"] == (string?)coreActors[0]!["properties"]![0]!["value"]!["valueArray"]![0]!["valueString"] &&
+                coreRewardIds.ContainsKey("10100020763") && coreRewardIds.ContainsKey("10100020764"),
+                "all three fixture actors retain their reward bindings independently of other scenes");
+            File.Delete(crossScopeScriptPath);
+            File.Delete(chestPath);
+            File.Delete(coreOwnerPath);
+            File.Delete(coreScopePath);
             File.Delete(wulingPath);
             File.Delete(valleyPath);
             var missions = (JObject)EndfieldServerAssets.MissionDefinitions(Path.Combine(platform, "files", "JsonData", "Data", "Json", "MissionRuntimeAsset"))["missions"]!;

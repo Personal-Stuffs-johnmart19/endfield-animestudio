@@ -686,6 +686,44 @@ namespace AnimeStudio.CLI
             var questLocks = new SortedDictionary<ulong, JObject>();
             var missionLocks = new SortedDictionary<ulong, string>();
             var scriptActors = new HashSet<ulong>();
+            var fixedGearLocks = new HashSet<ulong>();
+            var jsonDir = Path.GetDirectoryName(Path.GetFullPath(levelDataDir))!;
+            var missionDir = Path.Combine(jsonDir, "MissionRuntimeAsset");
+            Dictionary<string, string>? missionPaths = null;
+            var missionQuests = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            var directQuestScenes = new Dictionary<ulong, bool>();
+
+            bool HasAuthoredQuest(string quest, out string owner)
+            {
+                var separator = quest.IndexOf("_q#", StringComparison.Ordinal);
+                owner = separator > 0 ? quest[..separator] : "";
+                if (owner.Length == 0 || !Directory.Exists(missionDir)) return false;
+                if (!missionQuests.TryGetValue(owner, out var owned))
+                {
+                    missionPaths ??= MissionFiles(missionDir).ToDictionary(file => Path.GetFileNameWithoutExtension(file)!, StringComparer.Ordinal);
+                    if (!missionPaths.TryGetValue(owner, out var file)) return false;
+                    var authored = Data(file) as JObject;
+                    var quests = authored?["questDic"];
+                    if ((string?)authored?["missionId"] != owner || quests == null) return false;
+                    owned = Pairs(quests, file).Select(pair => pair.Key).ToHashSet(StringComparer.Ordinal);
+                    missionQuests.Add(owner, owned);
+                }
+                return owned.Contains(quest);
+            }
+
+            bool DirectQuestScene(string levelId, ulong scene)
+            {
+                if (!directQuestScenes.TryGetValue(scene, out var direct))
+                {
+                    var path = Path.Combine(jsonDir, "LevelConfig", levelId + ".json");
+                    var config = File.Exists(path) ? Data(path) as JObject : null;
+                    direct = (ulong?)config?["m_idNum"] == scene && (int?)config?["m_scope"] == 1 &&
+                        (bool?)config?["m_isSeamless"] == true && (bool?)config?["m_isDimensionLevel"] == false;
+                    directQuestScenes.Add(scene, direct);
+                }
+                return direct;
+            }
+
             static bool ComparesCompleted(JToken? condition, string type) =>
                 (string?)condition?["$type"] == type &&
                 (int?)condition?["compareOperator"] == 0 && (int?)condition?["compareTarget"] == 3;
@@ -726,8 +764,17 @@ namespace AnimeStudio.CLI
                     "map02_lv011" => (Scene: 422UL, Mission: "c40m1", Quest: "c40m1_q#1"),
                     _ => (Scene: 0UL, Mission: "", Quest: "")
                 };
-                if (questGate.Scene != 0 || missionScene != 0)
-                    scriptActors.UnionWith(level.SelectTokens("$..refWorldEntityIdList[*]").Select(id => (ulong)id));
+                var remainingQuestScene = levelId switch
+                {
+                    "map01_lv007" => 28UL,
+                    "map02_lv001" => 101UL,
+                    "map02_lv007" => 102UL,
+                    "map02_lv008" => 231UL,
+                    "map02_lv005" => 232UL,
+                    "map02_lv006" => 250UL,
+                    _ => 0UL
+                };
+                scriptActors.UnionWith(level.SelectTokens("$..refWorldEntityIdList[*]").Select(id => (ulong)id));
                 foreach (var interactive in (JArray?)level["interactives"] ?? new JArray())
                 {
                     foreach (var property in (JArray?)interactive["properties"] ?? new JArray())
@@ -749,6 +796,7 @@ namespace AnimeStudio.CLI
                             if (!RequiresCompletedQuest(condition, "e5m1_q#4") || !DirectPlacement(interactive))
                                 throw new InvalidDataException($"{file}: the Wuling Core gear chest admission changed for actor {id}.");
                             questLocks[id] = QuestLock("e5m1", "e5m1_q#4");
+                            fixedGearLocks.Add(id);
                         }
                         else if (OrdinaryTreasure(template) && DirectPlacement(interactive) && (bool?)interactive["isLocked"] == false)
                         {
@@ -758,13 +806,18 @@ namespace AnimeStudio.CLI
                                 ComparesCompleted(condition, "Beyond_Gameplay_SimpleConditionCheckMissionState") &&
                                 (string?)condition?["missionId"] is { } mission && AuditedMission(missionScene, mission))
                                 missionLocks[id] = mission;
+                            else if (remainingQuestScene != 0 && id / 100_000_000 == remainingQuestScene &&
+                                ComparesCompleted(condition, "Beyond_Gameplay_SimpleConditionCheckQuestState") &&
+                                (string?)condition?["questId"] is { } quest && DirectQuestScene(levelId!, remainingQuestScene) &&
+                                HasAuthoredQuest(quest, out var owner))
+                                questLocks[id] = QuestLock(owner, quest);
                         }
                     }
                 }
             }
             foreach (var actor in scriptActors)
             {
-                if (actor / 100_000_000 != 101)
+                if (!fixedGearLocks.Contains(actor))
                     questLocks.Remove(actor);
                 missionLocks.Remove(actor);
             }
