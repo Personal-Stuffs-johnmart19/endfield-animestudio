@@ -3,7 +3,9 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
 using System.Text;
+using AnimeStudio.CLI;
 using AnimeStudio.Endfield;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 /// <summary>Synthetic FlatBuffers built by hand against a schema recovered from a synthetic IL2CPP map.</summary>
@@ -154,15 +156,46 @@ internal static class EndfieldFlatBufferTests
                     ("get_Y", "System.Single T.Vec3::get_Y()", false),
                     ("get_Z", "System.Single T.Vec3::get_Z()", false))),
         };
-        var path = Path.Combine(Path.GetTempPath(), $"animestudio-fb-map-{Guid.NewGuid():N}.json");
+        var directory = Directory.CreateTempSubdirectory("animestudio-fb-map-");
         try
         {
+            var path = Path.Combine(directory.FullName, "il2cpp-map.json");
             File.WriteAllText(path, map.ToString());
-            return EndfieldFlatBufferSchema.FromIl2CppMap(path);
+            var schema = EndfieldFlatBuffersCli.LoadSchema(path);
+            var headerPath = Path.Combine(directory.FullName, EndfieldFlatBufferSchema.SplitMapHeaderFile);
+            var typesPath = directory.CreateSubdirectory("types").FullName;
+            const string first = "Example.part000.jsonl";
+            const string second = "Example.part001.jsonl";
+            const string other = "Other.part000.jsonl";
+            var rows = (JArray)map["types"]!;
+            File.WriteAllText(headerPath, new JObject
+            {
+                ["format"] = 1,
+                ["typeCount"] = rows.Count,
+                ["assemblies"] = new JObject
+                {
+                    ["Example.dll"] = new JObject { ["types"] = 3, ["parts"] = new JArray(first, second) },
+                    ["Other.dll"] = new JObject { ["types"] = 1, ["parts"] = new JArray(other) },
+                },
+            }.ToString());
+            File.WriteAllLines(Path.Combine(typesPath, first), [rows[0].ToString(Formatting.None), rows[1].ToString(Formatting.None)]);
+            var secondPath = Path.Combine(typesPath, second);
+            File.WriteAllLines(secondPath, [rows[2].ToString(Formatting.None)]);
+            File.WriteAllLines(Path.Combine(typesPath, other), [rows[3].ToString(Formatting.None)]);
+            File.WriteAllText(Path.Combine(typesPath, "Stale.part000.jsonl"), "unlisted");
+            foreach (var splitPath in new[] { directory.FullName, headerPath })
+            {
+                var split = EndfieldFlatBuffersCli.LoadSchema(splitPath);
+                if (!JToken.DeepEquals(JObject.FromObject(schema), JObject.FromObject(split)))
+                    throw new InvalidDataException("The split IL2CPP map recovered different FlatBuffers schemas.");
+            }
+            File.WriteAllText(secondPath, "");
+            AssertThrows(() => EndfieldFlatBuffersCli.LoadSchema(headerPath), "a truncated IL2CPP type shard");
+            return schema;
         }
         finally
         {
-            File.Delete(path);
+            directory.Delete(recursive: true);
         }
     }
 

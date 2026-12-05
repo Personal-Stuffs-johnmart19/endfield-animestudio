@@ -20,8 +20,8 @@ namespace AnimeStudio.CLI
             decoded by name: in a folder it is written decompressed as <path>.fb, and a single file is shown as its
             inferred structure (exact vtables and offsets, field types inferred and labelled).
 
-              <SCHEMA>  il2cpp-map.json from il2cpp-dump, or a flatbuffers-schema.json written by this command
-                        or by decompile-game
+              <SCHEMA>  il2cpp-map.json from il2cpp-dump, an export-resources il2cpp folder or its
+                        il2cpp-map.header.json, or a flatbuffers-schema.json written by this command or decompile-game
               <INPUT>   one .bytes file (JSON goes to standard output unless -o is given) or a folder; every
                         *.bytes file in the folder is decoded to <OUTPUT>/<path>.json with decode-results.jsonl
                         and decode-summary.json
@@ -66,7 +66,7 @@ namespace AnimeStudio.CLI
                 }
             }
             if (schemaPath == null || input == null)
-                throw new ArgumentException("Pass the schema (il2cpp-map.json or flatbuffers-schema.json) and an input file or folder.");
+                throw new ArgumentException("Pass an IL2CPP map, exported il2cpp folder, or flatbuffers-schema.json, then an input file or folder.");
             var schema = LoadSchema(schemaPath);
             Console.Error.WriteLine($"[flatbuffers] {schema.Types.Count} types, {System.Linq.Enumerable.Count(schema.Roots)} root tables");
             if (writeSchema != null)
@@ -103,6 +103,10 @@ namespace AnimeStudio.CLI
         /// <summary>A saved flatbuffers-schema.json, or the schemas recovered from an il2cpp-map.json.</summary>
         internal static EndfieldFlatBufferSchema LoadSchema(string path)
         {
+            if (Directory.Exists(path) ||
+                string.Equals(Path.GetFileName(path), EndfieldFlatBufferSchema.SplitMapHeaderFile, StringComparison.OrdinalIgnoreCase))
+                return EndfieldFlatBufferSchema.FromIl2CppMap(path);
+
             using (var reader = new JsonTextReader(File.OpenText(path)))
                 while (reader.Read())
                     if (reader.TokenType == JsonToken.PropertyName)

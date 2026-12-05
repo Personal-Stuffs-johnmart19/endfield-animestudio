@@ -19,6 +19,7 @@ namespace AnimeStudio.Endfield
     public sealed class EndfieldFlatBufferSchema
     {
         public const string Format = "endfield.flatbuffers-schema.v1";
+        public const string SplitMapHeaderFile = "il2cpp-map.header.json";
 
         public sealed class FieldDef
         {
@@ -76,9 +77,14 @@ namespace AnimeStudio.Endfield
 
         public void Save(string path) => EndfieldDecompileTask.WriteAtomic(path, JsonConvert.SerializeObject(this, Formatting.Indented));
 
-        /// <summary>Reads the FlatBuffers accessor types of an il2cpp-map.json (types whose only field is <c>__p</c> of Table or Struct).</summary>
+        /// <summary>Reads accessor types from an IL2CPP dump or the split type map published by export-resources.</summary>
         public static EndfieldFlatBufferSchema FromIl2CppMap(string mapPath)
         {
+            if (Directory.Exists(mapPath))
+                mapPath = Path.Combine(mapPath, SplitMapHeaderFile);
+            if (string.Equals(Path.GetFileName(mapPath), SplitMapHeaderFile, StringComparison.OrdinalIgnoreCase))
+                return FromSplitIl2CppMap(mapPath);
+
             var raw = new List<JObject>();
             using (var reader = new JsonTextReader(File.OpenText(mapPath)))
             {
@@ -89,15 +95,71 @@ namespace AnimeStudio.Endfield
                     reader.Read();
                     while (reader.Read() && reader.TokenType == JsonToken.StartObject)
                     {
-                        var type = JObject.Load(reader);
-                        if (type["fields"] is JArray { Count: 1 } fields && (string?)fields[0]["name"] == "__p" &&
-                            (string?)fields[0]["type"] is "Google.FlatBuffers.Table" or "Google.FlatBuffers.Struct")
-                            raw.Add(type);
+                        AddAccessor(raw, JObject.Load(reader));
                     }
                     break;
                 }
             }
             return FromTypes(raw);
+        }
+
+        private static EndfieldFlatBufferSchema FromSplitIl2CppMap(string headerPath)
+        {
+            var header = JObject.Parse(File.ReadAllText(headerPath));
+            if ((int?)header["format"] != 1 || header["assemblies"] is not JObject assemblies ||
+                (int?)header["typeCount"] is not int typeCount)
+                throw new InvalidDataException($"{headerPath} is not a split IL2CPP type map header.");
+
+            var directory = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(headerPath))!, "types");
+            var shardNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var raw = new List<JObject>();
+            var total = 0;
+            foreach (var assembly in assemblies.Properties())
+            {
+                if (assembly.Value is not JObject info || info["parts"] is not JArray parts ||
+                    (int?)info["types"] is not int expected)
+                    throw new InvalidDataException($"{headerPath} has an invalid split type map entry for {assembly.Name}.");
+
+                var count = 0;
+                foreach (var part in parts)
+                {
+                    if (part.Type != JTokenType.String || (string?)part is not string name ||
+                        name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                        !name.EndsWith(".jsonl", StringComparison.Ordinal) || !shardNames.Add(name))
+                        throw new InvalidDataException($"{headerPath} has an invalid or duplicate type shard for {assembly.Name}.");
+
+                    var shardPath = Path.Combine(directory, name);
+                    try
+                    {
+                        foreach (var line in File.ReadLines(shardPath))
+                        {
+                            if (string.IsNullOrWhiteSpace(line))
+                                continue;
+                            AddAccessor(raw, JObject.Parse(line));
+                            count++;
+                        }
+                    }
+                    catch (JsonReaderException ex)
+                    {
+                        throw new InvalidDataException($"{shardPath} contains invalid type JSON.", ex);
+                    }
+                }
+
+                if (count != expected)
+                    throw new InvalidDataException($"{headerPath} declares {expected} types for {assembly.Name}, but its shards contain {count}.");
+                total += count;
+            }
+
+            if (total != typeCount)
+                throw new InvalidDataException($"{headerPath} declares {typeCount} types, but its shards contain {total}.");
+            return FromTypes(raw);
+        }
+
+        private static void AddAccessor(List<JObject> raw, JObject type)
+        {
+            if (type["fields"] is JArray { Count: 1 } fields && (string?)fields[0]["name"] == "__p" &&
+                (string?)fields[0]["type"] is "Google.FlatBuffers.Table" or "Google.FlatBuffers.Struct")
+                raw.Add(type);
         }
 
         internal static EndfieldFlatBufferSchema FromTypes(IReadOnlyList<JObject> raw)

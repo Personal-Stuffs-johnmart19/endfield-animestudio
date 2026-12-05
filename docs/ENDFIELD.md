@@ -161,6 +161,8 @@ The DynamicStreaming, Streaming and Terrain blocks hold the open world. Their fi
 & $cli terrain-decode (Join-Path $work 'vfs\Terrain') -o (Join-Path $work 'terrain')
 ```
 
+For an existing resources export, pass its `il2cpp` folder or `il2cpp-map.header.json` to `flatbuffers-decode`. The CLI reads the shards listed in the header under `types` and checks the recorded type counts. In the GUI, Decompile Game → Scene and streaming data uses the IL2CPP dump produced by the task.
+
 On 1.7.2 the native-schema buffers are 2,156 DynamicStreaming and all 61,481 Streaming files. `decompile-report.json` counts them under `undecodedVfsBlocks` (`nativeSchemaFlatBuffers`): their bytes are exact, but their field names are unknown.
 
 ### Game version
