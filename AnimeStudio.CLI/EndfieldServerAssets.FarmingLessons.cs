@@ -80,6 +80,23 @@ namespace AnimeStudio.CLI
                 throw new InvalidDataException("The Valley plot lesson no longer uses a stationary authored Vera offer.");
             valleyPlotTalk["previewPosition"] = new JArray(CommVector(vera["position"]));
 
+            var valleySoil = Soil(valleyMission, valley, 12, 9, valleyLevel);
+            var valleyTalkChoice = ValleySoilChoice(16, 17, "CheckTalkOptionFinish");
+            var valleyKitChoice = ValleySoilChoice(20, 16, "PlayerHasItem");
+            var valleyArrivalChoice = ValleySoilChoice(7, 20, "ReachDestination");
+            var valleyGuideChoice = ValleySoilChoice(9, 7, "CheckGuideGroupComplete");
+            var valleyPlotInstructions = Dialogue(valleyMission, valley, valleyLevel, 34, 16, 17, "weila_map01_f1m1002", 2, valleyTalkChoice);
+            valleyPlotInstructions["previewPosition"] = new JArray(CommVector(vera["position"]));
+            var valleyKitOrPlot = StockGoal(valleyMission, valley, 20, 16, "item_port_soil_sp_2", "domain_1", valleyKitChoice);
+            var valleyCropArrival = ValleyCropArrival(valleyArrivalChoice);
+            var guide = (JObject)valleyGuideChoice["subConditions"]![0]!;
+            if ((string?)Value(guide, "_guideGroupId") != "guide_group_farm_intro" ||
+                (int?)Value(guide, "_completeType") != 0)
+                throw new InvalidDataException("The Valley plot guide no longer matches its initial completion alternative.");
+            valleySoil["alternatives"] = new JArray(
+                Alternative(16, valleyTalkChoice), Alternative(20, valleyKitChoice),
+                Alternative(7, valleyArrivalChoice), Alternative(9, valleyGuideChoice));
+
             var (valleySubmission, valleyReport) = ValleyTartpepperSubmission(tables, gameplay, valleyMission, registry, proxies, Graph("dlg_f1m10_2"));
             return new JObject
             {
@@ -92,8 +109,10 @@ namespace AnimeStudio.CLI
                     new JObject
                     {
                         ["missionId"] = valley,
-                        ["backpack"] = new JArray(Backpack(valleyMission, valley, 8, 11), valleySeedQuest, valleyOptionalSeedQuest, valleyKit),
-                        ["dialogues"] = new JArray(valleyReport, valleyPlotTalk),
+                        ["backpack"] = new JArray(Backpack(valleyMission, valley, 8, 11), valleySeedQuest, valleyOptionalSeedQuest, valleyKit, valleyKitOrPlot),
+                        ["arrival"] = valleyCropArrival,
+                        ["soil"] = valleySoil,
+                        ["dialogues"] = new JArray(valleyReport, valleyPlotTalk, valleyPlotInstructions),
                     },
                     new JObject
                     {
@@ -108,9 +127,10 @@ namespace AnimeStudio.CLI
 
             JObject Graph(string dialogId) => ReadDialogueGraph(story, graphs[dialogId].Single());
 
-            JObject Dialogue(JToken mission, string missionId, string level, int scene, int number, int predecessor, string proxyId, int slot)
+            JObject Dialogue(JToken mission, string missionId, string level, int scene, int number, int predecessor, string proxyId, int slot, JObject? combination = null)
             {
-                var condition = Condition(mission, missionId, number, predecessor, "CheckTalkOptionFinish");
+                var condition = combination == null ? Condition(mission, missionId, number, predecessor, "CheckTalkOptionFinish")
+                    : (JObject)combination["subConditions"]![0]!;
                 if ((int?)Value(condition, "_finishId") != -1 ||
                     (string?)Value(condition, "_dialogId") is not { Length: > 0 } name ||
                     (int?)registry[name] is not int dialogId)
@@ -133,7 +153,7 @@ namespace AnimeStudio.CLI
                 if (finishes.Length == 0)
                     throw new InvalidDataException($"{name} has no supported authored finish.");
 
-                var result = Objective(missionId, number, condition);
+                var result = Objective(missionId, number, combination ?? condition);
                 result.Add("sceneId", scene);
                 result.Add("dialogId", dialogId);
                 result.Add("proxyId", proxyId);
@@ -203,6 +223,52 @@ namespace AnimeStudio.CLI
                 }
             }
 
+            JObject ValleySoilChoice(int quest, int previous, string actionType)
+            {
+                var choice = Condition(valleyMission, valley, quest, previous, "CombineCondition");
+                if ((string?)choice["conditionEvalString"] != "{0} or {1}" ||
+                    choice["subConditions"] is not JArray { Count: 2 } branches ||
+                    !MainCondition(branches[0], (string?)branches[0]["uniqueId"] ?? "", $"Beyond.Gameplay.{actionType}, Gameplay.Beyond") ||
+                    !MainCondition(branches[1], (string?)branches[1]["uniqueId"] ?? "", "Beyond.Gameplay.CheckFacSoilPlacedInPanel, Gameplay.Beyond") ||
+                    (string?)Value((JObject)branches[1], "sceneName") != valleyLevel ||
+                    (int?)Value((JObject)branches[1], "panelIndex") != (int?)valleySoil["panelIndex"] ||
+                    (string?)Value((JObject)branches[1], "buildingId") != (string?)valleySoil["buildingId"] ||
+                    (int?)Value((JObject)branches[1], "_compareOperator") != 3 ||
+                    (int?)Value((JObject)branches[1], "_progressToCompare") != (int?)valleySoil["count"])
+                    throw new InvalidDataException($"The Valley farming alternative q#{quest} no longer uses the authored plot.");
+                return choice;
+            }
+
+            JObject Alternative(int quest, JObject choice)
+            {
+                var objective = Objective(valley, quest, choice);
+                objective["branches"] = new JArray(((JArray)choice["subConditions"]!).Select(row => row["uniqueId"]!));
+                return objective;
+            }
+
+            JObject ValleyCropArrival(JObject choice)
+            {
+                const string areaId = "f1m10_003";
+                var arrive = (JObject)choice["subConditions"]![0]!;
+                if ((string?)Value(arrive, "_areaId") != areaId || (string?)Value(arrive, "_mapId") != valleyLevel)
+                    throw new InvalidDataException("The Valley farm arrival no longer uses the authored plot approach.");
+                var area = Data(Path.Combine(gameplay, "MissionAreaTable.json"))["m_areas"]?["34"]?[areaId];
+                var shape = area?["shape"];
+                if ((string?)area?["missionAreaId"] != areaId || (ulong?)area["subDataParentId"] != 3400280000 ||
+                    (bool?)area["activeOnTravelLine"] != false || (int?)shape?["type"] != 1 ||
+                    CommVector(shape["eulerAngles"]).Any(angle => angle != 0))
+                    throw new InvalidDataException("The Valley farm approach no longer uses its authored axis-aligned box.");
+                var half = CommVector(shape["size"]).Select(axis => axis / 2).ToArray();
+                if (half.Any(axis => axis <= 0))
+                    throw new InvalidDataException("The Valley farm approach contains a nonpositive extent.");
+                var result = Objective(valley, 7, choice);
+                result["sceneId"] = 34;
+                result["center"] = new JArray(CommVector(shape["position"]));
+                result["bounds"] = new JObject { ["box"] = new JArray(half) };
+                result["previewOnly"] = true;
+                return result;
+            }
+
             float Coordinate(string axis) => (float?)position[axis] is float value && float.IsFinite(value)
                 ? value : throw new InvalidDataException($"Invalid farming arrival position axis {axis}.");
 
@@ -255,13 +321,14 @@ namespace AnimeStudio.CLI
             return result;
         }
 
-        private static JObject StockGoal(JToken mission, string missionId, int quest, int previous, string item, string domain)
+        private static JObject StockGoal(JToken mission, string missionId, int quest, int previous, string item, string domain, JObject? combination = null)
         {
-            var condition = Condition(mission, missionId, quest, previous, "PlayerHasItem");
+            var condition = combination == null ? Condition(mission, missionId, quest, previous, "PlayerHasItem")
+                : (JObject)combination["subConditions"]![0]!;
             if ((string?)Value(condition, "_itemId") != item || (int?)Value(condition, "_comparer") != 3 ||
                 (int?)Value(condition, "_progressToCompare") != 1)
                 throw new InvalidDataException($"Invalid domain stock target for {missionId}_q#{quest}.");
-            var result = Objective(missionId, quest, condition);
+            var result = Objective(missionId, quest, combination ?? condition);
             result.Add("itemId", item);
             result.Add("count", 1);
             result.Add("domainId", domain);
