@@ -47,7 +47,9 @@ namespace AnimeStudio.CLI
             var report = Dialogue(8, 7, "tianmin_map02_default", 2);
             const string rice = "item_plant_sp_4";
             const string seed = "item_plant_sp_seed_4";
-            var seedShop = SeedShop(Graph("dlg_f1m10d1_4"), rice, seed);
+            var questReward = (string)Pairs(wulingMission["questDic"], wuling).Single(row => row.Key == $"{wuling}_q#5").Value["rewardId"]!;
+            var seedShop = SeedShop(Graph("dlg_f1m10d1_4"), rice, seed,
+                "shop_common_map02_lv001_1", "shop_item_plant_sp_seed_4", "m2l1_1_cond_4", questReward);
             seedShop.Add("sceneId", 228);
             seedShop.Add("sellerProxyId", seller["proxyId"]!);
             seedShop.Add("sellerSlot", seller["slot"]!);
@@ -59,10 +61,22 @@ namespace AnimeStudio.CLI
             seedShop.Add("sellerEnvironmentSlot", environmentSlot);
             seedShop.Add("plantQuestId", amberRice["questId"]!);
 
+            const string tartpepper = "item_plant_sp_2";
+            const string tartpepperSeed = "item_plant_sp_seed_2";
+            const string valleyGroup = "shop_common_map01_lv005_1";
+            var valleyShop = SeedShop(Graph("dlg_f1m10_3"), tartpepper, tartpepperSeed,
+                valleyGroup, "shop_common_map01_lv005_1_1_item_plant_sp_seed_2", "m1l5_1_cond_6");
+            if (!OpensShop(Graph("dlg_f1m10_4"), valleyGroup))
+                throw new InvalidDataException("The Valley seller no longer opens the same shop after the quest.");
+            var valleySeedQuest = StockGoal(valleyMission, valley, 4, 13, tartpepperSeed, "domain_1");
+            var valleyOptionalSeedQuest = StockGoal(valleyMission, valley, 15, 13, tartpepperSeed, "domain_1");
+            SetValleySeedSeller(valleyShop, proxies, gameplay, valley, valleyLevel);
+
             var (valleySubmission, valleyReport) = ValleyTartpepperSubmission(tables, gameplay, valleyMission, registry, proxies, Graph("dlg_f1m10_2"));
             return new JObject
             {
                 ["seedShop"] = seedShop,
+                ["valleySeedShop"] = valleyShop,
                 ["valleySubmission"] = valleySubmission,
                 ["valleyIntro"] = ValleyFarmingIntro(json, valleyMission, registry, Graph("dlg_f1m10_1")),
                 ["routes"] = new JArray
@@ -70,7 +84,7 @@ namespace AnimeStudio.CLI
                     new JObject
                     {
                         ["missionId"] = valley,
-                        ["backpack"] = new JArray(Backpack(valleyMission, valley, 8, 11)),
+                        ["backpack"] = new JArray(Backpack(valleyMission, valley, 8, 11), valleySeedQuest, valleyOptionalSeedQuest),
                         ["dialogues"] = new JArray(valleyReport),
                     },
                     new JObject
@@ -121,16 +135,15 @@ namespace AnimeStudio.CLI
                 return result;
             }
 
-            JObject SeedShop(JObject graph, string plant, string seed)
-            {
-                const string groupId = "shop_common_map02_lv001_1";
-                const string goodsId = "shop_item_plant_sp_seed_4";
+            bool OpensShop(JObject graph, string groupId) => ((JArray)graph["nodes"]!).Any(row =>
+                (string?)row["$type"] == "Beyond.Gameplay.DialogTreeOpenUINode" &&
+                row["_actionData"] is JObject action && (int?)action["panelType"] == 6 &&
+                (string?)action["param"] is string param && (string?)JObject.Parse(param)["shopGroupId"] == groupId);
 
-                if (!((JArray)graph["nodes"]!).Any(row => (string?)row["$type"] ==
-                    "Beyond.Gameplay.DialogTreeOpenUINode" &&
-                    row["_actionData"] is JObject action && (int?)action["panelType"] == 6 &&
-                    (string?)action["param"] is string param && (string?)JObject.Parse(param)["shopGroupId"] == groupId))
-                    throw new InvalidDataException("Weiermolin no longer opens the authored seed shop.");
+            JObject SeedShop(JObject graph, string plant, string seed, string groupId, string goodsId, string conditionId, string? questReward = null)
+            {
+                if (!OpensShop(graph, groupId))
+                    throw new InvalidDataException($"The authored dialogue no longer opens seed shop {groupId}.");
 
                 var group = Table("ShopGroupTable")[groupId];
                 var goods = Table("ShopGoodsTable")[goodsId];
@@ -143,15 +156,14 @@ namespace AnimeStudio.CLI
                     (int?)goods["limitCount"] is not > 0 or > 100 || (int?)goods["limitCountRefreshType"] != 0 ||
                     (string?)goods["rewardId"] is not { Length: > 0 } reward ||
                     goods["unlockConditions"] is not JArray { Count: 1 } goodsConditions ||
-                    (string?)goodsConditions[0]["conditionId"] != "m2l1_1_cond_4")
-                    throw new InvalidDataException("The Wuling Amber Rice seed listing changed.");
+                    (string?)goodsConditions[0]["conditionId"] != conditionId)
+                    throw new InvalidDataException($"The farming seed listing {goodsId} changed.");
 
                 var shop = Table("ShopTable")[shopId];
-                var questReward = Pairs(wulingMission["questDic"], wuling).Single(row => row.Key == $"{wuling}_q#5").Value["rewardId"];
                 if ((string?)shop?["shopGroupId"] != groupId || shop["shopGoodsIds"] is not JArray ids ||
                     !ids.Values<string>().Contains(goodsId) ||
-                    !SingleReward(reward, seed) || !SingleReward((string)questReward!, plant))
-                    throw new InvalidDataException("The lesson and shop do not offer the expected Amber Rice and seed.");
+                    !SingleReward(reward, seed) || (questReward != null && !SingleReward(questReward, plant)))
+                    throw new InvalidDataException($"The lesson or shop does not offer the expected {plant} and seed.");
 
                 var textId = (long?)goodsConditions[0]["desc"]?["id"];
                 var unlockHint = textId?.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -233,6 +245,54 @@ namespace AnimeStudio.CLI
             result.Add("itemId", item);
             result.Add("count", count);
             return result;
+        }
+
+        private static JObject StockGoal(JToken mission, string missionId, int quest, int previous, string item, string domain)
+        {
+            var condition = Condition(mission, missionId, quest, previous, "PlayerHasItem");
+            if ((string?)Value(condition, "_itemId") != item || (int?)Value(condition, "_comparer") != 3 ||
+                (int?)Value(condition, "_progressToCompare") != 1)
+                throw new InvalidDataException($"Invalid domain stock target for {missionId}_q#{quest}.");
+            var result = Objective(missionId, quest, condition);
+            result.Add("itemId", item);
+            result.Add("count", 1);
+            result.Add("domainId", domain);
+            return result;
+        }
+
+        private static void SetValleySeedSeller(JObject shop, JToken proxies, string gameplay, string missionId, string levelId)
+        {
+            const string story = "weiermolin_map01_001f1m10";
+            const string environment = "weiermolin_map01_v0d8d0_003";
+            const string npc = "weiermolin_map01";
+            var file = Path.Combine(gameplay, "NpcProxyTable.json");
+            var placements = Pairs(Data(file)["dataTable"], file).ToDictionary(row => row.Key, row => row.Value, StringComparer.Ordinal);
+            Check(story, "dlg_f1m10_3");
+            Check(environment, "dlg_f1m10_4");
+            var position = CommVector(placements[story]["position"]);
+            if (!CommVectorMatches(position, CommVector(placements[environment]["position"])))
+                throw new InvalidDataException("The Valley seed seller changes position between dialogue variants.");
+            shop.Add("sceneId", 34);
+            shop.Add("missionId", missionId);
+            shop.Add("sellerProxyId", story);
+            shop.Add("sellerSlot", 1);
+            shop.Add("sellerEnvironmentProxyId", environment);
+            shop.Add("sellerEnvironmentSlot", 1);
+            shop.Add("sellerPosition", new JArray(position));
+            shop.Add("plantQuestId", "f1m10_q#8");
+            shop.Add("sellerQuestId", "f1m10_q#4");
+            shop.Add("requiredQuestId", "f1m10_q#13");
+
+            void Check(string proxyId, string dialogue)
+            {
+                var proxy = proxies[proxyId];
+                var placed = placements[proxyId];
+                if ((string?)proxy?["npcId"] != npc || (string?)proxy["placement"]?["levelId"] != levelId ||
+                    (string?)proxy["dialogueVariants"]?[0]?["dialogId"] != dialogue ||
+                    (bool?)placed["overrideInteractRange"] != false || (int?)placed["createState"] != 0 ||
+                    (bool?)placed["controlByLevelScript"] != false)
+                    throw new InvalidDataException($"The Valley seed seller no longer offers the authored dialogue {dialogue}.");
+            }
         }
 
         private static JObject Condition(JToken mission, string id, int number, int predecessor, string type)
