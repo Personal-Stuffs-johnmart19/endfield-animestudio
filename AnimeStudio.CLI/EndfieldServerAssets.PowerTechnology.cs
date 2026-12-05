@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json.Linq;
@@ -52,6 +53,60 @@ namespace AnimeStudio.CLI
             valleyPlan["quartz"] = Layer(quartz, valley, first);
             valleyPlan["prerequisites"] = new JArray(Node(diffuser, valley, first, true), row);
             valleyPlan["station"] = station;
+            const string fieldId = "tech_tundra_2_field_1";
+            var fieldMissionFile = Path.Combine(json, "MissionRuntimeAsset", "f1m26.json");
+            if (nodes[fieldId] is JToken fieldRow && File.Exists(fieldMissionFile))
+            {
+                var field = Node(fieldId, valley, quartz, false, hasCondition: true);
+                var condition = Only(fieldRow["conditions"]);
+                const string guideQuestId = "f1m26_q#3";
+                const string licenceQuestId = "f1m26_q#4";
+                const string licenceConditionId = "00314685";
+                var mission = Data(fieldMissionFile);
+                var quests = Pairs(mission["questDic"], fieldMissionFile).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+                var quest = quests.GetValueOrDefault(licenceQuestId);
+                var requirement = Only(quest?["objectiveList"])?["condition"];
+                var grant = fieldRow["unlockReward"] as JArray;
+                Check((string?)mission["missionId"] == "f1m26" && (string?)mission["levelId"] == "map01_lv001" &&
+                    (string?)Only(quest?["prevQuestIdList"]) == guideQuestId &&
+                    (int?)quest?["objectiveConditionNum"] == 1 && (string?)quest?["rewardId"] == "" &&
+                    MainCondition(requirement, licenceConditionId, "Beyond.Gameplay.CheckUnlockTech, Gameplay.Beyond") &&
+                    (string?)requirement?["_facTechId"]?["constValue"] == fieldId &&
+                    Strings(fieldRow["preNode"]!).SequenceEqual(new[] { thermal }) &&
+                    (string?)condition?["techId"] == fieldId && (string?)condition?["conditionId"] == fieldId &&
+                    (int?)condition?["conditionType"] == 18 &&
+                    condition?["parameters"] is JArray { Count: 2 } parameters &&
+                    (string?)Only(parameters[0]["valueStringList"]) == guideQuestId &&
+                    (string?)Only(parameters[1]?["valueStringList"]) == "0" && (int?)Only(parameters[1]?["valueIntList"]) == 0 &&
+                    fieldRow["costItems"] is JArray { Count: 0 } && (int?)fieldRow["costPointCount"] == 1 &&
+                    (int?)fieldRow["action"]?["actionType"] == 501 &&
+                    (string?)Only(Only(fieldRow["action"]?["parameters"])?["valueStringList"]) == "item_bp_loader_1" &&
+                    grant is { Count: 2 } && grant.All(reward => (int?)reward["count"] == 0) &&
+                    grant.Select(reward => (string?)reward["itemId"])
+                        .OrderBy(id => id, StringComparer.Ordinal).SequenceEqual(new[] { "item_bp_loader_1", "item_bp_unloader_1" }),
+                    "Valley Quartz Field licence and mission condition");
+                field["pointCost"] = (int)fieldRow["costPointCount"]!;
+                field["conditionId"] = (string)condition!["conditionId"]!;
+                field["guideQuest"] = guideQuestId;
+                field["mission"] = (string)mission["missionId"]!;
+                field["licenceQuest"] = licenceQuestId;
+                field["licenceCondition"] = licenceConditionId;
+                field["recipes"] = new JArray(FieldRecipe("loader_1"), FieldRecipe("unloader_1"));
+                valleyPlan["field"] = field;
+
+                string FieldRecipe(string id)
+                {
+                    var formula = craft[id];
+                    var item = "item_port_" + id;
+                    var input = Only(formula?["ingredients"]);
+                    var output = Only(formula?["outcomes"]);
+                    Check((string?)formula?["id"] == id && (bool?)formula?["defaultUnlock"] == false &&
+                        (int?)formula?["usableLevel"] == 1 && (string?)input?["id"] == "item_glass_cmpt" &&
+                        (int?)input?["count"] == 20 && (string?)output?["id"] == item && (int?)output?["count"] == 1 &&
+                        (string?)machines[item]?["techId"] == fieldId, $"Valley Field Workshop formula {id}");
+                    return id;
+                }
+            }
             const string boxNodeId = "tech_tundra_2_conditioner_1";
             const string boxTemplate = "log_conditioner";
             const string boxItem = "item_log_conditioner";
@@ -349,13 +404,13 @@ namespace AnimeStudio.CLI
                     (bool?)layer["isTBD"] == false && (int?)cost["costItemCount"] > 0, $"layer cost for {id}");
                 return new JObject { ["id"] = id, ["key"] = (string)cost["costItemId"]!, ["cost"] = (int)cost["costItemCount"]! };
             }
-            JObject Node(string id, string group, string layer, bool automatic, bool hidden = false)
+            JObject Node(string id, string group, string layer, bool automatic, bool hidden = false, bool hasCondition = false)
             {
                 var node = nodes[id]!;
                 var category = (string)node["category"]!;
                 Check((string?)node["techId"] == id && (string?)node["groupId"] == group &&
                     (string?)node["layer"] == layer && (bool?)node["alreadyUnlock"] == automatic &&
-                    (bool?)node["defaultHidden"] == hidden && !node["conditions"]!.Any() &&
+                    (bool?)node["defaultHidden"] == hidden && node["conditions"]!.Any() == hasCondition &&
                     Strings(groups[group]!["techIds"]!).Contains(id) && Strings(layers[layer]!["techIds"]!).Contains(id) &&
                     Strings(categories[category]!["techIds"]!).Contains(id), $"node ownership for {id}");
                 return new JObject { ["id"] = id, ["category"] = category };

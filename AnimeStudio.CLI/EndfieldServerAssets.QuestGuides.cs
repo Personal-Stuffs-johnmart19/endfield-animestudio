@@ -19,6 +19,8 @@ namespace AnimeStudio.CLI
         private const string ValleyHubMarker = "fac_mark_domain_1_hub";
         private const string BridgeAdventureGuide = "guide_group_adventure_book";
         private const string BridgeAdventureQuest = "e1m4_q#18";
+        private const string ValleyRegionGuide = "guide_group_fac_region_levelup";
+        private const string ValleyRegionGuideQuest = "f1m26_q#3";
 
         private const string ValleySoilCraftGuide = "guide_group_farm_formulaUnlock";
         private const string ValleySoilCraftQuest = "f1m10_q#6";
@@ -47,6 +49,7 @@ namespace AnimeStudio.CLI
             AddRoute(routes, missions, guideAssets, "f1m10", ValleyPlotGuideQuest, ValleyPlotGuide);
             AddRoute(routes, missions, guideAssets, "f1m10", ValleyPlotGuideQuest, ValleyMissingPlotKitGuide);
             AddRoute(routes, missions, guideAssets, "f1m10d1", WulingSoilGuideQuest, WulingSoilGuide);
+            AddRoute(routes, missions, guideAssets, "f1m26", ValleyRegionGuideQuest, ValleyRegionGuide);
             return new JObject { ["routes"] = routes };
         }
 
@@ -155,6 +158,12 @@ namespace AnimeStudio.CLI
                 (bool?)condition["useCurrentScope"] != false ||
                 (string?)mainPath?.Last != WulingSoilGuideQuest))
                 throw new InvalidDataException("The Wuling Soil guide must remain the final authored farming objective.");
+            if (groupId == ValleyRegionGuide && ((string?)predecessors[0] != "f1m26_q#2d5" ||
+                levelId != "map01_lv001" || (int?)mission["scope"] != 0 ||
+                !MainCondition(condition, "21b1ac9b", "Beyond.Gameplay.CheckGuideGroupComplete, Gameplay.Beyond") ||
+                mainPath == null || !mainPath.Values<string>().SkipWhile(id => id != "f1m26_q#2d5").Take(3)
+                    .SequenceEqual(new[] { "f1m26_q#2d5", ValleyRegionGuideQuest, "f1m26_q#4" })))
+                throw new InvalidDataException("The Valley region guide must follow the factory approach and precede Quartz Field research.");
 
             if (!Directory.Exists(guideAssets))
                 throw new DirectoryNotFoundException($"QuestGuideRoutes needs the converted guide assets in {guideAssets}. Use --guide-assets to select that folder.");
@@ -285,6 +294,12 @@ namespace AnimeStudio.CLI
                     if (name != WulingSoilGuide || !IsWulingSoilGuide(asset, steps, start, closeRid))
                         throw new InvalidDataException($"Guide asset {file} no longer has the authored soil planting slides and manual finish.");
                 }
+                else if (groupId == ValleyRegionGuide)
+                {
+                    if (closeRid != -2 || (int?)group["clientEndActionId"] != -1 || references == null ||
+                        !HasValleyRegionGuidePath(asset, name, steps, references, startId, rule))
+                        throw new InvalidDataException($"Guide asset {file} no longer has the authored region and technology panel walkthrough.");
+                }
                 else if (groupId == SubPacLoaderGuide)
                 {
                     if (closeRid != -2 || references == null || !HasSubPacLoaderPath(asset, name, steps, references, startId, rule))
@@ -300,7 +315,8 @@ namespace AnimeStudio.CLI
             }
             if (groupId == WulingSoilGuide ? variants.Count != 1 :
                 !variants.Contains(groupId) || !variants.Contains(groupId + "_ct") ||
-                (needsMobile && !variants.Contains(groupId + "_mb")) || ((groupId is RefiningGuide or MiningGuide or OpenGrinderGuide or SubPacLoaderGuide) && variants.Count != 2))
+                (needsMobile && !variants.Contains(groupId + "_mb")) ||
+                ((groupId is RefiningGuide or MiningGuide or OpenGrinderGuide or SubPacLoaderGuide or ValleyRegionGuide) && variants.Count != 2))
                 throw new InvalidDataException($"The configured device variants of {groupId} are needed in {guideAssets}.");
 
             var route = new JObject
@@ -316,6 +332,7 @@ namespace AnimeStudio.CLI
                     TeamGuide => new JArray(5),
                     ValleyMapGuide => new JArray(0, 2),
                     BridgeAdventureGuide => new JArray(652),
+                    ValleyRegionGuide => new JArray(104),
                     ValleySoilCraftGuide => new JArray(1, 201, 205),
                     ValleyPlotGuide or ValleyMissingPlotKitGuide => new JArray(1),
                     RefiningGuide or CharacterLevelGuide or MiningGuide or GrinderGuideGroup or OpenGrinderGuide or SemyonWeaponGuide or SubPacLoaderGuide or WulingSoilGuide => new JArray(),
@@ -577,6 +594,72 @@ namespace AnimeStudio.CLI
         private static bool MainGuideRule(JToken? rule, string name, string nameSpace) => RuleIs(rule, name, nameSpace) &&
             (int?)rule?["data"]?["useCurrentScope"] == 0 && (int?)rule["data"]?["scopeMask"] == 1 &&
             (int?)rule["data"]?["useGraphScope"] == 1;
+
+        private static bool HasValleyRegionGuidePath(JToken asset, string name, JArray steps, JArray references, int? start, JToken? rule)
+        {
+            const string gameplay = "Beyond.Gameplay";
+            bool controller = name == ValleyRegionGuide + "_ct";
+            if (!MainGuideRule(rule, "CombineCondition", gameplay) ||
+                (string?)rule?["data"]?["conditionEvalString"] != "{0} and {1}" ||
+                rule?["data"]?["subConditions"] is not JArray { Count: 2 } startParts ||
+                asset["branchInfos"]?["_valueData"] is not JArray { Count: 1 } branches)
+                return false;
+            var panel = Ref(startParts[0]);
+            var maps = Ref(startParts[1]);
+            if (!MainGuideRule(panel, "OnUIPanelOpen", gameplay + ".Conditions") ||
+                (string?)Constant(panel, "_panelId") != "FacRegionUpgrade" ||
+                (int?)Constant(panel, "_needWaitAnimation") != 1 ||
+                !MainGuideRule(maps, "CombineCondition", gameplay) ||
+                (string?)maps?["data"]?["conditionEvalString"] != "{0} or {1} or {2} or {3}" ||
+                maps?["data"]?["subConditions"] is not JArray { Count: 4 } mapParts)
+                return false;
+            var mapRules = mapParts.Select(Ref).ToArray();
+            if (mapRules.Any(map => !MainGuideRule(map, "CheckPlayerInMap", gameplay)) ||
+                !mapRules.Select(map => (string?)Constant(map, "_mapId")).OrderBy(id => id, StringComparer.Ordinal)
+                    .SequenceEqual(new[] { "map01_lv001", "map01_lv002", "map01_lv005", "map01_lv007" }))
+                return false;
+            var branch = branches[0];
+            var branchRule = Ref(branch["branchCondition"]);
+            if (!MainGuideRule(branchRule, "CombineCondition", gameplay) ||
+                (string?)branchRule?["data"]?["conditionEvalString"] != "{0} and  not{1}" ||
+                branchRule?["data"]?["subConditions"] is not JArray { Count: 2 } branchParts)
+                return false;
+            var valley = Ref(branchParts[0]);
+            var skipped = Ref(branchParts[1]);
+            if (!MainGuideRule(valley, "CheckPlayerInMap", gameplay) || (string?)Constant(valley, "_mapId") != "map01_lv001" ||
+                !MainGuideRule(skipped, "CheckGuideGroupComplete", gameplay) || (int?)Constant(skipped, "_completeType") != 0 ||
+                (string?)Constant(skipped, "_guideGroupId") != "guide_group_fac_region_levelup_skipchapter")
+                return false;
+            int branchId = controller ? 10 : 5;
+            return start == branchId - 2 && (int?)branch["id"] == branchId &&
+                Path(new[] { branchId - 2, branchId - 1, branchId }) &&
+                (int?)branch["nextStepIfTrueId"] == (controller ? 11 : 6) &&
+                (int?)branch["nextStepIfFalseId"] == (controller ? 15 : 13) &&
+                (controller
+                    ? Path(new[] { 11, 12, 13, 14, 1, 2, 3, -1 }) && Path(new[] { 15, 16, 17, 18, 19, -1 }) &&
+                        PanelTail(1, 2, 3) && PanelTail(17, 18, 19)
+                    : Path(new[] { 6, 7, 8, 9, 10, 11, 12, -1 }) && Path(new[] { 13, 14, 15, 16, 17, -1 }) &&
+                        PanelTail(10, 11, 12) && PanelTail(15, 16, 17));
+
+            JToken? Ref(JToken? handle) => references.SingleOrDefault(row => (long?)row["rid"] == (long?)handle?["rid"]);
+            JToken? Step(int id) => steps.SingleOrDefault(step => (int?)step["id"] == id);
+            bool Path(int[] ids) => ids.Zip(ids.Skip(1)).All(pair =>
+                (int?)Step(pair.First)?["nextStepId"] == pair.Second);
+            bool PanelTail(int button, int panelStep, int finish) =>
+                HasHighlight(button, "/BusLockNode/TechTreeBtn") &&
+                (string?)Step(panelStep)?["waitPanelOpenName"] == "FacTechTree" &&
+                HasHighlight(finish, "/DetailNode/RelativeBtn") &&
+                (!controller || (Action(button, "fac_region_upgrade_goto_tech_tree") && Action(finish, "tech_tree_detail_related_blackbox")));
+            bool HasHighlight(int id, string suffix) =>
+                Step(id)?["uiHighlightInfos"] is JArray highlights && highlights.Any(highlight =>
+                    ((string?)highlight["path"])?.EndsWith(suffix, StringComparison.Ordinal) == true);
+            bool Action(int id, string action)
+            {
+                var finish = Ref(Step(id)?["finishCondition"]);
+                return MainGuideRule(finish, "OnPlayerActionTriggerOnly", gameplay + ".Conditions") &&
+                    (string?)Constant(finish, "_actionId") == action;
+            }
+        }
 
         private static JToken? Constant(JToken? rule, string field)
         {

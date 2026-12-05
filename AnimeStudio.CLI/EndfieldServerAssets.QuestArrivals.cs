@@ -20,7 +20,69 @@ namespace AnimeStudio.CLI
             AddSubPacReturnArrival(json, routes);
             AddSubPacDefenseArrival(json, routes);
             AddSettlementApproachArrival(json, routes);
+            AddValleyRegionArrivals(json, routes);
             return new JObject { ["routes"] = routes };
+        }
+
+        private static void AddValleyRegionArrivals(string json, JObject routes)
+        {
+            const string missionId = "f1m26";
+            const string levelId = "map01_lv001";
+            var file = Path.Combine(json, "MissionRuntimeAsset", missionId + ".json");
+            if (!File.Exists(file))
+                return;
+
+            var mission = Data(file);
+            var level = Data(Path.Combine(json, "LevelConfig", levelId + ".json"));
+            var layer = Data(Path.Combine(json, "LevelData", levelId, levelId + "_lv_data_sub_factory.json"));
+            if ((string?)mission["missionId"] != missionId || (string?)mission["levelId"] != levelId ||
+                (int?)mission["scope"] != 0 || (string?)level["m_id"] != levelId ||
+                (int?)level["m_idNum"] != 21 || (int?)level["m_scope"] != 1 || (bool?)level["m_isDimensionLevel"] != false ||
+                (string?)layer["sceneId"] != levelId || (int?)layer["levelIdNum"] != 21 ||
+                layer["interactives"]?.Count(entity =>
+                    (string?)entity["entityDataIdKey"] == "int_system_fac_region_upgrade" &&
+                    (ulong?)entity["levelLogicId"] == 2100031057 && (bool?)entity["isClientOnly"] == false) != 1)
+                throw new InvalidDataException("Valley Region Upgrade must use the authored Valley MAIN factory layer.");
+
+            var quests = Pairs(mission["questDic"], file).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+            var areas = Data(Path.Combine(json, "GameplayConfig", "MissionAreaTable.json"))["m_areas"]?["21"];
+            Add("f1m26_q#2", "f1m26_q#1", "e59a9905", "f1m3_001");
+            Add("f1m26_q#2d5", "f1m26_q#2", "9d21f90f", "f1m3_002");
+
+            void Add(string questId, string predecessor, string conditionId, string areaId)
+            {
+                var quest = quests.GetValueOrDefault(questId);
+                var objective = Only(quest?["objectiveList"]);
+                var condition = objective?["condition"];
+                var tracking = Only(objective?["trackingInfoList"]);
+                var area = areas?[areaId];
+                var shape = area?["shape"];
+                if ((string?)quest?["questId"] != questId || (bool?)quest["overrideLevelId"] != false ||
+                    (int?)quest["objectiveConditionNum"] != 1 || (string?)quest["rewardId"] != "" ||
+                    (string?)Only(quest["prevQuestIdList"]) != predecessor ||
+                    !MainCondition(condition, conditionId, "Beyond.Gameplay.ReachDestination, Gameplay.Beyond") ||
+                    (string?)condition?["_mapId"]?["constValue"] != levelId ||
+                    (string?)condition?["_areaId"]?["constValue"] != areaId ||
+                    (string?)tracking?["$type"] != "Beyond.Gameplay.MissionAreaTrackingInfo, Gameplay.Beyond" ||
+                    (string?)tracking["missionAreaId"] != areaId || (string?)tracking["sceneId"] != levelId ||
+                    (string?)area?["missionAreaId"] != areaId || (ulong?)area["subDataParentId"] != 2100590000 ||
+                    (bool?)area["activeOnTravelLine"] != false || (int?)shape?["type"] != 1 ||
+                    Vector(shape["eulerAngles"]).Any(rotation => rotation != 0))
+                    throw new InvalidDataException($"{questId} no longer matches authored Valley factory arrival {areaId}.");
+
+                var center = Vector(shape["position"]);
+                var half = Vector(shape["size"]).Select(size => size / 2).ToArray();
+                if (center.Any(value => !float.IsFinite(value)) || half.Any(value => !float.IsFinite(value) || value <= 0))
+                    throw new InvalidDataException($"{areaId} has invalid Valley factory arrival bounds.");
+                routes.Add(questId, new JObject
+                {
+                    ["missionId"] = missionId, ["conditionId"] = conditionId, ["sceneId"] = 21,
+                    ["center"] = new JArray(center), ["bounds"] = new JObject { ["box"] = new JArray(half) },
+                });
+            }
+
+            static float[] Vector(JToken? value) =>
+                new[] { "x", "y", "z" }.Select(axis => (float?)value?[axis] ?? float.NaN).ToArray();
         }
 
         private static void AddRefiningArrivals(string json, JObject routes)
