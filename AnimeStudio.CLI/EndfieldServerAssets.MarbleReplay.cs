@@ -80,7 +80,7 @@ namespace AnimeStudio.CLI
             var rankScript = Data(Path.Combine(scriptDir, MarbleRankScript + ".json"));
             var sharedScript = Data(Path.Combine(scriptDir, MarbleSharedScript + ".json"));
             var volume = (rankScript["triggerVolumes"] as JArray)?.SingleOrDefault(row => (int?)row[0] == 80001)?[1];
-            var shape = Only(volume?["shapeList"]);
+            var box = MarbleTriggerBox(volume);
             var actionMap = rankScript["actionMap"]?["dataMap"];
             var actions = ((JArray?)actionMap?["actionList"] ?? new JArray()).ToDictionary(row => (int)row["_ID"]!);
             var enter = ((JArray?)actionMap?["headerList"] ?? new JArray()).SingleOrDefault(row =>
@@ -92,8 +92,6 @@ namespace AnimeStudio.CLI
             var split = Next(Next(wallAction));
             actions.TryGetValue(25, out var open);
             if ((ulong?)rankScript["scriptId"] != MarbleRankScript || (ulong?)sharedScript["scriptId"] != MarbleSharedScript ||
-                (int?)volume?["triggerCountLimit"] != 1 || (bool?)volume?["waitSrvRes"] != false ||
-                (int?)shape?["shapeType"] != 1 || (float?)shape?["radius"] is not > 0 ||
                 (string?)wallAction?["$type"] != "Beyond_Gameplay_Actions_AirWallEnable" ||
                 (ulong?)wallAction?["_airWallPtr"]?["constValue"]?["logicId"] != MarbleRankScript ||
                 (bool?)wallAction?["_enable"]?["constValue"] != true ||
@@ -144,8 +142,9 @@ namespace AnimeStudio.CLI
                     ["portal"] = MarblePortal, ["portalCenter"] = new JArray(CommVector(portal["position"])),
                     ["portalRadius"] = InteractionSphere(portal, portalTemplate),
                     ["sharedScript"] = MarbleSharedScript, ["rankScript"] = MarbleRankScript,
-                    ["volume"] = (int)volume!["slotId"]!, ["volumeCenter"] = new JArray(CommVector(shape!["position"])),
-                    ["volumeRadius"] = (float)shape["radius"]!, ["opening"] = MarbleOpeningEvent,
+                    ["volume"] = (int)volume!["slotId"]!, ["volumeCenter"] = new JArray(box.Center),
+                    ["volumeRotation"] = new JArray(box.Rotation), ["volumeHalf"] = new JArray(box.Half),
+                    ["opening"] = MarbleOpeningEvent,
                     ["palecore"] = MarblePalecore, ["palecoreLevel"] = (int)enemy!["level"]!,
                     ["palesent"] = MarblePalesent, ["palesentLevel"] = (int)phaseEnemy!["level"]!,
                     ["phaseEvent"] = MarblePhaseEvent, ["phaseAction"] = MarblePhaseAction,
@@ -178,7 +177,7 @@ namespace AnimeStudio.CLI
 
             var rankScript = Data(Path.Combine(json, "LevelScriptData", MarbleArena, rankScriptId + ".json"));
             var volume = (rankScript["triggerVolumes"] as JArray)?.SingleOrDefault(row => (int?)row[0] == 80001)?[1];
-            var shape = Only(volume?["shapeList"]);
+            var box = MarbleTriggerBox(volume);
             var map = rankScript["actionMap"]?["dataMap"];
             var actions = ((JArray?)map?["actionList"] ?? new JArray()).ToDictionary(row => (int)row["_ID"]!);
             var enter = ((JArray?)map?["headerList"] ?? new JArray()).SingleOrDefault(row =>
@@ -190,9 +189,7 @@ namespace AnimeStudio.CLI
             var open = (split?["_idList"] as JArray)?.Values<int>().Select(row =>
                 actions.TryGetValue(row, out var action) ? action : null).SingleOrDefault(action =>
                 (string?)action?["$type"] == "Beyond_Gameplay_Actions_CallServer");
-            if ((ulong?)rankScript["scriptId"] != rankScriptId || (int?)volume?["slotId"] != 80001 ||
-                (int?)volume?["triggerCountLimit"] != 1 || (bool?)volume?["waitSrvRes"] != false ||
-                (int?)shape?["shapeType"] != 1 || (float?)shape?["radius"] is not > 0 ||
+            if ((ulong?)rankScript["scriptId"] != rankScriptId ||
                 (string?)wall?["$type"] != "Beyond_Gameplay_Actions_AirWallEnable" ||
                 (ulong?)wall?["_airWallPtr"]?["constValue"]?["logicId"] != MarbleRankScript ||
                 (bool?)wall?["_enable"]?["constValue"] != true ||
@@ -204,9 +201,32 @@ namespace AnimeStudio.CLI
             return new JObject
             {
                 ["rankScript"] = rankScriptId, ["volume"] = (int)volume!["slotId"]!,
-                ["volumeCenter"] = new JArray(CommVector(shape!["position"])), ["volumeRadius"] = (float)shape["radius"]!,
+                ["volumeCenter"] = new JArray(box.Center), ["volumeRotation"] = new JArray(box.Rotation),
+                ["volumeHalf"] = new JArray(box.Half),
                 ["opening"] = callback, ["palecore"] = palecoreId, ["palecoreLevel"] = (int)enemy!["level"]!,
             };
+        }
+
+        private static (float[] Center, float[] Rotation, float[] Half) MarbleTriggerBox(JToken? volume)
+        {
+            // LevelScriptTriggerVolumeOverlapUnit initializes the box with size * 0.5
+            // and checks the transformed leader sphere against it.
+            var shape = Only(volume?["shapeList"]);
+            if ((int?)volume?["slotId"] != 80001 || (int?)volume?["triggerCountLimit"] != 1 ||
+                (int?)volume?["exitShapeStartIndex"] != -1 || (bool?)volume?["waitSrvRes"] != false ||
+                (bool?)volume?["enterCheckOnGround"] != false || (bool?)volume?["triggerOnPole"] != false ||
+                (bool?)volume?["usePointCheck"] != false || (int?)shape?["shapeType"] != 1 ||
+                shape?["position"] is not JObject position || shape["rotation"] is not JObject rotationData ||
+                shape["size"] is not JObject sizeData)
+                throw new InvalidDataException("Marble's one-shot leader box changed its trigger behavior or shape.");
+
+            var center = CommVector(position);
+            var rotation = CommVector(rotationData);
+            var half = CommVector(sizeData).Select(size => size * 0.5f).ToArray();
+            if (center.Any(value => !float.IsFinite(value)) || rotation.Any(value => !float.IsFinite(value)) ||
+                half.Any(value => !float.IsFinite(value) || value <= 0))
+                throw new InvalidDataException("Marble's leader box has invalid coordinates, rotation or extents.");
+            return (center, rotation, half);
         }
 
         private static JObject MarbleRankTwoFinish(string tables, string json, JToken region, JToken sharedScript, string id, string? rankThree)
